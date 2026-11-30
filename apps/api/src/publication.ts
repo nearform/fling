@@ -180,7 +180,6 @@ import {
   canInstance,
   isRestricted,
   type Principal,
-  pathPolicySite,
   restrictsToAudience,
   userActor,
 } from './policy.ts'
@@ -216,7 +215,7 @@ import {
 } from './sites.ts'
 import type { PathRecord, ServerMark, SiteRecord, User, VersionRecord } from './store/types.ts'
 import { ConditionFailed } from './table/types.ts'
-import { pathRef, type Target, targetOf } from './target.ts'
+import { type Target, targetOf } from './target.ts'
 import type { Deps } from './types.ts'
 import { countPush } from './views.ts'
 
@@ -456,18 +455,15 @@ type Prepared =
   | { kind: 'done'; result: Published & { status: 'unchanged' | 'repointed' } }
   | {
       kind: 'pending'
-      site: SiteRecord
+      /** the site's, or the Path's the deploy is to */
+      target: Target
       actor: Actor
       version: VersionRecord
-      /** every file of the version */
+      /** every file of the version, named within its target */
       files: ManifestFile[]
       /** the files to upload: all of them, but for those a layered publish keeps */
       sent: ManifestFile[]
       layer: Layer | null
-      /** where the version's files go: the site's id, or its Path's storage id */
-      storage: string
-      /** a publish to a Path: the Path, and each stored file's path as the client named it */
-      path?: { record: PathRecord; folder: string }
     }
 
 const sameSet = (a: readonly string[], b: readonly string[]) =>
@@ -530,6 +526,22 @@ async function checkRestore(deps: Deps, actor: Actor, site: SiteRecord) {
     )
   }
   await auditAdmin(deps, actor, site, 'site.archive')
+}
+
+/**
+ * `checkRestore` for the target a version goes live on: a Path's going live restores the Path
+ * (not its site), which is its owners' call (`site.archive` on `pathPolicySite`).
+ */
+async function checkRestoreOf(deps: Deps, actor: Actor, target: Target) {
+  const { site, path } = target
+  if (!path) return checkRestore(deps, actor, site)
+  if (!path.archived) return
+  // The Path's roles may name groups the site's don't.
+  const pathActor = await actorOn(deps, actor, target.policy)
+  if (!can(pathActor, 'site.archive', target.policy)) {
+    throw new ApiError(400, 'owner_only', `${target.what} is archived: only its owners restore it`)
+  }
+  await auditAdmin(deps, pathActor, target.policy, 'site.archive')
 }
 
 /** The settings a version carries that `actor` may apply to the site as it goes live. */
@@ -618,7 +630,7 @@ async function prepare(
       'invalid_name'
     )
   }
-  const { store, blobs, clock } = deps
+  const { store } = deps
   const existing = await store.findSite(name)
   const actor = existing ? await siteActor(deps, user, existing) : userActor(user)
   if (existing && !can(actor, 'site.deploy', existing)) {
@@ -692,106 +704,161 @@ async function prepare(
 
   const layer = layered?.layer ?? null
   const files = layered?.files ?? req.manifest.files
-  const versionId = computeVersionId(files)
   const forms = existing
     ? await formsForDeploy(deps, existing.id, req, layer?.base ?? null)
     : req.forms
-
-  if (existing && existing.currentVersionId === versionId) {
-    if (forms !== undefined) await writeForms(deps, existing.id, versionId, forms)
-    const as = await saveOnBase(
-      deps,
-      actor,
-      existing,
-      layer,
-      s => {
-        applySettings(s, req)
-        unarchive(s, deps.clock.now().toISOString())
-      },
-      recheck
-    )
-    return {
-      kind: 'done',
-      result: { status: 'unchanged', versionId, site: toSite(deps, as, existing) },
-    }
-  }
-
-  if (existing) {
-    const version = await reviveVersion(deps, existing, await store.getVersion(existing, versionId))
-    if (version?.status === 'sweeping') {
-      throw conflict(
-        `This version of "${name}" is being deleted: publish again in a minute`,
-        'retry_later'
-      )
-    }
-    if (version?.status === 'complete') {
-      if (forms !== undefined) await writeForms(deps, existing.id, versionId, forms)
-      const live = await withMark(deps, existing, version, mark)
-      const result = await goLive(deps, targetOf(existing), {
-        user,
-        actor,
-        version: live,
-        as: 'publish',
-        status: 'repointed',
-        files,
-        layer,
-        principal,
-        settings: () => ({ spa: req.spa, visibility: req.visibility }),
-        recheck,
-      })
-      return { kind: 'done', result: result as Published & { status: 'repointed' } }
-    }
-  }
-
-  const now = clock.now().toISOString()
   const site = existing ?? (await createSiteFor(deps, user, name, access, inviter))
+  const target = targetOf(site)
+  return prepareTarget(deps, target, {
+    user,
+    actor,
+    files,
+    layer,
+    made: !existing,
+    pending: { spa: req.spa, visibility: req.visibility, ...(mark ? { server: mark } : {}) },
+    live: {
+      principal,
+      settings: () => ({ spa: req.spa, visibility: req.visibility }),
+      recheck,
+    },
+    unchanged: async versionId => {
+      if (forms !== undefined) await writeForms(deps, site.id, versionId, forms)
+      const as = await saveOnBase(
+        deps,
+        actor,
+        site,
+        layer,
+        s => {
+          applySettings(s, req)
+          unarchive(s, deps.clock.now().toISOString())
+        },
+        recheck
+      )
+      return { status: 'unchanged', versionId, site: toSite(deps, as, site) }
+    },
+    repoint: async version => {
+      if (forms !== undefined) await writeForms(deps, site.id, version.id, forms)
+      return withMark(deps, site, version, mark)
+    },
+    stored: version => writeForms(deps, site.id, version.id, forms ?? null),
+    recorded: async version => {
+      // A newer publish: the one that waited for secrets no longer goes live when they are set. A
+      // restored site's live version waiting to start its server keeps waiting until another goes
+      // live.
+      if (
+        !site.server?.awaiting ||
+        site.server.awaiting.versionId === version.id ||
+        awaitsSecretsLive(site)
+      ) {
+        return
+      }
+      // Not the live version's wait: the routes don't change.
+      await writeSite(
+        deps,
+        site,
+        s => {
+          if (!s.server?.awaiting || s.server.awaiting.versionId === version.id) return false
+          if (awaitsSecretsLive(s)) return false
+          const { awaiting: _, ...rest } = s.server
+          s.server = rest
+          return true
+        },
+        { routes: false }
+      )
+    },
+  })
+}
 
+/**
+ * The deploy's version of the site or a Path (`target`): `files` as stored (on a base, merged with
+ * the base's; `layer`). The version already current is `unchanged`; a complete version with those
+ * files goes live again (`repointed`, after `repoint`); one being deleted is 409 `retry_later`;
+ * otherwise a pending version is recorded, its manifest stored first (and whatever `stored`
+ * keeps beside it), and its stale check queued. `made`: the target was made by this deploy, so it
+ * has no versions to look for.
+ */
+async function prepareTarget(
+  deps: Deps,
+  target: Target,
+  opts: {
+    user: User
+    actor: Actor
+    files: ManifestFile[]
+    layer: Layer | null
+    made?: boolean
+    /** what a pending version records besides its files */
+    pending: Partial<VersionRecord>
+    /** what going live again takes besides the version (`goLive`) */
+    live?: Partial<GoLive>
+    unchanged: (versionId: string) => Promise<Published & { status: 'unchanged' }>
+    repoint?: (version: VersionRecord) => Promise<VersionRecord>
+    stored?: (version: VersionRecord) => Promise<void>
+    recorded?: (version: VersionRecord) => Promise<void>
+  }
+): Promise<Prepared> {
+  const { store, blobs, clock } = deps
+  const { user, actor, files, layer } = opts
+  const versionId = computeVersionId(files)
+  if (!opts.made && target.current === versionId) {
+    return { kind: 'done', result: await opts.unchanged(versionId) }
+  }
+  const known = opts.made
+    ? null
+    : await reviveVersion(deps, target.ref, await store.getVersion(target.ref, versionId))
+  if (known?.status === 'complete') {
+    const version = opts.repoint ? await opts.repoint(known) : known
+    const result = await goLive(deps, target, {
+      ...opts.live,
+      user,
+      actor,
+      version,
+      as: 'publish',
+      status: 'repointed',
+      files,
+      layer,
+    })
+    return { kind: 'done', result: result as Published & { status: 'repointed' } }
+  }
+  if (known && known.status !== 'pending') throw retryLater(target, versionId)
+  const now = clock.now().toISOString()
   const version: VersionRecord = {
-    siteId: site.id,
+    siteId: target.storage,
     id: versionId,
     status: 'pending',
     fileCount: files.length,
     totalBytes: files.reduce((n, f) => n + f.size, 0),
-    spa: req.spa,
-    visibility: req.visibility,
+    ...opts.pending,
     publishedBy: user.email,
     ...(layer ? { base: layer.base } : {}),
-    ...(mark ? { server: mark } : {}),
     createdAt: now,
   }
-  await blobs.putJson(manifestKey(site.id, versionId), {
+  await blobs.putJson(manifestKey(target.storage, versionId), {
     files,
     ...(layer ? { layer } : {}),
   } satisfies StoredManifest)
-  await writeForms(deps, site.id, versionId, forms ?? null)
-  await store.putVersion(site, version)
+  await opts.stored?.(version)
+  await store.putVersion(target.ref, version)
   // A deploy nobody finalizes is maintenance's to delete, once it is stale.
-  await queueMaintenance(deps, site, Date.parse(now) + PENDING_TTL_MS)
-  // A newer publish: the one that waited for secrets no longer goes live when they are set. A
-  // restored site's live version waiting to start its server keeps waiting until another goes live.
-  if (
-    site.server?.awaiting &&
-    site.server.awaiting.versionId !== version.id &&
-    !awaitsSecretsLive(site)
-  ) {
-    // Not the live version's wait: the routes don't change.
-    await writeSite(
-      deps,
-      site,
-      s => {
-        if (!s.server?.awaiting || s.server.awaiting.versionId === version.id) return false
-        if (awaitsSecretsLive(s)) return false
-        const { awaiting: _, ...rest } = s.server
-        s.server = rest
-        return true
-      },
-      { routes: false }
-    )
-  }
+  await queueMaintenance(deps, target.site, Date.parse(now) + PENDING_TTL_MS)
+  await opts.recorded?.(version)
   const kept = new Set(layer?.kept)
-  const sent = req.manifest.files.filter(f => !kept.has(f.path))
-  return { kind: 'pending', site, actor, version, files, sent, layer, storage: site.id }
+  return {
+    kind: 'pending',
+    target,
+    actor,
+    version,
+    files,
+    sent: files.filter(f => !kept.has(f.path)),
+    layer,
+  }
 }
+
+/** 409 `retry_later`: the version is being deleted (retention) as it is published again. */
+const retryLater = (target: Target, versionId: string) =>
+  conflict(
+    `Version ${versionId} of ${target.what} is being deleted: deploy again in a minute`,
+    'retry_later'
+  )
 
 const isSecretsMissing = (err: unknown): err is ApiError & { extra: { secrets: string[] } } =>
   err instanceof ApiError && err.code === 'secrets_missing' && Array.isArray(err.extra?.secrets)
@@ -875,10 +942,11 @@ async function preparePath(
   req: DeployRequest,
   acting: Acting
 ): Promise<Prepared> {
-  const { store, blobs, clock } = deps
+  const { store, clock } = deps
   const now = clock.now().toISOString()
   if (site.currentVersionId === null) await publishDefaultHome(deps, user, actor, site, acting)
   let path = await store.getPath(site.id, folder)
+  let made = false
   if (!path) {
     if (folder === SERVER_PATH_FOLDER && site.server?.live) {
       throw conflict(
@@ -893,7 +961,7 @@ async function preparePath(
       )
     }
     await ensureRoomForLivePath(deps, site, { folder }, paths)
-    const made: PathRecord = {
+    const record: PathRecord = {
       siteId: site.id,
       folder,
       id: newId(),
@@ -906,122 +974,63 @@ async function preparePath(
       createdAt: now,
       updatedAt: now,
     }
-    path = (await store.createPath(made)) ? made : await store.getPath(site.id, folder)
+    made = await store.createPath(record)
+    path = made ? record : await store.getPath(site.id, folder)
     if (!path) throw conflict(`${displayPublishPath(folder)} changed meanwhile: publish again`)
   }
-  const policySite = pathPolicySite(site, path)
+  const target = targetOf(site, path)
   // The Path's roles may name groups the site's don't.
-  const pathActor = await actorOn(deps, actor, policySite)
-  if (!can(pathActor, 'site.deploy', policySite)) {
+  const pathActor = await actorOn(deps, actor, target.policy)
+  if (!can(pathActor, 'site.deploy', target.policy)) {
     throw new ApiError(
       403,
       'path_not_yours',
       `${displayPublishPath(folder)} of "${site.name}" is a Path someone else publishes: ask one of its owners (${path.owners.emails.join(', ') || 'the site’s owners'}) to make you a publisher of it, or publish to another folder`
     )
   }
-  if (path.archived) {
-    if (!can(pathActor, 'site.archive', policySite)) {
-      throw new ApiError(
-        400,
-        'owner_only',
-        `${displayPublishPath(folder)} of "${site.name}" is archived: only its owners restore it`
-      )
-    }
-  }
+  await checkRestoreOf(deps, actor, target)
   // Checked before the upload, and again as it goes live (goLive).
   if (!isLivePath(path)) await ensureRoomForLivePath(deps, site, path)
   const prefix = `${folder}/`
-  const what = `${displayPublishPath(folder)} of "${site.name}"`
-  const layered = await layerOn(
-    deps,
-    { storage: path.id, current: path.currentVersionId, what },
-    {
-      ...req,
-      files: req.manifest.files.map(f => ({ ...f, path: f.path.slice(prefix.length) })),
-      ...(req.remove
-        ? { remove: req.remove.map(r => (r.startsWith(prefix) ? r.slice(prefix.length) : r)) }
-        : {}),
-    }
-  )
+  const layered = await layerOn(deps, target, {
+    ...req,
+    files: req.manifest.files.map(f => ({ ...f, path: f.path.slice(prefix.length) })),
+    ...(req.remove
+      ? { remove: req.remove.map(r => (r.startsWith(prefix) ? r.slice(prefix.length) : r)) }
+      : {}),
+  })
   const layer = layered?.layer ?? null
   const files =
     layered?.files ?? req.manifest.files.map(f => ({ ...f, path: f.path.slice(prefix.length) }))
-  const versionId = computeVersionId(files)
-  const ref = pathRef(site, path)
   // Forms are the site's: its review page reads them from the site's live version.
   if (req.forms) {
     throw badRequest(
       `Forms belong to the site, not to the Path /${folder}/: publish them with the site's root, without a path`
     )
   }
-  const result = async (status: 'unchanged'): Promise<Prepared> => {
-    const hints = await pathHints(deps, site)
-    return {
-      kind: 'done',
-      result: {
-        status,
+  return prepareTarget(deps, target, {
+    user,
+    actor,
+    files,
+    layer,
+    made,
+    pending: { path: folder },
+    unchanged: async versionId => {
+      if (path.archived) await unarchivePath(deps, site, path)
+      const hints = await pathHints(deps, site)
+      return {
+        status: 'unchanged',
         versionId,
         site: toSite(deps, actor, site),
         ...(hints.length ? { hints } : {}),
-      },
-    }
-  }
-  if (path.currentVersionId === versionId) {
-    if (path.archived) await unarchivePath(deps, site, path)
-    return result('unchanged')
-  }
-  const known = await reviveVersion(deps, ref, await store.getVersion(ref, versionId))
-  if (known?.status === 'complete') {
-    const live = await goLive(deps, targetOf(site, path), {
-      user,
-      actor,
-      version: known,
-      as: 'publish',
-      status: 'repointed',
-      layer,
-    })
-    return { kind: 'done', result: live as Published & { status: 'repointed' } }
-  }
-  if (known && known.status !== 'pending') throw retryLater(folder)
-  const version: VersionRecord = {
-    siteId: path.id,
-    id: versionId,
-    status: 'pending',
-    fileCount: files.length,
-    totalBytes: files.reduce((n, f) => n + f.size, 0),
-    publishedBy: user.email,
-    path: folder,
-    ...(layer ? { base: layer.base } : {}),
-    createdAt: now,
-  }
-  await blobs.putJson(manifestKey(path.id, versionId), {
-    files,
-    ...(layer ? { layer } : {}),
-  } satisfies StoredManifest)
-  await store.putVersion(ref, version)
-  await queueMaintenance(deps, site, Date.parse(now) + PENDING_TTL_MS)
-  const expires = new Date(clock.now().getTime() + PATH_DEPLOY_TTL_MS).toISOString()
-  await store.notePathDeploy(site.id, versionId, folder, expires)
-  const kept = new Set(layer?.kept)
-  return {
-    kind: 'pending',
-    site,
-    actor,
-    version,
-    files,
-    sent: files.filter(f => !kept.has(f.path)),
-    layer,
-    storage: path.id,
-    path: { record: path, folder },
-  }
+      }
+    },
+    recorded: async version => {
+      const expires = new Date(deps.clock.now().getTime() + PATH_DEPLOY_TTL_MS).toISOString()
+      await deps.store.notePathDeploy(site.id, version.id, folder, expires)
+    },
+  })
 }
-
-/** 409 `retry_later`: the version is being deleted (retention) as it is published again. */
-const retryLater = (folder: string) =>
-  conflict(
-    `This version of ${displayPublishPath(folder)} is being deleted: publish again in a minute`,
-    'retry_later'
-  )
 
 /**
  * The site's first version, when its first publish is to a Path: the default home page, which
@@ -1071,62 +1080,6 @@ async function publishDefaultHome(
     settings: (s, a) => settingsFor(a, s, version),
     acting,
   })
-}
-
-/** Finalize a staged deploy to one of the site's Paths (`notePathDeploy`), if it is one. */
-async function finalizePath(
-  deps: Deps,
-  user: User,
-  actor: Actor,
-  site: SiteRecord,
-  versionId: string
-): Promise<Published | null> {
-  const { store, blobs } = deps
-  for (const folder of await store.pathDeploys(site.id, versionId)) {
-    const path = await store.getPath(site.id, folder)
-    if (!path) continue
-    const ref = pathRef(site, path)
-    const version = await store.getVersion(ref, versionId)
-    if (!version) continue
-    const policySite = pathPolicySite(site, path)
-    if (!can(await actorOn(deps, actor, policySite), 'site.deploy', policySite)) continue
-    const target = targetOf(site, path)
-    if (version.status === 'complete') {
-      const layer =
-        path.currentVersionId === version.id || !version.base
-          ? null
-          : { base: version.base, kept: [] }
-      return goLive(deps, target, { user, actor, version, as: 'publish', layer })
-    }
-    if (version.status !== 'pending') throw retryLater(folder)
-    const claimed = await finalizing(deps, path.id, versionId, async () => {
-      // Read again under the claim: a finalize that held it before may have made it live.
-      const pending = await deps.store.getVersion(ref, versionId)
-      if (pending?.status !== 'pending') return null
-      const manifest = await blobs.getJson<StoredManifest>(manifestKey(path.id, versionId))
-      if (!manifest) throw notFound(`Manifest for deploy ${versionId} is gone; deploy again`)
-      const layer = manifest.layer ?? null
-      if (layer && path.currentVersionId !== layer.base) throw baseChanged(target.what, layer.base)
-      const kept = new Set(layer?.kept)
-      await checkUploads(
-        deps,
-        path.id,
-        versionId,
-        manifest.files.filter(f => !kept.has(f.path)),
-        async () => (await deps.store.getVersion(ref, versionId))?.status === 'pending'
-      )
-      return goLive(deps, target, {
-        user,
-        actor,
-        version: pending,
-        as: 'publish',
-        files: manifest.files,
-        layer,
-      })
-    })
-    return claimed ?? finalizePath(deps, user, actor, site, versionId)
-  }
-  return null
 }
 
 /**
@@ -1514,7 +1467,8 @@ export async function stage(
 ): Promise<DeployResponse> {
   const prepared = await prepare(deps, user, name, admit(raw), principal)
   if (prepared.kind === 'done') return prepared.result
-  const { storage, version, sent, path } = prepared
+  const { target, version, sent } = prepared
+  const { storage, path } = target
   const asSent = (p: string) => (path ? `${path.folder}/${p}` : p)
   const uploads = await mapLimit(sent, PRESIGN_CONCURRENCY, async file => {
     // A store bound by MD5 takes uploads at a staging key, checked and copied in at finalize.
@@ -1542,60 +1496,78 @@ export async function publish(
   versionId: string,
   acting: Acting = {}
 ): Promise<Published> {
-  const { store, blobs } = deps
   const { site, actor } = await requireSiteAs(deps, user, name, 'site.view')
-  const version = await store.getVersion(site, versionId)
+  const staged = await stagedVersion(deps, site, actor, versionId)
+  // Refused like a site that isn’t there (requireSiteAs).
+  if (!staged?.target.path && !can(actor, 'site.deploy', site)) {
+    await requireSiteAs(deps, user, name, 'site.deploy')
+  }
+  if (!staged) throw notFound(`No deploy ${versionId} for "${name}"`)
+  const { target, version } = staged
+  if (version.status === 'pruning' || version.status === 'sweeping') {
+    throw retryLater(target, versionId)
+  }
+  await checkRestoreOf(deps, actor, target)
   const live = (v: VersionRecord): GoLive => ({
     user,
     actor,
     version: v,
     as: 'publish',
-    settings: (s, a) => settingsFor(a, s, v),
+    ...(target.path ? {} : { settings: (s, a) => settingsFor(a, s, v) }),
     acting,
   })
-  if (!version) {
-    const toPath = await finalizePath(deps, user, actor, site, versionId)
-    if (toPath) return toPath
-  }
-  // Refused like a site that isn’t there (requireSiteAs).
-  if (!can(actor, 'site.deploy', site)) await requireSiteAs(deps, user, name, 'site.deploy')
-  if (!version) throw notFound(`No deploy ${versionId} for "${name}"`)
-  if (version.status === 'pruning' || version.status === 'sweeping') {
-    throw conflict(
-      `Version ${versionId} of "${name}" is being deleted: deploy again in a minute`,
-      'retry_later'
-    )
-  }
-  await checkRestore(deps, actor, site)
   if (version.status === 'complete') {
     // Finalizing again: a layered publish still goes live only on top of its base.
     const layer =
-      !version.base || site.currentVersionId === version.id
-        ? null
-        : { base: version.base, kept: [] }
-    return goLive(deps, targetOf(site), { ...live(version), layer })
+      !version.base || target.current === version.id ? null : { base: version.base, kept: [] }
+    return goLive(deps, target, { ...live(version), layer })
   }
-
-  const claimed = await finalizing(deps, site.id, versionId, async () => {
+  const claimed = await finalizing(deps, target.storage, versionId, async () => {
     // Read again under the claim: a finalize that held it before may have made it live.
-    const pending = await store.getVersion(site, versionId)
+    const pending = await deps.store.getVersion(target.ref, versionId)
     if (pending?.status !== 'pending') return null
-    const manifest = await blobs.getJson<StoredManifest>(manifestKey(site.id, versionId))
+    const manifest = await deps.blobs.getJson<StoredManifest>(
+      manifestKey(target.storage, versionId)
+    )
     if (!manifest) throw notFound(`Manifest for deploy ${versionId} is gone; deploy again`)
     const layer = manifest.layer ?? null
-    if (layer && site.currentVersionId !== layer.base) throw baseChanged(`"${name}"`, layer.base)
+    if (layer && target.current !== layer.base) throw baseChanged(target.what, layer.base)
     const kept = new Set(layer?.kept)
     await checkUploads(
       deps,
-      site.id,
+      target.storage,
       versionId,
       manifest.files.filter(f => !kept.has(f.path)),
-      async () => (await store.getVersion(site, versionId))?.status === 'pending'
+      async () => (await deps.store.getVersion(target.ref, versionId))?.status === 'pending'
     )
-    return goLive(deps, targetOf(site), { ...live(pending), files: manifest.files, layer })
+    return goLive(deps, target, { ...live(pending), files: manifest.files, layer })
   })
   // Made live (or deleted) by the finalize before: answered as a finalize of what it is now.
   return claimed ?? publish(deps, user, name, versionId, acting)
+}
+
+/**
+ * The staged version `versionId` names and its target: the site's, else one of its Paths' that
+ * `actor` publishes to (found by `notePathDeploy`, since finalize names only the site).
+ */
+async function stagedVersion(
+  deps: Deps,
+  site: SiteRecord,
+  actor: Actor,
+  versionId: string
+): Promise<{ target: Target; version: VersionRecord } | null> {
+  const version = await deps.store.getVersion(site, versionId)
+  if (version) return { target: targetOf(site), version }
+  for (const folder of await deps.store.pathDeploys(site.id, versionId)) {
+    const path = await deps.store.getPath(site.id, folder)
+    if (!path) continue
+    const target = targetOf(site, path)
+    const staged = await deps.store.getVersion(target.ref, versionId)
+    if (!staged) continue
+    if (!can(await actorOn(deps, actor, target.policy), 'site.deploy', target.policy)) continue
+    return { target, version: staged }
+  }
+  return null
 }
 
 /**
@@ -1706,7 +1678,8 @@ export async function publishBytes(
 
   const prepared = await prepare(deps, user, name, req, opts.principal)
   if (prepared.kind === 'done') return prepared.result
-  const { site, actor, version, layer, storage, path } = prepared
+  const { target, actor, version, layer } = prepared
+  const { storage, path } = target
   await mapLimit(prepared.sent, PUT_CONCURRENCY, async f => {
     await deps.blobs.put(
       siteObjectKey(storage, version.id, f.path),
@@ -1714,7 +1687,7 @@ export async function publishBytes(
       { contentType: f.contentType, cacheControl: cacheControlFor(f.path) }
     )
   })
-  return goLive(deps, targetOf(site, path?.record), {
+  return goLive(deps, target, {
     user,
     actor,
     version,

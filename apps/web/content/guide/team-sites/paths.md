@@ -69,7 +69,8 @@ Click a Path's folder to open its own page. There you can:
 
 - The site's owners own every Path too.
 - A Path's own owners and publishers can publish it and roll it back. Its owners can also change its
-  owners and publishers, and archive or delete it.
+  owners and publishers, and archive or delete it. Rolling back an archived Path keeps it archived:
+  only its owners take it out of the archive.
 - The site's publishers can make new Paths, but can't publish to a Path someone else owns.
 
 ## When it goes wrong

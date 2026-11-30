@@ -1199,8 +1199,8 @@ async function checkUploads(
  * How a version goes live (`goLive`):
  *   - `publish`: a deploy, which restores an archived target (`site.deploy`; `checkRestore` asked
  *     again of a newer copy of the site) and applies the settings it carries;
- *   - `rollback`: a complete version made current again (`site.rollback`); a Path's is restored
- *     too, a site's stays archived if it is;
+ *   - `rollback`: a complete version made current again (`site.rollback`); an archived target,
+ *     the site or a Path, stays archived;
  *   - `start`: the live version's server, waiting to start (a restored site's, servers/api.ts
  *     `startAwaiting`): started and recorded, nothing else, and only while it still waits.
  */
@@ -1238,7 +1238,8 @@ export interface GoLive {
  * current (`GoLive.as`): a publish (finalized, inline, or the repointed shortcut), a rollback, or
  * a restored site's server starting. Only reached once a pending version's bytes have been scanned.
  *
- * In order: a Path checks there is room for another live Path (`ensureRoomForLivePath`); a
+ * In order: a Path this makes live checks there is room for another live Path
+ * (`ensureRoomForLivePath`; an archived Path rolled back stays archived, so needs none); a
  * pending version on a base gets its kept files; a site's version with a server starts it, before anything about the version changes, so a refusal leaves
  * it as it was (a pending one refused only for its secrets waits for them, `awaitSecrets`); a
  * pending version gets its manifest's `generatedIndex` and its rendered pages, and is marked complete; then the target is saved, with a `layer` only while
@@ -1254,9 +1255,11 @@ export async function goLive(deps: Deps, target: Target, opts: GoLive): Promise<
   const layer = opts.layer ?? null
   const pending = version.status === 'pending'
   const first = !path && site.currentVersionId === null
-  const restores = as === 'publish' || (as === 'rollback' && path !== undefined)
+  // Only a publish restores: a rollback (`site.rollback`, publishers too) leaves an archived
+  // target archived, since taking it out of the archive is its owners' (`site.archive`).
+  const restores = as === 'publish'
   if (layer && target.current !== layer.base) throw baseChanged(target.what, layer.base)
-  if (path && restores && !isLivePath(path)) {
+  if (path && (restores || !path.archived) && !isLivePath(path)) {
     await ensureRoomForLivePath(deps, site, path, opts.paths)
   }
   // What the caller holds is never read back.

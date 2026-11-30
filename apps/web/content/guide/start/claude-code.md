@@ -3,7 +3,7 @@ title: Claude Code
 part: start
 order: 40
 summary: Add the Fling plugin to Claude Code, so it can publish your builds and pages.
-sources: [plugin/**, .claude-plugin/**, apps/cli/src/claude.ts, apps/cli/src/commands/setup.ts, apps/cli/src/mcp.ts, apps/web/src/pages/GetStarted.tsx]
+sources: [plugin/**, .claude-plugin/**, apps/cli/src/claude.ts, apps/cli/src/commands/setup.ts, apps/cli/src/mcp.ts, packages/shared/src/mcp/handlers.ts, apps/web/src/pages/GetStarted.tsx]
 verified: 4f53ea6
 ---
 

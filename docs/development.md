@@ -235,12 +235,20 @@ A feature is written once in the core and must work on every platform:
    to the site as it is now.
 2. **Access.** Add the actions to `apps/api/src/policy.ts` with cases in `tests/policy.test.ts`.
    Routes resolve sites through `requireSite`.
-3. **API and MCP.** Add the routes in `apps/api/src/routes/` and the remote MCP tools in
-   `apps/api/src/mcp/`. Shared request and response types go in `packages/shared`.
+3. **API and MCP.** Add the routes in `apps/api/src/routes/`, and shared request and response
+   types in `packages/shared`. An MCP tool both servers offer is written once: its definition in
+   the catalogue (`packages/shared/src/mcp-tools.ts`) and its handler in
+   `packages/shared/src/mcp/handlers.ts` (its summary, data, errors and capability gate), over an
+   operation in `McpOperations` (`packages/shared/src/mcp/operations.ts`). Implement the operation
+   in both adapters: in-process in `apps/api/src/mcp/operations.ts` (calling what the route
+   calls) and over HTTP in `apps/cli/src/mcp-operations.ts` (with the CLI's client), and test the
+   handler against a fake adapter in `packages/shared/tests/mcp-handlers.test.ts`. Only a tool
+   one server alone can offer (publishing inline on the remote server; deploying from disk,
+   pulling or signing in on the local one) is written in that server.
 4. **Capability.** If an instance may switch the feature off, add a config switch and a flag in
    `/.well-known/fling` (`apps/api/src/instance.ts`). Clients check the flag, never the platform.
-5. **Clients.** The web UI goes in `apps/web/src/pages`. The CLI commands and the local MCP tools go
-   in `apps/cli`; update its README, and the plugin's `SKILL.md` if agents should use the feature.
+5. **Clients.** The web UI goes in `apps/web/src/pages`. The CLI commands go in `apps/cli` (the local MCP
+   server picks up a shared tool by itself); update its README, and the plugin's `SKILL.md` if agents should use the feature.
 6. **Platforms.** If the feature needs a new port operation, extend the conformance suite first,
    then every adapter: memory, DynamoDB/S3 and D1/R2/KV.
 7. **Proof.** Add API tests, add a step to the e2e scenario, and run `pnpm gate`.

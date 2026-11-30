@@ -3,7 +3,7 @@ title: Claude Desktop
 part: start
 order: 30
 summary: Install the Fling extension, so Claude Desktop can fling files from your computer.
-sources: [packages/shared/src/sandbox-upload.ts, apps/cli/mcpb/**, apps/cli/src/mcp.ts, apps/cli/src/mcp-entry.ts, apps/cli/src/locate.ts, apps/cli/src/commands/setup.ts, apps/web/src/pages/GetStarted.tsx]
+sources: [packages/shared/src/sandbox-upload.ts, apps/cli/mcpb/**, apps/cli/src/mcp.ts, packages/shared/src/mcp/handlers.ts, apps/cli/src/mcp-entry.ts, apps/cli/src/locate.ts, apps/cli/src/commands/setup.ts, apps/web/src/pages/GetStarted.tsx]
 verified: 0a10243
 ---
 

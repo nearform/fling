@@ -664,7 +664,8 @@ describe('MCP server', () => {
     const m = meFetch()
     const client = await connect(store, m.fetch)
     const res = await client.callTool({ name: 'fling_whoami', arguments: {} })
-    expect(text(res)).toMatch(/^Signed in to server\.test \(Example Fling\) as me@example\.test/)
+    expect(text(res)).toMatch(/^Signed in to Example Fling as me@example\.test/)
+    expect(text(res)).toContain('Fling: server.test (Example Fling)')
     expect(lastMe(m)).toEqual({ origin: SERVER, auth: `Bearer ${TEST_KEY}` })
 
     // `fling logout <url>` of it and `fling login` elsewhere in a terminal: the next call follows.
@@ -1002,7 +1003,9 @@ describe('MCP server', () => {
       arguments: { name: 'taken-one' },
     })
     expect(taken.isError).toBeFalsy()
-    expect(text(taken)).toMatch(/^"taken-one" is taken by someone else\. Suggestions: taken-one-cc/)
+    expect(text(taken)).toMatch(
+      /^"taken-one" is taken by someone else\. Free suggestions: taken-one-cc/
+    )
 
     const gen = await client.callTool({
       name: 'fling_check_name',
@@ -1395,7 +1398,7 @@ describe('local MCP server: Paths', () => {
     'the %s template passes fling_paths_check, offline',
     async template => {
       const { store } = await tempStore()
-      const client = await connect(store)
+      const client = await connect(store, undefined, undefined, { servers: [known(PATHS)] })
       const t = await client.callTool({ name: 'fling_paths_template', arguments: { template } })
       expect(t.isError).toBeFalsy()
       const html = text(t).slice(text(t).indexOf('\n\n') + 2)

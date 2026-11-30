@@ -189,7 +189,8 @@ describe('MCP comment tools', () => {
       arguments: { name: 'deck', body: 'Agreed', replyTo: 't1' },
     })
     expect(text(added)).toMatch(/^Replied to thread t1 on deck/)
-    expect(body(m.calls[1]?.init ?? {})).toEqual({ body: 'Agreed', parentId: 't1' })
+    const post = m.calls.find(c => c.init?.method === 'POST')
+    expect(body(post?.init ?? {})).toEqual({ body: 'Agreed', parentId: 't1' })
     const resolved = await client.callTool({
       name: 'fling_comment_resolve',
       arguments: { name: 'deck', id: 't1' },

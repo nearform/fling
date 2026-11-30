@@ -10,11 +10,14 @@ import { archivePolicyOf, archivePolicyOnOf } from '../archive-policy.ts'
 import type { InstanceMetadata } from '../instance.ts'
 import { ToolError } from './errors.ts'
 
+/** What a gate reads of the metadata. */
+type Capabilities = Pick<InstanceMetadata, 'capabilities'>
+
 export interface Gate {
   /** The flag it reads: what the local server reads its metadata again for when it predates it. */
   capability: string
   /** Whether a Fling with this metadata passes. */
-  on(instance: InstanceMetadata): boolean
+  on(instance: Capabilities): boolean
   /** What the Fling lacks, after its name: "has no Paths". */
   off: string
   /** Refuse when the metadata can't be had (an older server would do the wrong thing). */
@@ -24,7 +27,7 @@ export interface Gate {
 /** A flag; `missing` is what a metadata copy from before the flag means. */
 const flag =
   (name: string, missing = false) =>
-  (instance: InstanceMetadata) =>
+  (instance: Capabilities) =>
     instance.capabilities[name] ?? missing
 
 export const GATES = {
@@ -92,7 +95,7 @@ export const GATES = {
 } as const satisfies Record<string, Gate>
 
 /** Whether a Fling with this metadata passes (none: no). */
-export const gateOn = (gate: Gate, instance: InstanceMetadata | null | undefined): boolean =>
+export const gateOn = (gate: Gate, instance: Capabilities | null | undefined): boolean =>
   instance ? gate.on(instance) : false
 
 /**
@@ -101,7 +104,7 @@ export const gateOn = (gate: Gate, instance: InstanceMetadata | null | undefined
  */
 export function gateRefusal(
   gate: Gate,
-  instance: InstanceMetadata | null | undefined,
+  instance: Pick<InstanceMetadata, 'name' | 'capabilities'> | null | undefined,
   where = ''
 ): string | undefined {
   const refused = instance ? !gate.on(instance) : gate.refuseUnknown === true

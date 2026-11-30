@@ -7,8 +7,10 @@
  * pinned one, or, with several, a request to settle which). `fling_servers` lists them and switches
  * the current one; `fling_login` signs in to a known or new Fling.
  *
- * Tools shared with the remote connector (fling_publish, fling_list, …) take their names,
- * descriptions and schemas from `@fling/shared` mcp-tools, plus `server`. Descriptions and
+ * Tools shared with the remote connector (fling_list, fling_info, …) take their names,
+ * descriptions and schemas from `@fling/shared` mcp-tools, plus `server`, and their handlers from
+ * `@fling/shared/mcp`, run over the HTTP operations (mcp-operations.ts) on the Fling the call
+ * chose; fling_publish and the sandbox upload are this server's own, publishing through deploy.ts. Descriptions and
  * instructions are written when the server starts: with one Fling they name it (its stored
  * `/.well-known/fling`), with none they stay generic, and with several they list them by host.
  * Local extras: fling_deploy (a file, zip or folder on this computer, found by name in Downloads
@@ -30,54 +32,27 @@ import {
   ACCESS_NOTE,
   type AccessLevel,
   accessChangeHint,
-  adminArchivePolicyUrl,
-  archivePolicyOf,
-  archivePolicyOnOf,
   COMMENTS_NOTE,
-  changesAudience,
   checkFormsConfig,
-  commentThreads,
-  deletedText,
-  describeArchivePolicy,
-  describeAudience,
-  describeComments,
   describeFormsSummary,
-  describeGroup,
-  describeGroups,
-  describeMoreSites,
-  describeNotificationSettings,
-  describePathDetail,
-  describePaths,
-  describePathsCheck,
   describePublishHints,
-  describeReadFiles,
-  describeResponses,
-  describeRoles,
   describeServerError,
   describeServerLive,
-  describeSharedSite,
   describeSiteAccess,
-  describeSiteArchive,
-  describeSiteMetrics,
   describeUploadBegun,
-  describeVersionFiles,
-  encodeForAgent,
   FORMS_FILE,
   FORMS_HINT,
   FORMS_NOTE,
   type FormsSummary,
   formatLogLine,
   formsSummaryLines,
-  formsTemplate,
   GUIDE_NOTE,
   INLINE_LARGE,
   type InstanceMetadata,
-  isPathsLimitError,
   isSecretPath,
   isValidSitePath,
   MAX_DEPLOY_BYTES,
   MAX_PATH_FOLDER_LENGTH,
-  MCP_READ_MAX_BYTES,
   type McpToolDef,
   type McpWording,
   mcpToolsFor,
@@ -88,32 +63,37 @@ import {
   needsAudience,
   normalizePathFolder,
   PATH_PUBLISH_NOTE,
-  PATHS_LIMIT_NOTE,
   PULLED_SERVER_NOTE,
-  PullResponseSchema,
-  pageOfFiles,
   privateAudience,
-  recoverableDeletesOf,
   responsesPageUrl,
   reviewUrl,
   SANDBOX_BLOCKED_NOTE,
   SERVER_BUNDLE,
   SERVER_CONFIG_FILE,
-  SERVER_TEMPLATE,
-  SERVER_TEMPLATE_CONFIG,
   SERVERS_NOTE,
   shareForFeedback,
   UploadBeginResponseSchema,
   UploadFinishResponseSchema,
 } from '@fling/shared'
-import { checkPathsIndex } from '@fling/shared/paths-index'
-import { pathsTemplate } from '@fling/shared/paths-templates'
+import {
+  describeError as describeToolError,
+  GATES,
+  gateOn,
+  type McpContext,
+  type McpHandler,
+  type McpOperations,
+  mcpHandlers,
+  needsListing,
+  requireGate,
+  runTool,
+  SHARED_TOOLS,
+  type SharedTool,
+} from '@fling/shared/mcp'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 import { type ApiClient, CliApiError, createApiClient, type FetchLike } from './api.ts'
-import { getArchivePolicy, requireArchivePolicy, setKeep } from './archive-policy.ts'
 import { type LoginResult, loginFlow } from './auth.ts'
 import { findClaudeDesktop, runClaude } from './claude.ts'
 import {
@@ -125,7 +105,6 @@ import {
   systemLocateOptions,
 } from './config.ts'
 import type { OpenLike } from './context.ts'
-import { adminDeletedUrl, describeDeleted, listDeleted, restoreLine } from './deleted.ts'
 import { BaseChangedError, deploy, NameTakenError, resolveSiteName } from './deploy.ts'
 import { type DevServer, startDevServer } from './dev-server.ts'
 import {
@@ -136,7 +115,7 @@ import {
   systemDoctorDeps,
 } from './doctor.ts'
 import { CliError, EXIT_NOT_LOGGED_IN, NoServerError } from './errors.ts'
-import { formsEnabled, getForms, getResponses, planForms, submitResponse } from './forms.ts'
+import { formsEnabled, getForms, planForms } from './forms.ts'
 import { defaultNameFor, prepareInput } from './inputs.ts'
 import { loadFreshInstance, loadInstance, loadInstanceWith, releaseTracking } from './instance.ts'
 import {
@@ -153,6 +132,7 @@ import {
   SecretFilesError,
   withHtmlListing,
 } from './manifest.ts'
+import { httpOperations, operationErrorOf } from './mcp-operations.ts'
 import {
   addServerOnStart,
   describeServer,
@@ -179,54 +159,8 @@ import {
 } from './pull.ts'
 import { createReadyWaiter, type ReadyWaiter } from './ready.ts'
 import { buildSiteManifest, findServer, serverRequest } from './server-build.ts'
-import { checkSince, egressOf, readLogs, serverErrorOf, serversEnabled } from './site-server.ts'
-import {
-  accessLevelsEnabled,
-  addComment,
-  archiveSite,
-  audiencesEnabled,
-  changeGroupMembers,
-  checkName,
-  commentsEnabled,
-  createGroup,
-  deleteComment,
-  deleteGroup,
-  deleteSite,
-  getGroup,
-  getNotifications,
-  getPath,
-  getSite,
-  groupsEnabled,
-  listComments,
-  listGroups,
-  listPaths,
-  listShared,
-  listSharedPage,
-  listSites,
-  listSitesPage,
-  notificationsEnabled,
-  pathPublishEnabled,
-  pathsEnabled,
-  pathVersionFiles,
-  pullEnabled,
-  renameGroup,
-  resolveComment,
-  rollback,
-  rollbackPath,
-  setAccess,
-  setAudience,
-  setNotifications,
-  setRoles,
-  setVisibility,
-  share,
-  siteRolesEnabled,
-  sitesBaseOf,
-  sitesPattern,
-  siteUrlFor,
-  versionFiles,
-  whoami,
-} from './sites.ts'
-import { getSiteMetrics, getYourSitesMetrics, metricsEnabled } from './stats.ts'
+import { egressOf, serverErrorOf, serversEnabled } from './site-server.ts'
+import { commentsEnabled, notificationsEnabled, whoami } from './sites.ts'
 import { mcpUpdateNote, newerRelease } from './update-check.ts'
 import { silentLogger } from './utils/logger.ts'
 import { formatBytes } from './utils/output.ts'
@@ -307,7 +241,7 @@ export const mcpLocalInstructions = (
   ].join('\n\n')
 
 type DeployOutcome =
-  | { kind: 'needs_decision'; summary: string; data: unknown }
+  | { kind: 'needs_decision'; summary: string; data?: unknown }
   | { kind: 'deployed'; summary: string; data: unknown }
 
 /** The Fling a call goes to. */
@@ -414,37 +348,15 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
     return instance ? privateAudience(instance) : 'anyone signed in to this Fling'
   }
 
-  /**
-   * Refuse an access level the call's Fling doesn't know (an older server would ignore it), its
-   * metadata fetched again when the stored copy predates them.
-   */
-  async function requireAccessLevels(target: Target) {
-    const instance = await loadInstanceWith(store, target.config, fetchImpl, 'accessLevels')
-    if (instance && !accessLevelsEnabled(instance)) {
-      throw new CliError(
-        `${instance.name} (${serverLabel(target.url)}) has no access levels yet: leave out \`access\`, then use fling_set_visibility or fling_set_audience`
-      )
-    }
-  }
+  /** How the shared gates check the call's Fling: its metadata read again when it predates a flag. */
+  const gatesOn = (t: Target) => ({
+    where: ` (${serverLabel(t.url)})`,
+    instanceWith: (capability: string) => loadInstanceWith(store, t.config, fetchImpl, capability),
+  })
 
   /**
-   * Refuse to change owners or publishers on a Fling without them, its metadata fetched again when
-   * the stored copy predates them.
-   */
-  async function requireSiteRoles(target: Target) {
-    const instance = await loadInstanceWith(store, target.config, fetchImpl, 'siteRoles')
-    if (instance && !siteRolesEnabled(instance)) {
-      throw new CliError(
-        `${instance.name} (${serverLabel(target.url)}) has no site owners and publishers yet`
-      )
-    }
-    return instance
-  }
-
-  /**
-   * A path publish's folder, normalised, on a Fling that takes it (its metadata fetched again when
-   * the stored copy predates it). Refused without it: an older server would ignore the path and
-   * replace the whole site with the folder.
+   * A path publish's folder, normalised, on a Fling that takes it. Refused without it: an older
+   * server would ignore the path and replace the whole site with the folder.
    */
   async function publishFolder(target: Target, raw: string) {
     const folder = normalizePathFolder(raw)
@@ -453,51 +365,27 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
         `Invalid path "${raw}": use one top-level folder of the site, like "PAY-412" (no dotfiles, at most ${MAX_PATH_FOLDER_LENGTH} characters)`
       )
     }
-    const instance = await loadInstanceWith(store, target.config, fetchImpl, 'pathPublish')
-    if (!pathPublishEnabled(instance)) {
-      throw new CliError(
-        `${instance?.name ?? 'This Fling'} (${serverLabel(target.url)}) can't publish to a path yet: publish the whole site instead`
-      )
-    }
+    await requireGate(GATES.pathPublish, gatesOn(target))
     return folder
   }
 
-  /**
-   * Refuse to pull from, or publish on a base to, a Fling without it (its metadata fetched again
-   * when the stored copy predates it): an older server would ignore `base` and replace the site.
-   */
-  async function requirePull(target: Target) {
-    const instance = await loadInstanceWith(store, target.config, fetchImpl, 'pull')
-    if (!pullEnabled(instance)) {
-      throw new CliError(
-        `${instance?.name ?? 'This Fling'} (${serverLabel(target.url)}) can't pull sites or publish on a pulled version yet`
-      )
-    }
-  }
+  /** The operations on the call's Fling, over its API. */
+  const operationsOn = (t: Target, instance: InstanceMetadata | null) =>
+    httpOperations({
+      client: t.client,
+      fetch: fetchImpl,
+      name: instance?.name ?? 'this Fling',
+      freshInstance: () => loadFreshInstance(store, t.config, fetchImpl),
+      edgeReady: async (url, paths) => (await edgeReady(url, paths)).ready,
+    })
 
-  /**
-   * A Path's folder, normalised, on a Fling with Paths (its metadata fetched again when the stored
-   * copy predates them).
-   */
-  async function pathOn(target: Target, raw: string) {
-    const folder = normalizePathFolder(raw)
-    if (folder === null) {
-      throw new CliError(
-        `"${raw}" is not a Path: give one top-level folder of the site, like "PAY-412"`
-      )
-    }
-    await requirePaths(target)
-    return folder
-  }
-
-  /** Refuse a Paths call to a Fling without them; returns its metadata. */
-  async function requirePaths(target: Target) {
-    const instance = await loadInstanceWith(store, target.config, fetchImpl, 'paths')
-    if (instance && !pathsEnabled(instance)) {
-      throw new CliError(`${instance.name} (${serverLabel(target.url)}) has no Paths`)
-    }
-    return instance
-  }
+  /** The shared handlers' view of the call's Fling. */
+  const contextOn = (t: Target, instance: InstanceMetadata | null): McpContext => ({
+    instance,
+    server: t.url,
+    local: true,
+    ...gatesOn(t),
+  })
 
   /** The Fling a pulled folder came from (its site link), to deploy it there; else undefined. */
   async function linkedServer(path: string): Promise<string | undefined> {
@@ -530,13 +418,13 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
   async function run(
     tool: string,
     server: string | undefined,
-    op: (t: Target) => Promise<{ summary: string; data: unknown }>
+    op: (t: Target) => Promise<{ summary: string; data?: unknown }>
   ): Promise<CallToolResult> {
     try {
       const t = await target(server, tool)
       const { summary, data } = await op(t)
       const update = PUBLISHING_TOOLS.has(tool) ? await updateNoteFor(t) : ''
-      return textResult(`${summary}${update}\n\n${JSON.stringify(data, null, 2)}`)
+      return textResult(framed({ summary: `${summary}${update}`, data }))
     } catch (error) {
       return failure(error)
     }
@@ -576,14 +464,13 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
       confirmPublicServer?: boolean
     }
   ): Promise<DeployOutcome> {
-    if (opts.access) await requireAccessLevels(t)
+    if (opts.access) await requireGate(GATES.accessLevels, gatesOn(t))
     const link = opts.link ?? null
-    if ((link && !opts.force) || opts.base !== undefined) await requirePull(t)
+    if ((link && !opts.force) || opts.base !== undefined) await requireGate(GATES.pull, gatesOn(t))
     const folder = opts.folder === undefined ? undefined : await publishFolder(t, opts.folder)
     // Where the files land in the site: a path publish's Path, or the Path a pull was of.
     const shownFolder = folder ?? link?.path
     const inFolder = (file: string) => (shownFolder === undefined ? file : `${shownFolder}/${file}`)
-    const top = folder === undefined ? 'at the root' : `in /${folder}/`
     const source = await findServer(dir)
     if (source && shownFolder !== undefined) {
       throw new CliError(
@@ -609,19 +496,14 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
     if (!asItIs && !hasRootIndex(local, (await t.instance())?.capabilities.markdown === true)) {
       const pages = htmlPages(local).map(f => f.path)
       if (pages.length > 0 && opts.listHtml === undefined) {
-        const shown = pages.slice(0, 20)
         return {
           kind: 'needs_decision',
-          summary:
-            `Not published yet: there is no index.html ${top}, but there ${pages.length === 1 ? 'is 1 HTML page' : `are ${pages.length} HTML pages`}. ` +
-            'Ask the user whether to generate an index.html listing them (call again with `listHtml: true`) or to publish ' +
-            `without one (\`listHtml: false\` — the root URL will 404, the pages still work at their own paths). Then call ${opts.retryWith} again with the same arguments plus \`listHtml\`.`,
-          data: {
-            status: 'needs_decision',
-            htmlPages: shown,
-            ...(pages.length > shown.length ? { moreHtmlPages: pages.length - shown.length } : {}),
-            fileCount: local.files.length,
-          },
+          ...needsListing({
+            name: opts.name,
+            htmlPages: pages,
+            retryWith: opts.retryWith,
+            ...(folder === undefined ? {} : { folder }),
+          }),
         }
       }
       if (opts.listHtml) {
@@ -1015,7 +897,7 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
     },
     args =>
       run('fling_pull', args.server, async t => {
-        await requirePull(t)
+        await requireGate(GATES.pull, gatesOn(t))
         const path = args.path === undefined ? undefined : normalizePathFolder(args.path)
         if (path === null) {
           throw new CliError(
@@ -1047,49 +929,6 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
           data: pulled,
         }
       })
-  )
-
-  server.registerTool(mcpTools.readFiles.name, serverTool(mcpTools.readFiles), args =>
-    run(mcpTools.readFiles.name, args.server, async t => {
-      await requirePull(t)
-      const path = args.path === undefined ? undefined : normalizePathFolder(args.path)
-      if (path === null)
-        throw new CliError(`Invalid path "${args.path}": use one of the site's Paths`)
-      const pulled = await t.client.request(
-        'GET',
-        `/api/sites/${encodeURIComponent(args.name)}/pull`,
-        { schema: PullResponseSchema, query: { version: args.versionId, path } }
-      )
-      // A Path's files, named within it as fling_publish with `path` takes them.
-      const prefix = path === undefined ? '' : `${path}/`
-      const within = pulled.files.map(f => ({ ...f, path: f.path.slice(prefix.length) }))
-      const { page, tooLarge, missing, nextCursor } = pageOfFiles(within, {
-        paths: args.paths,
-        cursor: args.cursor,
-        budget: MCP_READ_MAX_BYTES,
-      })
-      const read = await Promise.all(
-        page.map(async ({ url, ...f }) => {
-          const res = await fetchImpl(url)
-          if (!res.ok) throw new CliError(`Could not read ${f.path}: HTTP ${res.status}`)
-          return { ...f, ...encodeForAgent(f.path, new Uint8Array(await res.arrayBuffer())) }
-        })
-      )
-      const files = [
-        ...read,
-        ...tooLarge.map(({ url: _url, ...f }) => ({ ...f, tooLarge: true as const })),
-      ].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
-      const result = {
-        name: args.name,
-        versionId: pulled.versionId,
-        ...(path === undefined ? {} : { path }),
-        files,
-        missing,
-        ...(nextCursor ? { nextCursor } : {}),
-        ...(pulled.server ? { server: pulled.server } : {}),
-      }
-      return { summary: describeReadFiles(args.name, result), data: result }
-    })
   )
 
   server.registerTool(
@@ -1205,12 +1044,8 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
     ),
     args =>
       run(beginDef.name, args.server, async t => {
-        if ((await t.instance())?.capabilities.sandboxUpload !== true) {
-          throw new CliError(
-            `${t.url} has no sandbox uploads yet (it runs an older Fling): publish with fling_publish instead`
-          )
-        }
-        if (args.access) await requireAccessLevels(t)
+        await requireGate(GATES.sandboxUpload, gatesOn(t))
+        if (args.access) await requireGate(GATES.accessLevels, gatesOn(t))
         const access = args.access ?? (args.public ? 'public' : undefined)
         const begun = await t.client.request(
           'POST',
@@ -1263,18 +1098,11 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
           }
         )
         if (outcome.kind === 'needs_decision') {
-          const n = outcome.htmlPages.length
-          return {
-            summary:
-              `Not published yet: the upload has no index.html but ${n === 1 ? '1 HTML page' : `${n} HTML pages`}. ` +
-              'Ask the user whether to generate an index.html listing them (`listHtml: true`) or to publish without ' +
-              'one (`listHtml: false`, the root URL will 404), then call fling_upload_finish again with `listHtml`.',
-            data: {
-              status: 'needs_decision',
-              htmlPages: outcome.htmlPages.slice(0, 20),
-              fileCount: outcome.fileCount,
-            },
-          }
+          return needsListing({
+            name: 'the site',
+            htmlPages: outcome.htmlPages,
+            retryWith: 'fling_upload_finish',
+          })
         }
         const instance = await t.instance()
         const review =
@@ -1327,24 +1155,17 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
           source = await resolveInput(args.path as string, locate)
           name = defaultNameFor(source.path, source.isDirectory)
         }
-        const check = await checkName(t.client, name)
-        const base = check.status === 'invalid' ? null : sitesBaseOf(await t.instance())
-        const url = base ? siteUrlFor(name, base) : null
-        const suggestions = check.suggestions.length
-          ? ` Suggestions: ${check.suggestions.join(', ')}.`
-          : ''
-        const summary = {
-          available: `"${name}" is available${url ? ` → ${url}` : ''}.`,
-          yours: `"${name}" is the user's existing site${url ? ` (${url})` : ''} — deploying updates it.`,
-          taken: `"${name}" is taken by someone else.${suggestions}`,
-          invalid: `"${name}" is not a valid site name.${suggestions}`,
-        }[check.status]
+        const instance = await t.instance()
+        const out = await runTool(
+          'checkName',
+          { name },
+          operationsOn(t, instance),
+          contextOn(t, instance)
+        )
         return {
-          summary,
+          summary: `${out.summary}${onFling(t.url, instance)}`,
           data: {
-            ...check,
-            url,
-            server: t.url,
+            ...out.data,
             ...(source
               ? { generated: true, source: { path: source.path, foundIn: source.foundIn } }
               : {}),
@@ -1544,683 +1365,65 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
     }
   )
 
-  const t = mcpTools
-  server.registerTool(t.list.name, serverTool(t.list), args =>
-    run(t.list.name, args.server, async target => {
-      const { client, url } = target
-      // With `limit`, one page after `cursor`; without it, every site.
-      const paged = args.limit
-      const page = { sort: args.sort, ...(args.cursor ? { cursor: args.cursor } : {}) }
-      if (args.shared) {
-        const instance = await target.instance()
-        if (instance && !audiencesEnabled(instance)) {
-          throw new CliError(
-            `${instance.name} (${serverLabel(url)}) can't limit a site to listed people, so nothing is shared`
-          )
-        }
-        const { sites, cursor } = paged
-          ? await listSharedPage(client, { ...page, limit: paged })
-          : { sites: await listShared(client, { sort: args.sort }), cursor: undefined }
-        const lines = sites.map(describeSharedSite).join('\n')
-        return {
-          summary: `${sites.length} site(s) shared with you on ${serverLabel(url)}${lines ? `:\n${lines}` : ''}${describeMoreSites(cursor)}`,
-          data: { sites, ...(paged ? { cursor } : {}) },
-        }
-      }
-      const { sites, cursor } = paged
-        ? await listSitesPage(client, { ...page, archived: args.archived, limit: paged })
-        : {
-            sites: await listSites(client, { archived: args.archived, sort: args.sort }),
-            cursor: undefined,
+  /** What some shared tools' descriptions add on this server. */
+  const localNotes: Partial<Record<SharedTool, string>> = {
+    pathsTemplate: " To deploy a folder with it, save it as the folder's index.html.",
+    formsTemplate: ` To deploy a folder with it, save it as ${FORMS_FILE} at the folder's top.`,
+    serverTemplate:
+      " On this computer a folder's server can also be a server.ts with npm dependencies: fling_deploy bundles it.",
+  }
+
+  // The shared tools (@fling/shared/mcp): one whose capability no Fling known at start has is not
+  // offered; each call checks the Fling it goes to. A template or a check asks no Fling.
+  for (const tool of SHARED_TOOLS) {
+    // fling_check_name, with `path`, is above.
+    if (tool === 'checkName') continue
+    const handler = mcpHandlers[tool] as McpHandler<unknown>
+    const { gate } = handler
+    if (gate && !servers.some(s => gateOn(gate, s.instance))) continue
+    const def = mcpTools[tool]
+    const description = `${def.description}${localNotes[tool] ?? ''}`
+    if (handler.offline) {
+      server.registerTool(
+        def.name,
+        {
+          title: def.title,
+          description,
+          inputSchema: def.inputSchema,
+          annotations: def.annotations,
+        },
+        async (args: Record<string, unknown>) => {
+          try {
+            const out = await runTool(tool, args as never, OFFLINE, OFFLINE_CONTEXT)
+            return textResult(framed(out, handler.dataInText))
+          } catch (error) {
+            return failure(error)
           }
-      return {
-        summary: `${sites.length} site(s) on ${serverLabel(url)}${describeMoreSites(cursor)}`,
-        data: { sites, ...(paged ? { cursor } : {}) },
-      }
-    })
-  )
-
-  server.registerTool(t.info.name, serverTool(t.info), args =>
-    run(t.info.name, args.server, async target => {
-      if (args.path !== undefined) {
-        const path = await getPath(target.client, args.name, await pathOn(target, args.path))
-        return { summary: describePathDetail(args.name, path), data: { name: args.name, ...path } }
-      }
-      const site = await getSite(target.client, args.name)
-      const access = site.audience ? `\n${describeAudience(site, await membersOn(target))}` : ''
-      const current = site.versions.find(v => v.id === site.currentVersionId)
-      const by = current?.publishedBy ? ` by ${current.publishedBy}` : ''
-      const to = current?.path ? ` to /${current.path}/` : ''
-      const published = by || to ? `\nCurrent version published${by}${to}` : ''
-      const roles = site.owners ? `\n${describeRoles(site)}` : ''
-      const archiving = describeSiteArchive(site)
-        .map(line => `\n${line}`)
-        .join('')
-      return {
-        summary: `${site.name}: ${site.url}${access}${roles}${published}${archiving}`,
-        data: site,
-      }
-    })
-  )
-
-  server.registerTool(t.files.name, serverTool(t.files), args =>
-    run(t.files.name, args.server, async target => {
-      if (args.path !== undefined) {
-        const folder = await pathOn(target, args.path)
-        const result = await pathVersionFiles(target.client, args.name, folder, args.versionId)
-        return {
-          summary: describeVersionFiles(`${args.name} /${folder}/`, result, {
-            current: result.current,
-            url: result.url,
-          }),
-          data: result,
         }
-      }
-      const result = await versionFiles(target.client, args.name, args.versionId)
-      return {
-        summary: describeVersionFiles(result.name, result, {
-          current: result.current,
-          url: result.url,
-        }),
-        data: result,
-      }
-    })
-  )
-
-  server.registerTool(t.share.name, serverTool(t.share), args =>
-    run(t.share.name, args.server, async ({ client }) => {
-      if (args.refresh && args.revoke) throw new CliError('Use either refresh or revoke, not both')
-      const result = await share(client, args.name, args)
-      if (result.action === 'revoked')
-        return { summary: `Share link for ${args.name} revoked`, data: result }
-      let edge = { ready: true, note: '' }
-      if (result.action !== 'existing') {
-        const files = await versionFiles(client, args.name).catch(() => null)
-        edge = await edgeReady(result.shareUrl, files?.files.map(f => f.path) ?? [])
-      }
-      return {
-        summary: `Share link (${result.action}): ${result.shareUrl} — anyone with it can view the site${edge.note}`,
-        data: { ...result, ready: edge.ready },
-      }
-    })
-  )
-
-  server.registerTool(t.setAccess.name, serverTool(t.setAccess), args =>
-    run(t.setAccess.name, args.server, async target => {
-      await requireAccessLevels(target)
-      const site = await setAccess(
-        target.client,
-        args.name,
-        args.access,
-        needsAudience(args.access)
-          ? { emails: args.emails ?? [], groups: args.groups ?? [] }
-          : undefined
       )
-      const instance = await target.instance()
-      return {
-        summary: `${site.name}: ${describeAudience(site, await membersOn(target))}${onFling(target.url, instance)}`,
-        data: site,
-      }
-    })
-  )
-
-  server.registerTool(t.setVisibility.name, serverTool(t.setVisibility), args =>
-    run(t.setVisibility.name, args.server, async ({ client }) => {
-      const site = await setVisibility(client, args.name, args.visibility)
-      return { summary: `${site.name} is now ${site.visibility}: ${site.url}`, data: site }
-    })
-  )
-
-  // Audiences: offered when a Fling known at start has them; each call checks the Fling it goes to.
-  if (servers.some(s => audiencesEnabled(s.instance))) {
-    server.registerTool(t.setAudience.name, serverTool(t.setAudience), args =>
-      run(t.setAudience.name, args.server, async target => {
-        const instance = await target.instance()
-        if (instance && !audiencesEnabled(instance)) {
-          throw new CliError(
-            `${instance.name} (${serverLabel(target.url)}) can't limit a site to listed people`
+      continue
+    }
+    server.registerTool(
+      def.name,
+      serverTool(def, description),
+      async ({ server: chosen, ...args }: Record<string, unknown>) =>
+        run(def.name, chosen as string | undefined, async t => {
+          const instance = await t.instance()
+          const out = await runTool(
+            tool,
+            args as never,
+            operationsOn(t, instance),
+            contextOn(t, instance)
           )
-        }
-        const change = {
-          add: args.add,
-          remove: args.remove,
-          set: args.set,
-          addGroups: args.addGroups,
-          removeGroups: args.removeGroups,
-          setGroups: args.setGroups,
-          clear: args.clear,
-        }
-        if (!changesAudience(change)) {
-          throw new CliError(
-            'Pass `add`, `remove`, `set`, `addGroups`, `removeGroups`, `setGroups` or `clear`'
-          )
-        }
-        const site = await setAudience(target.client, args.name, change)
-        return {
-          summary: `${site.name}: ${describeAudience(site, await membersOn(target))}${onFling(target.url, instance)}`,
-          data: site,
-        }
-      })
-    )
-  }
-
-  // Owners and publishers: each call checks the Fling it goes to.
-  for (const [def, which] of [
-    [t.setOwners, 'owners'],
-    [t.setPublishers, 'publishers'],
-  ] as const) {
-    server.registerTool(def.name, serverTool(def), args =>
-      run(def.name, args.server, async target => {
-        const instance = await requireSiteRoles(target)
-        const change = {
-          add: args.add,
-          remove: args.remove,
-          set: args.set,
-          addGroups: args.addGroups,
-          removeGroups: args.removeGroups,
-          setGroups: args.setGroups,
-        }
-        if (!changesAudience(change)) {
-          throw new CliError(
-            'Pass `add`, `remove`, `set`, `addGroups`, `removeGroups` or `setGroups`'
-          )
-        }
-        const site = await setRoles(target.client, args.name, which, change)
-        return {
-          summary: `${site.name}: ${describeRoles(site)}${onFling(target.url, instance)}`,
-          data: site,
-        }
-      })
-    )
-  }
-
-  // Groups: offered when a Fling known at start has them; each call checks the Fling it goes to.
-  if (servers.some(s => groupsEnabled(s.instance))) {
-    /** The call's Fling, refused when it has no groups. */
-    const withGroups = async (target: Target) => {
-      const instance = await target.instance()
-      if (instance && !groupsEnabled(instance)) {
-        throw new CliError(`${instance.name} (${serverLabel(target.url)}) has no groups`)
-      }
-      return instance
-    }
-
-    server.registerTool(t.groups.name, serverTool(t.groups), args =>
-      run(t.groups.name, args.server, async target => {
-        const instance = await withGroups(target)
-        const [groups, me] = await Promise.all([
-          listGroups(target.client, { mine: args.mine, members: args.members }),
-          whoami(target.client),
-        ])
-        const which = args.members ? ' of exactly those people' : ''
-        return {
-          summary:
-            args.members && groups.length === 0
-              ? `No group has exactly those people${onFling(target.url, instance)}`
-              : `${groups.length} ${args.mine ? 'of your ' : ''}group(s)${which}${onFling(target.url, instance)}\n${describeGroups(groups, me.email)}`,
-          data: { groups },
-        }
-      })
-    )
-
-    server.registerTool(t.groupShow.name, serverTool(t.groupShow), args =>
-      run(t.groupShow.name, args.server, async target => {
-        await withGroups(target)
-        const group = await getGroup(target.client, args.slug)
-        return { summary: describeGroup(group), data: group }
-      })
-    )
-
-    server.registerTool(t.groupCreate.name, serverTool(t.groupCreate), args =>
-      run(t.groupCreate.name, args.server, async target => {
-        const instance = await withGroups(target)
-        const group = await createGroup(target.client, {
-          slug: args.slug,
-          name: args.name,
-          members: args.members,
-        })
-        return {
-          summary: `Created ${describeGroup(group)}${onFling(target.url, instance)}`,
-          data: group,
-        }
-      })
-    )
-
-    server.registerTool(t.groupMembers.name, serverTool(t.groupMembers), args =>
-      run(t.groupMembers.name, args.server, async target => {
-        await withGroups(target)
-        if (!args.add?.length && !args.remove?.length) {
-          throw new CliError('Pass `add` or `remove`')
-        }
-        const group = await changeGroupMembers(target.client, args.slug, {
-          add: args.add,
-          remove: args.remove,
-        })
-        return { summary: describeGroup(group), data: group }
-      })
-    )
-
-    server.registerTool(t.groupRename.name, serverTool(t.groupRename), args =>
-      run(t.groupRename.name, args.server, async target => {
-        await withGroups(target)
-        const group = await renameGroup(target.client, args.slug, args.name)
-        return { summary: describeGroup(group), data: group }
-      })
-    )
-
-    server.registerTool(t.groupDelete.name, serverTool(t.groupDelete), args =>
-      run(t.groupDelete.name, args.server, async target => {
-        await withGroups(target)
-        const result = await deleteGroup(target.client, args.slug)
-        return {
-          summary: `Group ${args.slug} deleted. Sites whose audience named it keep their restriction: anyone it let in has lost access`,
-          data: result,
-        }
-      })
-    )
-  }
-
-  server.registerTool(t.archive.name, serverTool(t.archive), args =>
-    run(t.archive.name, args.server, async ({ client }) => {
-      const site = await archiveSite(client, args.name, { unarchive: args.unarchive })
-      return { summary: `${site.name} ${args.unarchive ? 'restored' : 'archived'}`, data: site }
-    })
-  )
-
-  server.registerTool(t.delete.name, serverTool(t.delete), args =>
-    run(t.delete.name, args.server, async target => {
-      const instance = await loadFreshInstance(store, target.config, fetchImpl)
-      const recoverable = recoverableDeletesOf(instance)
-      const result = await deleteSite(target.client, args.name)
-      return {
-        summary: `${deletedText(recoverable, args.name)}${onFling(target.url, instance)}`,
-        data: { ...result, recoverable },
-      }
-    })
-  )
-
-  // The archive policy: fling_keep is offered when a Fling known at start archives sites, and
-  // checks the Fling each call goes to; the status when one has the policy in any form (archiving,
-  // or purging only), the server's to refuse (admins only, any credential).
-  if (servers.some(s => archivePolicyOf(s.instance))) {
-    server.registerTool(t.keep.name, serverTool(t.keep), args =>
-      run(t.keep.name, args.server, async target => {
-        const instance = await loadInstanceWith(store, target.config, fetchImpl, 'archivePolicy')
-        requireArchivePolicy(instance, ` (${serverLabel(target.url)})`)
-        const site = await setKeep(target.client, args.name, args.keep, {
-          appOrigin: instance?.appOrigin,
-        })
-        return {
-          summary: `${
-            args.keep
-              ? `${site.name} is kept: the archive policy never archives it for disuse (undo with fling_keep keep: false).`
-              : `${site.name} is no longer kept: it is archived like any site once nobody views or publishes it for a while.`
-          }${onFling(target.url, instance)}`,
-          data: site,
-        }
-      })
-    )
-  }
-
-  if (servers.some(s => archivePolicyOnOf(s.instance))) {
-    server.registerTool(t.adminArchivePolicy.name, serverTool(t.adminArchivePolicy), args =>
-      run(t.adminArchivePolicy.name, args.server, async target => {
-        const instance = await target.instance()
-        const status = await getArchivePolicy(target.client, { instanceName: instance?.name })
-        const appOrigin = instance?.appOrigin ?? target.url
-        return {
-          summary: `${describeArchivePolicy(status, { fling: instance?.name ?? serverLabel(target.url), appOrigin })}${onFling(target.url, instance)}`,
-          data: { ...status, switchUrl: adminArchivePolicyUrl(appOrigin) },
-        }
-      })
-    )
-  }
-
-  const adminDeleted = t.adminDeleted
-  server.registerTool(adminDeleted.name, serverTool(adminDeleted), args =>
-    run(adminDeleted.name, args.server, async target => {
-      const instance = await target.instance()
-      const { deleted, cursor } = await listDeleted(target.client, {
-        name: args.name,
-        order: args.order,
-        limit: args.limit,
-        cursor: args.cursor,
-        instanceName: instance?.name,
-      })
-      const appOrigin = instance?.appOrigin ?? target.url
-      const more = cursor ? `\nThere are more: pass cursor "${cursor}" for the next page.` : ''
-      return {
-        summary: `${describeDeleted(deleted, instance, args)}${more}\n${restoreLine(appOrigin)} (an admin's browser session; there is no tool for either)${onFling(target.url, instance)}`,
-        data: { deleted, cursor, restoreUrl: adminDeletedUrl(appOrigin) },
-      }
-    })
-  )
-
-  server.registerTool(t.rollback.name, serverTool(t.rollback), args =>
-    run(t.rollback.name, args.server, async target => {
-      if (args.path !== undefined) {
-        const folder = await pathOn(target, args.path)
-        const path = await rollbackPath(target.client, args.name, folder, args.versionId)
-        return {
-          summary: `/${folder}/ of ${args.name} now serves version ${path.currentVersionId}: ${path.url} (the rest of the site untouched)`,
-          data: { name: args.name, ...path },
-        }
-      }
-      const site = await rollback(target.client, args.name, args.versionId)
-      return {
-        summary: `${site.name} now serves version ${site.currentVersionId}: ${site.url}`,
-        data: site,
-      }
-    })
-  )
-
-  // Metrics: offered when a Fling known at start has them; each call checks the Fling it goes to.
-  if (servers.some(s => metricsEnabled(s.instance) === true)) {
-    server.registerTool(t.stats.name, serverTool(t.stats), args =>
-      run(t.stats.name, args.server, async target => {
-        const instance = await loadInstanceWith(store, target.config, fetchImpl, 'metrics')
-        if (metricsEnabled(instance) === false) {
-          throw new CliError(
-            `${instance?.name ?? 'This Fling'} (${serverLabel(target.url)}) has no site metrics`
-          )
-        }
-        const metrics =
-          args.name === undefined
-            ? await getYourSitesMetrics(target.client, instance?.name)
-            : await getSiteMetrics(target.client, args.name, instance?.name)
-        return {
-          summary: `${describeSiteMetrics(metrics, instance?.name)}${onFling(target.url, instance)}`,
-          data: metrics,
-        }
-      })
-    )
-  }
-
-  // Paths: the list is offered when a Fling known at start has them, and each call checks the
-  // Fling it goes to; the template and the check are local, no Fling asked.
-  if (servers.some(s => pathsEnabled(s.instance))) {
-    server.registerTool(t.paths.name, serverTool(t.paths), args =>
-      run(t.paths.name, args.server, async target => {
-        const instance = await requirePaths(target)
-        const paths = await listPaths(target.client, args.name)
-        return {
-          summary: `${describePaths(args.name, paths)}${onFling(target.url, instance)}`,
-          data: { name: args.name, paths },
-        }
-      })
-    )
-  }
-
-  server.registerTool(
-    t.pathsTemplate.name,
-    {
-      title: t.pathsTemplate.title,
-      description: `${t.pathsTemplate.description} To deploy a folder with it, save it as the folder's index.html.`,
-      inputSchema: t.pathsTemplate.inputSchema,
-      annotations: t.pathsTemplate.annotations,
-    },
-    async args => {
-      try {
-        const html = pathsTemplate(args.template, { title: args.title })
-        return textResult(
-          `A starter "${args.template}" home page with its Paths block in place. Adapt it to what the user wants ` +
-            "while keeping the block, check it with fling_paths_check, then publish it as the site's root " +
-            'index.html (without `path`), or save it as index.html at the top of a folder to deploy.\n\n' +
-            html
-        )
-      } catch (error) {
-        return failure(error)
-      }
-    }
-  )
-
-  server.registerTool(
-    t.pathsCheck.name,
-    {
-      title: t.pathsCheck.title,
-      description: t.pathsCheck.description,
-      inputSchema: t.pathsCheck.inputSchema,
-      annotations: t.pathsCheck.annotations,
-    },
-    async args => {
-      try {
-        const check = checkPathsIndex(args.html)
-        return textResult(`${describePathsCheck(check)}\n\n${JSON.stringify(check, null, 2)}`)
-      } catch (error) {
-        return failure(error)
-      }
-    }
-  )
-
-  // Comments: offered when a Fling known at start has them; each call checks the Fling it goes to.
-  if (servers.some(s => commentsEnabled(s.instance))) {
-    /** The review page of `name` on the call's Fling; refuses when that Fling has no comments. */
-    async function reviewOn(target: Target) {
-      const instance = await target.instance()
-      if (instance?.capabilities.comments === false)
-        throw new CliError(`${instance.name} (${serverLabel(target.url)}) has comments turned off`)
-      const appOrigin = instance?.appOrigin ?? target.url
-      return {
-        review: (name: string) => reviewUrl(appOrigin, name),
-        fling: onFling(target.url, instance),
-      }
-    }
-
-    server.registerTool(t.commentsList.name, serverTool(t.commentsList), args =>
-      run(t.commentsList.name, args.server, async target => {
-        const { review, fling } = await reviewOn(target)
-        const list = await listComments(target.client, args.name, { path: args.path })
-        const reviewPage = review(list.site.name)
-        // Only worth a look when the threads could be coded labels and the site has no forms to use.
-        const suggestForms =
-          formsEnabled(await target.instance()) &&
-          commentThreads(list.comments).length >= 5 &&
-          (await getForms(target.client, args.name).then(
-            f => f.config === null,
-            () => false
-          ))
-        return {
-          summary: `${describeComments(list, { includeResolved: args.includeResolved, reviewUrl: reviewPage, suggestForms })}${fling}`,
-          data: { ...list, reviewUrl: reviewPage },
-        }
-      })
-    )
-
-    server.registerTool(t.commentAdd.name, serverTool(t.commentAdd), args =>
-      run(t.commentAdd.name, args.server, async target => {
-        const { review, fling } = await reviewOn(target)
-        const comment = await addComment(target.client, args.name, {
-          body: args.body,
-          path: args.path,
-          parentId: args.replyTo,
-        })
-        const what = comment.parentId ? `Replied to thread ${comment.parentId}` : 'Comment added'
-        return {
-          summary: `${what} on ${args.name} (${comment.path}, id ${comment.id}). Review page: ${review(args.name)}${fling}`,
-          data: comment,
-        }
-      })
-    )
-
-    server.registerTool(t.commentResolve.name, serverTool(t.commentResolve), args =>
-      run(t.commentResolve.name, args.server, async target => {
-        await reviewOn(target)
-        const comment = await resolveComment(target.client, args.name, args.id, !args.reopen)
-        return {
-          summary: `Thread ${comment.id} on ${args.name} ${args.reopen ? 'reopened' : 'resolved'}`,
-          data: comment,
-        }
-      })
-    )
-
-    server.registerTool(t.commentDelete.name, serverTool(t.commentDelete), args =>
-      run(t.commentDelete.name, args.server, async target => {
-        await reviewOn(target)
-        const result = await deleteComment(target.client, args.name, args.id)
-        return { summary: `Comment ${args.id} on ${args.name} deleted`, data: result }
-      })
-    )
-  }
-
-  // Forms: offered when a Fling known at start has them; each call checks the Fling it goes to.
-  if (servers.some(s => formsEnabled(s.instance))) {
-    /** The call's Fling, refused when it has no forms; and its review and responses pages. */
-    const withForms = async (target: Target) => {
-      const instance = await loadInstanceWith(store, target.config, fetchImpl, 'forms')
-      if (instance && !formsEnabled(instance)) {
-        throw new CliError(`${instance.name} (${serverLabel(target.url)}) has no forms`)
-      }
-      const appOrigin = instance?.appOrigin ?? target.url
-      return {
-        review: (name: string, path?: string) => reviewUrl(appOrigin, name, path),
-        responses: (name: string) => responsesPageUrl(appOrigin, name),
-        fling: onFling(target.url, instance),
-      }
-    }
-
-    server.registerTool(t.forms.name, serverTool(t.forms), args =>
-      run(t.forms.name, args.server, async target => {
-        const { responses, fling } = await withForms(target)
-        const forms = await getForms(target.client, args.name, args.path)
-        if (!forms.config) {
           return {
-            summary: `${args.name} has no forms on its live version. ${FORMS_HINT}${fling}`,
-            data: { name: args.name, ...forms },
+            summary: `${out.summary}${onFling(t.url, instance)}`,
+            data: handler.dataInText === 'included' ? undefined : out.data,
           }
-        }
-        const summary = checkFormsConfig(forms.config).summary
-        const lines = summary ? formsSummaryLines(summary).map(l => `- ${l}`) : []
-        return {
-          summary:
-            `${forms.config.title} on ${args.name}${forms.path ? ` (forms on ${forms.path}: ${forms.forms.map(f => f.id).join(', ') || 'none'})` : ''}:\n` +
-            `${lines.join('\n')}\nResponses and progress: ${responses(args.name)}${fling}`,
-          data: { name: args.name, ...forms, responsesUrl: responses(args.name) },
-        }
-      })
-    )
-
-    // Templates and checks are local: no Fling is asked.
-    server.registerTool(
-      t.formsTemplate.name,
-      {
-        title: t.formsTemplate.title,
-        description: `${t.formsTemplate.description} To deploy a folder with it, save it as ${FORMS_FILE} at the folder's top.`,
-        inputSchema: t.formsTemplate.inputSchema,
-        annotations: t.formsTemplate.annotations,
-      },
-      async args => {
-        try {
-          const config = formsTemplate(args.template, args.title)
-          return textResult(
-            `A starter "${args.template}" config. Adapt its options, wording and \`paths\` to what the user wants ` +
-              `collected, check it with fling_forms_check, then publish it as \`forms\` (or save it as ${FORMS_FILE} at the top of a folder to deploy).\n\n` +
-              JSON.stringify(config, null, 2)
-          )
-        } catch (error) {
-          return failure(error)
-        }
-      }
-    )
-
-    server.registerTool(
-      t.formsCheck.name,
-      {
-        title: t.formsCheck.title,
-        description: t.formsCheck.description,
-        inputSchema: t.formsCheck.inputSchema,
-        annotations: t.formsCheck.annotations,
-      },
-      async args => {
-        try {
-          const check = checkFormsConfig(args.forms, args.paths)
-          const lines = check.summary ? formsSummaryLines(check.summary).map(l => `- ${l}`) : []
-          const summary = check.ok
-            ? `The forms config is valid.${lines.length ? `\n${lines.join('\n')}` : ''}`
-            : `The forms config is not valid:\n${check.errors.map(e => `- ${e}`).join('\n')}`
-          return textResult(`${summary}\n\n${JSON.stringify(check, null, 2)}`)
-        } catch (error) {
-          return failure(error)
-        }
-      }
-    )
-
-    server.registerTool(t.responsesList.name, serverTool(t.responsesList), args =>
-      run(t.responsesList.name, args.server, async target => {
-        const { responses, fling } = await withForms(target)
-        const exported = await getResponses(target.client, args.name, {
-          form: args.form,
-          path: args.path,
         })
-        return {
-          summary: `${describeResponses(exported, { responsesPage: responses(args.name) })}${fling}`,
-          data: { ...exported, responsesUrl: responses(args.name) },
-        }
-      })
-    )
-
-    server.registerTool(t.responseSubmit.name, serverTool(t.responseSubmit), args =>
-      run(t.responseSubmit.name, args.server, async target => {
-        const { review, fling } = await withForms(target)
-        const comment = await submitResponse(target.client, args.name, {
-          path: args.path,
-          formId: args.formId,
-          data: args.data,
-          quote: args.quote,
-        })
-        return {
-          summary: `Answered "${args.formId}" on ${args.name} ${comment.path} (id ${comment.id}).\n${comment.body}\nReview page: ${review(args.name, comment.path)}${fling}`,
-          data: comment,
-        }
-      })
     )
   }
 
-  // Notifications: offered when a Fling known at start has them; each call checks the Fling it goes to.
   if (servers.some(s => serversEnabled(s.instance) === true)) {
-    /** The call's Fling, refused when it doesn't run site servers. */
-    const withServers = async (target: Target) => {
-      const instance = await loadInstanceWith(store, target.config, fetchImpl, 'servers')
-      if (serversEnabled(instance) === false) {
-        throw new CliError(
-          `${instance?.name ?? 'This Fling'} (${serverLabel(target.url)}) doesn't run site servers`
-        )
-      }
-      return instance
-    }
-
-    server.registerTool(t.logs.name, serverTool(t.logs), args =>
-      run(t.logs.name, args.server, async target => {
-        const instance = await withServers(target)
-        const since = checkSince(args.since ?? '1h')
-        const lines = await readLogs(target.client, args.name, { since }, instance?.name)
-        return {
-          summary: lines.length
-            ? `${args.name}'s server log since ${since} ago (${lines.length} line${lines.length === 1 ? '' : 's'}, oldest first):\n${lines.map(formatLogLine).join('\n')}`
-            : `No log lines for ${args.name} since ${since} ago.`,
-          data: { name: args.name, lines },
-        }
-      })
-    )
-
-    // The template is local: no Fling is asked.
-    server.registerTool(
-      t.serverTemplate.name,
-      {
-        title: t.serverTemplate.title,
-        description: `${t.serverTemplate.description} On this computer a folder's server can also be a server.ts with npm dependencies: fling_deploy bundles it.`,
-        inputSchema: t.serverTemplate.inputSchema,
-        annotations: t.serverTemplate.annotations,
-      },
-      async () =>
-        textResult(
-          "A dependency-free site server to start from. Save it in the site's folder as _fling/server.mjs " +
-            `(or as server.js at the top, which fling_deploy bundles), with this ${SERVER_CONFIG_FILE} beside the pages; ` +
-            'add the routes the site needs, and the names of any site secrets it reads to "secrets" (the user sets ' +
-            'their values: never the conversation). fling_dev runs it locally.\n\n' +
-            `_fling/server.mjs:\n${SERVER_TEMPLATE}\n${SERVER_CONFIG_FILE}:\n${JSON.stringify(SERVER_TEMPLATE_CONFIG, null, 2)}`
-        )
-    )
-
     /** The dev servers this MCP server runs, by folder. */
     const devServers = new Map<string, DevServer>()
     process.once('exit', () => {
@@ -2300,60 +1503,31 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
     )
   }
 
-  if (servers.some(s => notificationsEnabled(s.instance))) {
-    /** The call's Fling and its name, refused when it has no notifications. */
-    const withNotifications = async (target: Target) => {
-      const instance = await target.instance()
-      const name = `${instance?.name ?? 'This Fling'} (${serverLabel(target.url)})`
-      if (instance && !notificationsEnabled(instance)) {
-        throw new CliError(`${name} has no notifications`)
-      }
-      return { name, fling: onFling(target.url, instance) }
-    }
-
-    server.registerTool(t.notifications.name, serverTool(t.notifications), args =>
-      run(t.notifications.name, args.server, async target => {
-        const { name, fling } = await withNotifications(target)
-        const settings = await getNotifications(target.client, name)
-        return { summary: `${describeNotificationSettings(settings)}${fling}`, data: settings }
-      })
-    )
-
-    server.registerTool(t.notificationsSet.name, serverTool(t.notificationsSet), args =>
-      run(t.notificationsSet.name, args.server, async target => {
-        const { name, fling } = await withNotifications(target)
-        if (args.muted === undefined && !args.cells?.length) {
-          throw new CliError('Pass `muted` or `cells`')
-        }
-        const settings = await setNotifications(
-          target.client,
-          { muted: args.muted, cells: args.cells },
-          name
-        )
-        return {
-          summary: `Saved.\n${describeNotificationSettings(settings)}${fling}`,
-          data: settings,
-        }
-      })
-    )
-  }
-
-  server.registerTool(t.whoami.name, serverTool(t.whoami), args =>
-    run(t.whoami.name, args.server, async target => {
-      const me = await whoami(target.client)
-      const instance = await target.instance()
-      const base = sitesBaseOf(instance)
-      return {
-        summary: `Signed in to ${serverLabel(target.url)}${instance ? ` (${instance.name})` : ''} as ${me.email} (sites are served at ${sitesPattern(base)})`,
-        data: { ...me, server: target.url },
-      }
-    })
-  )
-
   return server
 }
 
 const textResult = (text: string): CallToolResult => ({ content: [{ type: 'text', text }] })
+
+/** An outcome as this server's text: the summary, then the data as JSON unless the summary holds it. */
+const framed = (
+  out: { summary: string; data?: unknown },
+  dataInText?: McpHandler<unknown>['dataInText']
+) =>
+  out.data === undefined || dataInText === 'included'
+    ? out.summary
+    : `${out.summary}\n\n${JSON.stringify(out.data, null, 2)}`
+
+/** The tools that ask no Fling (templates and checks) run without one. */
+const OFFLINE = new Proxy({} as McpOperations, {
+  get: () => () => Promise.reject(new Error('This tool asks no Fling')),
+})
+const OFFLINE_CONTEXT: McpContext = {
+  instance: null,
+  server: '',
+  where: '',
+  local: true,
+  instanceWith: async () => null,
+}
 
 /**
  * Inline files (fling_publish) → a folder: `./a` and `/a` mean `a`; no traversal, no duplicates.
@@ -2421,19 +1595,21 @@ function failure(error: unknown): CallToolResult {
   return { isError: true, content: [{ type: 'text', text: describeError(error) }] }
 }
 
+/** A failed call's text: signing in first, else the shared wording (@fling/shared/mcp). */
 function describeError(error: unknown): string {
   if (error instanceof NoServerError) return NO_SERVER_HINT
   if (error instanceof CliError && error.exitCode === EXIT_NOT_LOGGED_IN) return LOGIN_HINT
   if (error instanceof CliApiError && error.status === 401) return LOGIN_HINT
-  if (
-    error instanceof CliApiError &&
-    isPathsLimitError((error.body as { error?: Record<string, unknown> } | undefined)?.error)
-  ) {
-    return `${error.message}\n${PATHS_LIMIT_NOTE}`
-  }
-  if (error instanceof CliError)
-    return error.hint ? `${error.message}\n${error.hint}` : error.message
-  return error instanceof Error ? error.message : String(error)
+  return describeToolError(operationErrorOf(error) ?? error, {
+    unexpected: e =>
+      e instanceof CliError
+        ? e.hint
+          ? `${e.message}\n${e.hint}`
+          : e.message
+        : e instanceof Error
+          ? e.message
+          : String(e),
+  })
 }
 
 export async function runMcpServer(deps: McpDeps = {}): Promise<void> {

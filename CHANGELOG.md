@@ -26,6 +26,7 @@ Up to 0.6.0, each release was the CLI's alone (tagged `cli-v<version>`).
 - **Publishing a Path's earlier version again queues its maintenance.** A `repointed` publish to a Path queues the site for retention, as any other publish does, and the Path takes that version's title (none, if its home page has no `<title>`) rather than keeping the one it had.
 - **Finalizing a publish to an archived Path takes one of its owners.** A Path archived after a publish to it was staged is restored only when one of its owners (or the site's) finalizes it, as for a site: anyone else gets 400 `owner_only`, where the publish used to restore it. An admin restoring a Path only as an admin is audited, as for a site.
 - **A Path's version being deleted is named like a site's.** Publishing or finalizing a version of a Path that retention is deleting says `Version <id> of /<folder>/ of "<site>" is being deleted: deploy again in a minute` (409 `retry_later`), as for a site.
+- **Publishing, deleting and restoring read less.** A publish the server holds the bytes of (remote MCP) reads none of them back, and a finalize keeps the pages it read for the secret scan to render them; a publish lists the site's Paths once after it is saved (a new Path's also once before, to check there is room); a delete and a restore handle a site's Paths, records and files several at a time.
 
 ## 0.24.5 (2026-11-26)
 

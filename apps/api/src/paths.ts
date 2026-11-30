@@ -37,7 +37,7 @@ import { withViewBeacon } from '@fling/shared/view-beacon'
 import { ApiError, conflict, notFound } from './lib/errors.ts'
 import { GRACE_MS, queueMaintenance } from './maintenance.ts'
 import { type Action, type Actor, can, pathPolicySite } from './policy.ts'
-import { syncRoutes } from './route-sync.ts'
+import { type RouteSync, syncRoutes } from './route-sync.ts'
 import {
   actorOn,
   applyRoles,
@@ -47,7 +47,7 @@ import {
   toSite,
   writeSite,
 } from './sites.ts'
-import type { PathRecord, SiteRecord, User } from './store/types.ts'
+import type { PathRecord, SiteRecord, User, VersionRecord } from './store/types.ts'
 import { ConditionFailed } from './table/types.ts'
 import { pathRef, type Target, targetOf } from './target.ts'
 import type { Deps } from './types.ts'
@@ -98,31 +98,48 @@ export function pathListing(paths: readonly PathRecord[]): PathListing[] {
   }))
 }
 
+export interface HomeRefresh {
+  /** write the site's routes even when nothing changed: a save that left them to this (`goLive`) */
+  routes?: boolean
+  /** the site's Paths, when the caller read them after its own save */
+  paths?: readonly PathRecord[]
+  /** the version the caller just made current, and its files' bytes, which it holds */
+  version?: VersionRecord
+  read?: (path: string) => Promise<Uint8Array | null>
+  /** whether views are counted now, when the caller read it */
+  counting?: boolean
+}
+
 /**
  * Bring the site's Paths flag (`paths`) and rendered home page (`home`) up to date with its
  * current version and live Paths, and its routes with them. Writes only those fields, on the site
  * as it is when written (`writeSite`), and only while its current version is the one this read: a
- * publish meanwhile refreshes it again. With `routes`, the site's routes are written even when
- * nothing changed: a save that left them to this (`goLive`).
+ * publish meanwhile refreshes it again. `opts`: what the caller holds, not read again.
  */
-export async function refreshHome(deps: Deps, site: SiteRecord, opts: { routes?: boolean } = {}) {
-  const paths = pathListing(await deps.store.listPaths(site.id))
+export async function refreshHome(deps: Deps, site: SiteRecord, opts: HomeRefresh = {}) {
+  const paths = pathListing(opts.paths ?? (await deps.store.listPaths(site.id)))
   let home: string | undefined
   if (paths.length > 0 && site.currentVersionId) {
-    const version = await deps.store.getVersion(site, site.currentVersionId)
+    const version =
+      opts.version?.id === site.currentVersionId
+        ? opts.version
+        : await deps.store.getVersion(site, site.currentVersionId)
     let html: string | null = null
     if (version?.home === 'block') {
-      const bytes = await deps.blobs.get(
-        siteObjectKey(site.id, site.currentVersionId, 'index.html')
-      )
+      const read = opts.version?.id === version.id ? opts.read : undefined
+      const bytes = read
+        ? await read('index.html')
+        : await deps.blobs.get(siteObjectKey(site.id, version.id, 'index.html'))
       html = bytes ? new TextDecoder().decode(bytes) : null
     }
     if (version?.home) {
       const rendered = renderPathsIndex(html, paths, { siteName: site.name })
       // A version whose pages count views counts its home page too.
-      const page = (await countsViews(deps, version))
-        ? { ...rendered, html: withViewBeacon(rendered.html) }
-        : rendered
+      const counted =
+        opts.counting === undefined
+          ? await countsViews(deps, version)
+          : opts.counting && version.counted === true
+      const page = counted ? { ...rendered, html: withViewBeacon(rendered.html) } : rendered
       home = createHash('sha256')
         .update(page.html)
         .update('\0')
@@ -167,7 +184,12 @@ export async function refreshHome(deps: Deps, site: SiteRecord, opts: { routes?:
     },
     { touch: false }
   )
-  if (!written && opts.routes) await syncRoutes(deps, targetOf(site))
+  if (!written && opts.routes) {
+    await syncRoutes(deps, targetOf(site), {
+      ...(opts.version ? { version: opts.version } : {}),
+      ...(opts.counting === undefined ? {} : { counting: opts.counting }),
+    })
+  }
   // The page it replaced is maintenance's to delete, after the grace.
   if (replaced) await queueMaintenance(deps, site, deps.clock.now().getTime() + GRACE_MS)
 }
@@ -177,7 +199,13 @@ export async function refreshHome(deps: Deps, site: SiteRecord, opts: { routes?:
  * `base_changed`: a change meanwhile wins), and its route. Its site's home page is the caller's
  * (`refreshHome`).
  */
-export async function putPath(deps: Deps, site: SiteRecord, path: PathRecord, base: string | null) {
+export async function putPath(
+  deps: Deps,
+  site: SiteRecord,
+  path: PathRecord,
+  base: string | null,
+  routes: RouteSync = {}
+) {
   try {
     await deps.store.putPath(path, base === null ? {} : { ifCurrentVersion: base })
   } catch (err) {
@@ -189,7 +217,7 @@ export async function putPath(deps: Deps, site: SiteRecord, path: PathRecord, ba
     }
     throw err
   }
-  await syncRoutes(deps, targetOf(site, path))
+  await syncRoutes(deps, targetOf(site, path), routes)
 }
 
 /**

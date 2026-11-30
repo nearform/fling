@@ -4,7 +4,7 @@ part: publish
 order: 65
 summary: A site's views and pushes by day, week and month. Counts only, never who.
 requires: [metrics]
-sources: [packages/shared/src/metrics.ts, packages/shared/src/view-beacon.ts, apps/web/src/lib/review-shell.ts, apps/api/src/views.ts, apps/api/src/rendering.ts, apps/api/src/policy.ts, apps/cli/src/stats.ts, apps/cli/src/commands/sites.ts, apps/web/src/components/site/SiteMetrics.tsx, apps/web/src/components/site/MySitesStats.tsx, apps/web/src/pages/Sites.tsx, apps/web/src/lib/metrics.ts, packages/shared/src/mcp-tools.ts]
+sources: [packages/shared/src/metrics.ts, packages/shared/src/view-beacon.ts, apps/web/src/lib/review-shell.ts, apps/api/src/views.ts, apps/api/src/rendering.ts, apps/api/src/policy.ts, apps/cli/src/stats.ts, apps/cli/src/commands/sites.ts, apps/web/src/components/site/SiteMetrics.tsx, apps/web/src/components/site/MySitesStats.tsx, apps/web/src/pages/Sites.tsx, apps/web/src/lib/metrics.ts, packages/shared/src/mcp-tools.ts, apps/api/src/view-counting.ts]
 verified: 4f53ea6
 ---
 

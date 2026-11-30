@@ -155,16 +155,21 @@ export type StoredManifest = Manifest & {
   layer?: { base: string; kept: string[] }
 }
 
-/** Is the version's root index.html the generated listing page? Reads it (it's small) to check. */
+/**
+ * Is the version's root index.html the generated listing page? Reads it (it's small) to check,
+ * with `read` when the caller holds the bytes.
+ */
 export async function detectGeneratedIndex(
   deps: Deps,
   siteId: string,
   versionId: string,
-  files: readonly ManifestFile[]
+  files: readonly ManifestFile[],
+  read: (path: string) => Promise<Uint8Array | null> = path =>
+    deps.blobs.get(siteObjectKey(siteId, versionId, path))
 ): Promise<boolean> {
   const index = files.find(f => f.path === 'index.html')
   if (!index || index.size > MAX_LISTING_BYTES) return false
-  const bytes = await deps.blobs.get(siteObjectKey(siteId, versionId, 'index.html'))
+  const bytes = await read('index.html')
   return bytes ? isGeneratedListing(new TextDecoder().decode(bytes)) : false
 }
 
@@ -439,6 +444,8 @@ export interface SiteWrite {
   routes?: boolean
   /** its current version, when the caller holds it: its route is written from it, not read again */
   version?: VersionRecord
+  /** whether views are counted now, when the caller read it */
+  counting?: boolean
   /** only while the stored site's current version is that one (`ConditionFailed` otherwise) */
   ifCurrentVersion?: string
 }
@@ -482,6 +489,7 @@ export async function writeSite(
       await syncRoutes(deps, targetOf(await newest(deps, site)), {
         oldShareToken,
         ...(opts.version ? { version: opts.version } : {}),
+        ...(opts.counting === undefined ? {} : { counting: opts.counting }),
       })
     }
     return true

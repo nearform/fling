@@ -11,7 +11,6 @@ import {
   type DeletedOrder,
   type DeletedSite,
   DeletedSitesSchema,
-  type InstanceMetadata,
 } from '@fling/shared'
 import { type ApiClient, CliApiError } from './api.ts'
 import { formatBytes, formatDate } from './utils/output.ts'
@@ -84,20 +83,4 @@ export function describeDeletedSite(d: DeletedSite): string {
     ? `, with its Paths ${d.paths.map(p => `${p.folder}/`).join(', ')}`
     : ''
   return `- ${deletedWhat(d)} (${d.kind === 'path' ? 'a Path' : 'site'} ${d.siteId}): owner ${d.owner}, deleted by ${d.deletedBy} ${formatDate(d.deletedAt)}, ${formatBytes(d.bytes)} kept${paths}`
-}
-
-/** `3 deleted sites and Paths on Fling` and the lines, or that there are none. */
-export function describeDeleted(
-  deleted: readonly DeletedSite[],
-  instance: Pick<InstanceMetadata, 'name'> | null,
-  opts: { name?: string; order?: DeletedOrder } = {}
-): string {
-  const fling = instance?.name ?? 'this Fling'
-  if (deleted.length === 0) {
-    return opts.name
-      ? `Nothing named ${opts.name} was deleted on ${fling}.`
-      : `No deleted sites on ${fling}.`
-  }
-  const order = opts.order === 'oldest' ? 'oldest first' : 'newest first'
-  return `${deleted.length} deleted site(s) and Path(s) on ${fling}, ${order}:\n${deleted.map(describeDeletedSite).join('\n')}`
 }

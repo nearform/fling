@@ -14,8 +14,6 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
-  type Comment,
-  CommentSchema,
   checkFormsConfig,
   FORMS_FILE,
   type FormsCheck,
@@ -26,6 +24,7 @@ import {
   type ResponsesExport,
   ResponsesExportSchema,
 } from '@fling/shared'
+import { GATES, gateOn } from '@fling/shared/mcp'
 import type { ApiClient } from './api.ts'
 import { CliError } from './errors.ts'
 
@@ -37,7 +36,7 @@ export const formsHint = (bin: string) =>
 export function formsEnabled(
   instance: Pick<InstanceMetadata, 'capabilities'> | null | undefined
 ): boolean {
-  return instance?.capabilities.forms === true
+  return gateOn(GATES.forms, instance)
 }
 
 export interface FormsFile {
@@ -158,21 +157,5 @@ export function getResponses(
   return client.request('GET', `${sitePath(name)}/responses`, {
     schema: ResponsesExportSchema,
     query: { form: opts.form, path: opts.path, format: 'json' },
-  })
-}
-
-/** POST …/comments with `response`: answer a form on a page (a page-kind answer replaces the last). */
-export function submitResponse(
-  client: ApiClient,
-  name: string,
-  input: { path: string; formId: string; data: Record<string, unknown>; quote?: string }
-): Promise<Comment> {
-  return client.request('POST', `${sitePath(name)}/comments`, {
-    schema: CommentSchema,
-    body: {
-      path: input.path,
-      ...(input.quote ? { anchor: { x: 0, y: 0, quote: input.quote } } : {}),
-      response: { formId: input.formId, data: input.data },
-    },
   })
 }

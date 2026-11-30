@@ -22,6 +22,7 @@ import {
   type SiteSecretsResponse,
   SiteSecretsResponseSchema,
 } from '@fling/shared'
+import { GATES, gateOn } from '@fling/shared/mcp'
 import { type ApiClient, CliApiError } from './api.ts'
 import { CliError } from './errors.ts'
 
@@ -32,8 +33,7 @@ import { CliError } from './errors.ts'
 export function serversEnabled(
   instance: Pick<InstanceMetadata, 'capabilities'> | null | undefined
 ): boolean | undefined {
-  if (!instance) return undefined
-  return instance.capabilities.servers === true
+  return instance ? gateOn(GATES.servers, instance) : undefined
 }
 
 /** "outbound network: open" or "none", from the `serversEgress` capability. */

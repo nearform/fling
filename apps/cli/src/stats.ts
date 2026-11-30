@@ -6,6 +6,7 @@
  * up (`GET /api/sites?metrics=1`'s `metrics`).
  */
 import { type InstanceMetadata, SiteListSchema } from '@fling/shared'
+import { GATES, gateOn } from '@fling/shared/mcp'
 import { type SiteMetrics, SiteMetricsSchema, type SitesMetrics } from '@fling/shared/metrics'
 import { type ApiClient, CliApiError } from './api.ts'
 import { CliError } from './errors.ts'
@@ -17,8 +18,7 @@ import { CliError } from './errors.ts'
 export function metricsEnabled(
   instance: Pick<InstanceMetadata, 'capabilities'> | null | undefined
 ): boolean | undefined {
-  if (!instance) return undefined
-  return instance.capabilities.metrics === true
+  return instance ? gateOn(GATES.metrics, instance) : undefined
 }
 
 /** The site's metrics; a 404 says who may read them. */

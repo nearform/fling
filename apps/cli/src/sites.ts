@@ -52,6 +52,7 @@ import {
   VersionFilesSchema,
   type Visibility,
 } from '@fling/shared'
+import { GATES, gateOn } from '@fling/shared/mcp'
 import { z } from 'zod'
 import { type ApiClient, CliApiError } from './api.ts'
 import { CliError } from './errors.ts'
@@ -252,7 +253,7 @@ export async function setAccess(
 export function accessLevelsEnabled(
   instance: Pick<InstanceMetadata, 'capabilities'> | null | undefined
 ): boolean {
-  return instance?.capabilities.accessLevels === true
+  return gateOn(GATES.accessLevels, instance)
 }
 
 /** The site with its audience; a server without audiences fails (it reports none). */
@@ -313,8 +314,7 @@ export function audienceWarnings(site: SiteWithAudience): string[] {
 export function audiencesEnabled(
   instance: Pick<InstanceMetadata, 'capabilities'> | null | undefined
 ): boolean {
-  if (!instance) return false
-  return instance.capabilities.audiences ?? true
+  return gateOn(GATES.audiences, instance)
 }
 
 // --- owners and publishers ---
@@ -330,7 +330,7 @@ export type RoleList = 'owners' | 'publishers'
 export function siteRolesEnabled(
   instance: Pick<InstanceMetadata, 'capabilities'> | null | undefined
 ): boolean {
-  return instance?.capabilities.siteRoles === true
+  return gateOn(GATES.siteRoles, instance)
 }
 
 /**
@@ -340,7 +340,7 @@ export function siteRolesEnabled(
 export function pathPublishEnabled(
   instance: Pick<InstanceMetadata, 'capabilities'> | null | undefined
 ): boolean {
-  return instance?.capabilities.pathPublish === true
+  return gateOn(GATES.pathPublish, instance)
 }
 
 /**
@@ -350,7 +350,7 @@ export function pathPublishEnabled(
 export function pullEnabled(
   instance: Pick<InstanceMetadata, 'capabilities'> | null | undefined
 ): boolean {
-  return instance?.capabilities.pull === true
+  return gateOn(GATES.pull, instance)
 }
 
 /** A site with its owners and publishers, as GET and PATCH report them. */
@@ -409,7 +409,7 @@ export async function setRoles(
 export function pathsEnabled(
   instance: Pick<InstanceMetadata, 'capabilities'> | null | undefined
 ): boolean {
-  return instance?.capabilities.paths === true
+  return gateOn(GATES.paths, instance)
 }
 
 const pathOf = (name: string, folder: string) =>
@@ -596,8 +596,7 @@ export async function deleteGroup(
 export function groupsEnabled(
   instance: Pick<InstanceMetadata, 'capabilities'> | null | undefined
 ): boolean {
-  if (!instance) return false
-  return instance.capabilities.groups ?? true
+  return gateOn(GATES.groups, instance)
 }
 
 export async function archiveSite(
@@ -704,8 +703,7 @@ export async function deleteComment(
 export function commentsEnabled(
   instance: Pick<InstanceMetadata, 'capabilities'> | null | undefined
 ): boolean {
-  if (!instance) return false
-  return instance.capabilities.comments ?? true
+  return gateOn(GATES.comments, instance)
 }
 
 // --- notifications ---
@@ -718,8 +716,7 @@ export function commentsEnabled(
 export function notificationsEnabled(
   instance: Pick<InstanceMetadata, 'capabilities'> | null | undefined
 ): boolean {
-  if (!instance) return false
-  return instance.capabilities.notifications ?? true
+  return gateOn(GATES.notifications, instance)
 }
 
 /** A 404 from the notifications API: the instance has none (or predates them). */

@@ -5,7 +5,7 @@ order: 75
 summary: Sites nobody views or publishes to are archived after a warning; keep the ones you need.
 requires: [archivePolicy]
 sources: [apps/api/src/archive-policy.ts, apps/api/src/sites.ts, apps/cli/src/commands/sites.ts, apps/cli/src/archive-policy.ts, apps/web/src/components/site/SiteDangerZone.tsx, apps/web/src/components/site/SiteArchiveNotice.tsx, apps/web/src/components/site/badges.tsx, packages/shared/src/archive-policy.ts, packages/shared/src/mcp-tools.ts]
-verified: 17ccd69
+verified: 6638a5f
 ---
 
 {{instance:name}} archives a published site that nobody has viewed or published to for a while,

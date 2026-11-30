@@ -66,13 +66,13 @@ import {
 } from './archive-policy.ts'
 import { formsKey, manifestKey, stagedPrefix, UPLOAD_URL_TTL_SECONDS } from './blobs/types.ts'
 import { ApiError } from './lib/errors.ts'
-import { pathRef } from './paths.ts'
 import { sweepRevocations } from './revocations.ts'
 import { rewriteRoutes } from './route-format.ts'
 import { serverSite, serverVersion } from './servers/index.ts'
 import { writeSite } from './sites.ts'
 import type { SiteRecord, SiteRef, VersionRecord } from './store/types.ts'
 import { ConditionFailed } from './table/types.ts'
+import { type Target, targetsOf } from './target.ts'
 import type { Deps } from './types.ts'
 import { emptyTally, rolloutViewCounting, tallySite } from './views.ts'
 
@@ -333,10 +333,9 @@ async function maintainSite(
 ): Promise<boolean> {
   const now = deps.clock.now().getTime()
   try {
-    let next = await maintainTarget(deps, site, site.id, site.currentVersionId, result)
-    for (const path of await deps.store.listPaths(site.id)) {
-      const ref = pathRef(site, path)
-      next = earliest(next, await maintainTarget(deps, ref, path.id, path.currentVersionId, result))
+    let next: number | undefined
+    for (const target of targetsOf(site, await deps.store.listPaths(site.id))) {
+      next = earliest(next, await maintainTarget(deps, target, result))
     }
     next = earliest(next, await sweepHomes(deps, site, result))
     if (policy) {
@@ -443,16 +442,15 @@ export async function queueMaintenance(
 }
 
 /**
- * Retention for one site or Path (see the header): `storage` is where its files are. Returns
- * when its next work falls due (epoch ms), if any is coming.
+ * Retention for one target, the site's or a Path's (see the header). Returns when its next work
+ * falls due (epoch ms), if any is coming.
  */
 export async function maintainTarget(
   deps: Deps,
-  ref: SiteRef,
-  storage: string,
-  current: string | null,
+  target: Target,
   result: MaintainResult
 ): Promise<number | undefined> {
+  const { ref, storage, current } = target
   const now = deps.clock.now().getTime()
   const keep = deps.config.versionRetention
   const versions = await deps.store.listVersions(ref)
@@ -478,9 +476,8 @@ export async function maintainTarget(
     ) {
       if (v.status === 'pruning' && !(await claim(deps, ref, v))) continue
       // A site server's version is forgotten by its platform first (a Path's never has one).
-      const site = 'name' in ref ? (ref as SiteRecord) : null
-      if (v.server && site && deps.servers) {
-        await deps.servers.retire(serverSite(site), serverVersion(storage, v.id))
+      if (v.server && !target.path && deps.servers) {
+        await deps.servers.retire(serverSite(target.site), serverVersion(storage, v.id))
       }
       await deps.blobs.deletePrefix(siteVersionPrefix(storage, v.id))
       // What was PUT to a staging URL after its version was checked (a store bound by MD5).

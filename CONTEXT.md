@@ -29,6 +29,14 @@ site may have at most the instance's `PATHS_PER_SITE_MAX` of them (`pathsPerSite
 archived ones included; folders of at most `MAX_PATH_FOLDER_LENGTH` characters. `/api/sites/<name>/paths`,
 `fling paths`, `fling_paths`; the `paths` capability.
 
+**Target** — what versions belong to: a site (its root) or one of its **Path**s
+(`targetOf` in `apps/api/src/target.ts`). Each has its own versions, its own storage id for their
+files, its own current version and what policy is asked of about it; publication, rollback, the
+routes, retention, view counting, pull, delete and restore act on a target, written once for both.
+A plain value over the site and Path records, read through each time, never a cache. Not a site
+server's target (`SiteRecord.server.target`, `applyServer` in `apps/api/src/servers/index.ts`),
+which is where the platform reaches the server.
+
 **Site server** — a version's `_fling/server.mjs`: one bundled ES module, importing only `node:*`
 and Fling's helpers, run for the site's `/api/*` after every access check the site's files get
 (`apps/api/src/servers/`; the port is `SiteServers`, `servers/types.ts`). A fetch handler or a

@@ -55,22 +55,14 @@ import {
   toSite,
   writeSite,
 } from './sites.ts'
-import type { PathRecord, SiteRecord, SiteRef, User } from './store/types.ts'
+import type { PathRecord, SiteRecord, User } from './store/types.ts'
 import { ConditionFailed } from './table/types.ts'
+import { pathRef } from './target.ts'
 import type { Deps } from './types.ts'
 import { countPush, countsViews } from './views.ts'
 
 /** How many replaced home pages a site remembers for maintenance to delete (`homeOld`). */
 const MAX_HOME_OLD = 50
-
-/** Where a Path's versions are kept: its own partition, under the site's creator for the old keys. */
-export const pathRef = (
-  site: Pick<SiteRecord, 'email'>,
-  path: Pick<PathRecord, 'id'>
-): SiteRef => ({
-  id: path.id,
-  email: site.email,
-})
 
 /** A path publish to one top-level folder publishes to its Path (`nested/folders` don't). */
 export const isPathFolder = (path: string) => path.indexOf('/') === -1

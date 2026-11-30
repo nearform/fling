@@ -158,13 +158,7 @@ import {
   unqueueStaleCheck,
 } from './maintenance.ts'
 import { type Acting, notifyAudienceChange } from './notifications/notify.ts'
-import {
-  ensureRoomForLivePath,
-  isLivePath,
-  makePathCurrent,
-  pathRef,
-  refreshHome,
-} from './paths.ts'
+import { ensureRoomForLivePath, isLivePath, makePathCurrent, refreshHome } from './paths.ts'
 import {
   type Action,
   type Actor,
@@ -207,6 +201,7 @@ import {
 } from './sites.ts'
 import type { PathRecord, ServerMark, SiteRecord, User, VersionRecord } from './store/types.ts'
 import { ConditionFailed } from './table/types.ts'
+import { pathRef } from './target.ts'
 import type { Deps } from './types.ts'
 import { countPush } from './views.ts'
 

@@ -37,10 +37,10 @@ import { manifestKey } from './blobs/types.ts'
 import { readForms } from './forms.ts'
 import { mapLimit } from './lib/concurrency.ts'
 import { notFound } from './lib/errors.ts'
-import { pathRef } from './paths.ts'
-import { can, pathPolicySite } from './policy.ts'
+import { can } from './policy.ts'
 import { requireSiteAs, type StoredManifest } from './sites.ts'
 import type { SiteRecord, User } from './store/types.ts'
+import { targetOf } from './target.ts'
 import type { Deps } from './types.ts'
 
 const PRESIGN_CONCURRENCY = 32
@@ -68,24 +68,10 @@ export async function pullable(
   server?: ServerConfig
 }> {
   const { site, actor } = await requireSiteAs(deps, user, name, 'site.pull')
-  const what = opts.path === undefined ? `"${name}"` : `/${opts.path}/ of "${name}"`
   const path = opts.path === undefined ? null : await deps.store.getPath(site.id, opts.path)
-  if (opts.path !== undefined && !path) throw notFound(`${what} is not a Path`)
-  const target = path
-    ? {
-        ref: pathRef(site, path),
-        storage: path.id,
-        current: path.currentVersionId,
-        archived: path.archived || site.archived,
-        policy: pathPolicySite(site, path),
-      }
-    : {
-        ref: site,
-        storage: site.id,
-        current: site.currentVersionId,
-        archived: site.archived,
-        policy: site,
-      }
+  if (opts.path !== undefined && !path) throw notFound(`/${opts.path}/ of "${name}" is not a Path`)
+  const target = targetOf(site, path ?? undefined)
+  const { what } = target
   const versionId = opts.versionId ?? target.current
   const current = versionId !== null && versionId === target.current && !target.archived
   if (!versionId || (!current && !can(actor, 'version.read', target.policy))) {

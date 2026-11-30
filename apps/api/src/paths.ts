@@ -26,10 +26,7 @@ import { createHash } from 'node:crypto'
 import {
   cacheControlFor,
   displayPublishPath,
-  encodePathValue,
-  type KvsPathValue,
   type PathDetail,
-  pathKvsKey,
   renderedObjectKey,
   type SitePath,
   type SiteRoleInput,
@@ -44,7 +41,7 @@ import { removeOwnPath, softDeletes } from './deletion.ts'
 import { ApiError, conflict, notFound } from './lib/errors.ts'
 import { GRACE_MS, queueMaintenance } from './maintenance.ts'
 import { type Action, type Actor, can, pathPolicySite } from './policy.ts'
-import { routeFormat } from './route-format.ts'
+import { syncRoutes } from './route-sync.ts'
 import {
   actorOn,
   applyRoles,
@@ -57,9 +54,9 @@ import {
 } from './sites.ts'
 import type { PathRecord, SiteRecord, User } from './store/types.ts'
 import { ConditionFailed } from './table/types.ts'
-import { pathRef } from './target.ts'
+import { pathRef, targetOf } from './target.ts'
 import type { Deps } from './types.ts'
-import { countsViews } from './views.ts'
+import { countsViews } from './view-counting.ts'
 
 /** How many replaced home pages a site remembers for maintenance to delete (`homeOld`). */
 const MAX_HOME_OLD = 50
@@ -96,23 +93,6 @@ export async function ensureRoomForLivePath(
   )
 }
 
-/** Make the Path's route key match it: present while it is live (and its site is), else gone. */
-export async function syncPathRoute(deps: Deps, site: SiteRecord, path: PathRecord) {
-  const key = pathKvsKey(site.id, path.folder)
-  if (!isLivePath(path) || !path.currentVersionId) {
-    await deps.routeTable.delete(key)
-    return
-  }
-  const version = await deps.store.getVersion(pathRef(site, path), path.currentVersionId)
-  const value: KvsPathValue = {
-    id: path.id,
-    v: path.currentVersionId,
-    ...(version?.markdown ? { m: 1 as const } : {}),
-    ...((await countsViews(deps, version)) ? { c: 1 as const } : {}),
-  }
-  await deps.routeTable.put(key, encodePathValue(value, await routeFormat(deps)))
-}
-
 /** The listing the home page shows: the live Paths, as paths-index.ts takes them. */
 export function pathListing(paths: readonly PathRecord[]): PathListing[] {
   return paths.filter(isLivePath).map(p => ({
@@ -127,9 +107,10 @@ export function pathListing(paths: readonly PathRecord[]): PathListing[] {
  * Bring the site's Paths flag (`paths`) and rendered home page (`home`) up to date with its
  * current version and live Paths, and its routes with them. Writes only those fields, on the site
  * as it is when written (`writeSite`), and only while its current version is the one this read: a
- * publish meanwhile refreshes it again.
+ * publish meanwhile refreshes it again. With `routes`, the site's routes are written even when
+ * nothing changed: a save that left them to this (`goLive`).
  */
-export async function refreshHome(deps: Deps, site: SiteRecord) {
+export async function refreshHome(deps: Deps, site: SiteRecord, opts: { routes?: boolean } = {}) {
   const paths = pathListing(await deps.store.listPaths(site.id))
   let home: string | undefined
   if (paths.length > 0 && site.currentVersionId) {
@@ -171,7 +152,7 @@ export async function refreshHome(deps: Deps, site: SiteRecord) {
   // Only the Paths fields change, on the site as it is when written; a rendered page is not a
   // change to the site, so `updatedAt` stays.
   let replaced = false
-  await writeSite(
+  const written = await writeSite(
     deps,
     site,
     s => {
@@ -191,6 +172,7 @@ export async function refreshHome(deps: Deps, site: SiteRecord) {
     },
     { touch: false }
   )
+  if (!written && opts.routes) await syncRoutes(deps, targetOf(site))
   // The page it replaced is maintenance's to delete, after the grace.
   if (replaced) await queueMaintenance(deps, site, deps.clock.now().getTime() + GRACE_MS)
 }
@@ -212,7 +194,7 @@ export async function putPath(deps: Deps, site: SiteRecord, path: PathRecord, ba
     }
     throw err
   }
-  await syncPathRoute(deps, site, path)
+  await syncRoutes(deps, targetOf(site, path))
 }
 
 /**
@@ -366,7 +348,7 @@ export async function deletePathOf(deps: Deps, user: User, name: string, folder:
  * (a soft delete keeps them, deletion.ts). Its recovery file and record are the caller's.
  */
 export async function removePath(deps: Deps, site: SiteRecord, path: PathRecord) {
-  await deps.routeTable.delete(pathKvsKey(site.id, path.folder))
+  await syncRoutes(deps, targetOf(site, path), { gone: true })
   if (!softDeletes(deps)) await deps.blobs.deletePrefix(sitePrefix(path.id))
   await deps.store.deletePath(site, path)
 }

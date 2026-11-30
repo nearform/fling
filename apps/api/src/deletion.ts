@@ -95,8 +95,6 @@ import {
   isValidSiteName,
   type RestoreResult,
   type RestoreSiteRequest,
-  shareKvsKey,
-  siteKvsKey,
   siteLabel,
   sitePrefix,
   siteUrl,
@@ -108,14 +106,9 @@ import { admittedByConfig } from './auth/standing.ts'
 import { deletedKey } from './blobs/types.ts'
 import { ApiError, badRequest, conflict, notFound } from './lib/errors.ts'
 import { queueMaintenance } from './maintenance.ts'
-import {
-  ensureRoomForLivePath,
-  isLivePath,
-  refreshHome,
-  removePath,
-  syncPathRoute,
-} from './paths.ts'
+import { ensureRoomForLivePath, isLivePath, refreshHome, removePath } from './paths.ts'
 import { type Principal, restrictsToAudience } from './policy.ts'
+import { syncRoutes, syncSiteRoutes } from './route-sync.ts'
 import { startAwaiting } from './servers/api.ts'
 import { SERVER_PATH_FOLDER, serverSite } from './servers/index.ts'
 import { nameTaken, writeSite } from './sites.ts'
@@ -132,7 +125,7 @@ import {
   type User,
   type VersionRecord,
 } from './store/types.ts'
-import { pathRef } from './target.ts'
+import { pathRef, targetOf } from './target.ts'
 import type { Deps } from './types.ts'
 
 /** The recovery file's format: the one this code writes and reads. */
@@ -367,8 +360,7 @@ export async function removeSite(deps: Deps, by: string, site: SiteRecord) {
     siteId: site.id,
     change: soft ? 'soft' : 'hard',
   })
-  await deps.routeTable.delete(siteKvsKey(siteLabel(site.name)))
-  if (site.shareToken) await deps.routeTable.delete(shareKvsKey(site.shareToken))
+  await syncRoutes(deps, targetOf(site), { gone: true })
   for (const path of paths) await removePath(deps, site, path)
   if (site.server && deps.servers) await deps.servers.retire(serverSite(site))
   if (!soft) await deps.blobs.deletePrefix(sitePrefix(site.id))
@@ -678,16 +670,21 @@ export async function restoreSite(
     : null
   const withServer = current?.server ? (current as VersionRecord & { server: ServerMark }) : null
   // Every save changes `updatedAt`, so this one writes the role items and grants afresh.
-  await writeSite(deps, site, s => {
-    s.currentVersionId = current ? current.id : null
-    s.archived = original.archived
-    delete s.archivedBy
-    delete s.policyWarning
-    if (withServer) s.server = waitingServer(original, withServer)
-    else delete s.server
-    return true
-  })
-  for (const path of paths) await syncPathRoute(deps, site, path)
+  await writeSite(
+    deps,
+    site,
+    s => {
+      s.currentVersionId = current ? current.id : null
+      s.archived = original.archived
+      delete s.archivedBy
+      delete s.policyWarning
+      if (withServer) s.server = waitingServer(original, withServer)
+      else delete s.server
+      return true
+    },
+    { routes: false }
+  )
+  await syncSiteRoutes(deps, site, paths)
   if (paths.length > 0) await refreshHome(deps, site)
 
   let server: RestoreResult['server']
@@ -778,7 +775,7 @@ export async function restorePath(
   if (!resumed && !(await deps.store.createPath(path))) {
     if ((await deps.store.getPath(siteId, folder))?.id !== pathId) throw taken()
   }
-  await syncPathRoute(deps, site, path)
+  await syncRoutes(deps, targetOf(site, path))
   await refreshHome(deps, site)
   await queueMaintenance(deps, site)
   await audit(deps, {

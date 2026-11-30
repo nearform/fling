@@ -106,8 +106,9 @@ describe('counted copies at go-live', () => {
 
     // A version with copies, on an instance that has since turned counting off.
     const offDeps = { ...env.deps, config: { ...env.config, viewCounts: false } }
-    const { syncRouteTable } = await import('../src/sites.ts')
-    await syncRouteTable(offDeps, (await env.store.findSite('on'))!)
+    const { syncRoutes } = await import('../src/route-sync.ts')
+    const { targetOf } = await import('../src/target.ts')
+    await syncRoutes(offDeps, targetOf((await env.store.findSite('on'))!))
     expect((await route(env, 'on'))?.c).toBeUndefined()
   })
 })

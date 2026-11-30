@@ -1,7 +1,7 @@
 /**
  * Site lifecycle around publication (publication.ts makes versions live, rollback included): name
- * checks, listing, settings, share links, archive, delete. The route table is a projection of the store:
- * `syncRouteTable` writes `site:<label>` (and `share:<token>`) for a live site and removes them otherwise.
+ * checks, listing, settings, share links, archive, delete. The route table is a projection of
+ * the store, written after every save (`writeSite`; route-sync.ts).
  *
  * Names are one global namespace (first come, first served). Deleting a site frees its name;
  * archiving keeps it.
@@ -52,12 +52,9 @@ import {
   accessProblem,
   deletedGroupId,
   deletedGroupRef,
-  encodeShareValue,
-  encodeSiteValue,
   initialsFromEmail,
   isGeneratedListing,
   isValidSiteName,
-  type KvsSiteValue,
   type Manifest,
   type ManifestFile,
   type NameCheck,
@@ -78,9 +75,7 @@ import {
   type SiteRole,
   type SiteRoleInput,
   type SiteRoleMembers,
-  shareKvsKey,
   shareLabel,
-  siteKvsKey,
   siteLabel,
   siteObjectKey,
   siteUrl,
@@ -128,7 +123,7 @@ import {
   SITE_CHANGES,
   userActor,
 } from './policy.ts'
-import { routeFormat } from './route-format.ts'
+import { syncRoutes } from './route-sync.ts'
 import { limitsOf, publicServerMessage, serverSite, serversOn } from './servers/index.ts'
 import {
   accessOfSite,
@@ -141,9 +136,11 @@ import {
   type SiteRecord,
   type SiteRoleList,
   type User,
+  type VersionRecord,
 } from './store/types.ts'
+import { targetOf } from './target.ts'
 import type { Deps } from './types.ts'
-import { countsViews, listedMetrics } from './views.ts'
+import { listedMetrics } from './views.ts'
 
 /** A root index.html bigger than this can't be a generated listing page; don't read it. */
 const MAX_LISTING_BYTES = 1024 * 1024
@@ -278,61 +275,6 @@ export async function rolesView(
   ])
   return { owners, publishers }
 }
-
-/**
- * Make the route table reflect the site: live (not archived, has a version) → keys present, else
- * gone. The value says whether the current version's Markdown has rendered pages (`m`: read from
- * the version), whether the site has live Paths (`p`) and its rendered home page (`i`; paths.ts),
- * and whether the version has a site server (`f`, with `t`, where it is reached, and `x` when an
- * admin stopped it, the instance runs no servers, or it waits to be started (a restored site's,
- * `awaitsSecretsLive`): `/api/*` then answers 503).
- */
-export async function syncRouteTable(deps: Deps, site: SiteRecord, oldShareToken?: string) {
-  const { routeTable } = deps
-  const label = siteLabel(site.name)
-  if (oldShareToken && oldShareToken !== site.shareToken) {
-    await routeTable.delete(shareKvsKey(oldShareToken))
-  }
-  if (site.archived || !site.currentVersionId) {
-    await routeTable.delete(siteKvsKey(label))
-    if (site.shareToken) await routeTable.delete(shareKvsKey(site.shareToken))
-    return
-  }
-  const version = await deps.store.getVersion(site, site.currentVersionId)
-  const value: KvsSiteValue = {
-    id: site.id,
-    v: site.currentVersionId,
-    vis: site.visibility,
-    spa: site.spa,
-    ...(isRestricted(site) ? { r: 1 as const } : {}),
-    ...(site.paths ? { p: 1 as const } : {}),
-    ...(site.paths && site.home ? { i: site.home } : {}),
-    ...(version?.markdown ? { m: 1 as const } : {}),
-    ...((await countsViews(deps, version)) ? { c: 1 as const } : {}),
-    ...(version?.server
-      ? {
-          f: 1 as const,
-          ...(site.server?.target ? { t: site.server.target } : {}),
-          ...(site.server?.stopped || !serversOn(deps) || awaitsSecretsLive(site)
-            ? { x: 1 as const }
-            : {}),
-        }
-      : {}),
-  }
-  const format = await routeFormat(deps)
-  const encoded = encodeSiteValue(value, format)
-  await routeTable.put(siteKvsKey(label), encoded)
-  if (site.shareToken) {
-    await routeTable.put(shareKvsKey(site.shareToken), encodeShareValue(label, encoded, format))
-  }
-}
-
-/**
- * The current version's server is not running yet: the site was restored (deletion.ts) and its
- * server waits for its secrets, or to start, as `server.awaiting` names that version.
- */
-export const awaitsSecretsLive = (site: Pick<SiteRecord, 'server' | 'currentVersionId'>) =>
-  site.currentVersionId !== null && site.server?.awaiting?.versionId === site.currentVersionId
 
 const SUGGESTION_COUNT = 3
 const MAX_CANDIDATES = 48
@@ -496,6 +438,8 @@ export interface SiteWrite {
   touch?: boolean
   /** whether its routes are written after (default true) */
   routes?: boolean
+  /** its current version, when the caller holds it: its route is written from it, not read again */
+  version?: VersionRecord
   /** only while the stored site's current version is that one (`ConditionFailed` otherwise) */
   ifCurrentVersion?: string
 }
@@ -535,7 +479,12 @@ export async function writeSite(
       if (attempt < SITE_WRITE_ATTEMPTS) continue
       throw conflict(`"${site.name}" is changing: try again`, 'site_changed')
     }
-    if (opts.routes !== false) await syncRouteTable(deps, await newest(deps, site), oldShareToken)
+    if (opts.routes !== false) {
+      await syncRoutes(deps, targetOf(await newest(deps, site)), {
+        oldShareToken,
+        ...(opts.version ? { version: opts.version } : {}),
+      })
+    }
     return true
   }
 }

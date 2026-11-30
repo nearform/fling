@@ -2,8 +2,8 @@
  * The route table's format (kvs.ts RouteFormat), which an admin chooses (Admin → Routes): `json`,
  * which every release's edge reads, or `compact`, about a third of the size, for a store with a
  * size limit (CloudFront KeyValueStore: 5 MB). The edge reads both, so a choice takes effect as
- * the API writes: every route write from then on is in the chosen format (sites.ts
- * `syncRouteTable`, paths.ts `syncPathRoute`), and maintenance rewrites every site's routes into
+ * the API writes: every route write from then on is in the chosen format (route-sync.ts
+ * `syncRoutes`), and maintenance rewrites every site's routes into
  * it, a page of the site directory at a time from where it got to (`rewriteRoutes`), until it has
  * done them all.
  *
@@ -15,19 +15,13 @@ import type { RouteFormat } from '@fling/shared'
 import { ensure } from './admin.ts'
 import { audit } from './audit.ts'
 import { MAINTAIN_BUDGET_MS, MAINTAIN_EVERY_MS } from './maintenance.ts'
-import { syncPathRoute } from './paths.ts'
 import type { Principal } from './policy.ts'
-import { syncRouteTable } from './sites.ts'
+import { syncSiteRoutes } from './route-sync.ts'
 import type { RouteFormatRecord } from './store/types.ts'
 import type { Deps } from './types.ts'
 
 /** Directory entries read a query of the rewrite. */
 const REWRITE_PAGE = 50
-
-/** The format route writes take now: the chosen one, or `json`. */
-export async function routeFormat(deps: Deps): Promise<RouteFormat> {
-  return (await deps.store.getRouteFormat())?.format ?? 'json'
-}
 
 /**
  * What Admin → Routes shows of the route table: its format, the rewrite, how full it is, and
@@ -87,9 +81,7 @@ export async function rewriteRoutes(deps: Deps, deadline: number | undefined): P
       }
       const site = await deps.store.findSite(entry.name)
       if (site) {
-        await syncRouteTable(deps, site)
-        for (const path of await deps.store.listPaths(site.id))
-          await syncPathRoute(deps, site, path)
+        await syncSiteRoutes(deps, site, await deps.store.listPaths(site.id))
         sites++
         done++
       }

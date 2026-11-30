@@ -49,21 +49,22 @@ import { audit } from './audit.ts'
 import { manifestKey } from './blobs/types.ts'
 import { mapLimit } from './lib/concurrency.ts'
 import { badRequest } from './lib/errors.ts'
-import { refreshHome, syncPathRoute } from './paths.ts'
+import { refreshHome } from './paths.ts'
 import { type Actor, can, type Principal } from './policy.ts'
 import { renderVersion } from './rendering.ts'
-import { listSites, requireSite, type StoredManifest, syncRouteTable } from './sites.ts'
+import { syncSiteRoutes } from './route-sync.ts'
+import { listSites, requireSite, type StoredManifest } from './sites.ts'
 import type {
   SiteCounts,
   SiteMetricRecord,
   SiteRecord,
   Store,
   User,
-  VersionRecord,
   ViewCountingRecord,
 } from './store/types.ts'
 import { type Target, targetsOf } from './target.ts'
 import type { Clock, Deps } from './types.ts'
+import { viewCountingOn } from './view-counting.ts'
 
 const DAY_MS = 86_400_000
 /** How often a ViewCounter writes, at most, when flushed after requests. */
@@ -86,26 +87,6 @@ export function bucketExpiry(at: Date): Record<SiteMetricRecord['size'], string>
     W: new Date(weekStartOf(at).getTime() + BUCKET_KEEP_MS.W).toISOString(),
     M: new Date(month + BUCKET_KEEP_MS.M).toISOString(),
   }
-}
-
-/** Whether views are counted now: the instance allows it and view counting is on. */
-export async function viewCountingOn(deps: Pick<Deps, 'config' | 'store'>): Promise<boolean> {
-  if (!deps.config.viewCounts) return false
-  return viewCountingIn(deps.config, await deps.store.getViewCounting())
-}
-
-/** `viewCountingOn`, from the switch's record already read. */
-export const viewCountingIn = (
-  config: Pick<Deps['config'], 'viewCounts'>,
-  record: ViewCountingRecord | null | undefined
-): boolean => config.viewCounts && (record?.on ?? true)
-
-/**
- * Whether the edge serves a version's copies with the view beacon (route value `c`): it has them,
- * and views are counted now.
- */
-export async function countsViews(deps: Deps, version: Pick<VersionRecord, 'counted'> | null) {
-  return version?.counted === true && (await viewCountingOn(deps))
 }
 
 /** Store `counts` for a site, now. */
@@ -452,8 +433,7 @@ async function applyToSite(deps: Deps, site: SiteRecord, on: boolean) {
   const paths = await deps.store.listPaths(site.id)
   // Archived ones too, so unarchiving one serves it as view counting is then.
   for (const target of targetsOf(site, paths)) await applyToVersion(deps, target, on)
-  await syncRouteTable(deps, site)
-  for (const path of paths) await syncPathRoute(deps, site, path)
+  await syncSiteRoutes(deps, site, paths)
   if (site.paths) await refreshHome(deps, site)
 }
 

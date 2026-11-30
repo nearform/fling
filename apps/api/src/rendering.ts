@@ -67,10 +67,15 @@ export async function renderVersion(
   storageId: string,
   versionId: string,
   files: readonly ManifestFile[],
-  /** whether its pages count views: view counting as it is now, unless given */
-  opts: { counting?: boolean } = {}
+  opts: {
+    /** whether its pages count views: view counting as it is now, unless given */
+    counting?: boolean
+    /** its files' bytes, when the caller holds them: read from storage otherwise */
+    read?: (path: string) => Promise<Uint8Array | null>
+  } = {}
 ): Promise<Pick<VersionRecord, 'markdown' | 'home' | 'title' | 'counted'>> {
   const key = (path: string) => siteObjectKey(storageId, versionId, path)
+  const read = opts.read ?? ((path: string) => deps.blobs.get(key(path)))
   const pages = files.filter(f => isHtmlPath(f.path) && !`/${f.path}`.startsWith(FLING_DIR))
   const counting =
     (opts.counting ?? (await viewCountingOn(deps))) &&
@@ -79,7 +84,7 @@ export async function renderVersion(
   let rootTitle = ''
   const rendered = await mapLimit(markdownPages(files), RENDER_CONCURRENCY, async f => {
     try {
-      const bytes = await deps.blobs.get(key(f.path))
+      const bytes = await read(f.path)
       if (!bytes) return { done: false, copied: true }
       const page = renderMarkdownPage(decode(bytes), { path: f.path })
       const html = counting ? withViewBeacon(page.html) : page.html
@@ -102,7 +107,9 @@ export async function renderVersion(
   const copied =
     counting &&
     rendered.every(r => r.copied) &&
-    (await mapLimit(pages, RENDER_CONCURRENCY, f => countedCopy(deps, key, f.path))).every(Boolean)
+    (await mapLimit(pages, RENDER_CONCURRENCY, f => countedCopy(deps, key, read, f.path))).every(
+      Boolean
+    )
 
   const out: Pick<VersionRecord, 'markdown' | 'home' | 'title' | 'counted'> = {}
   if (rendered.some(r => r.done)) out.markdown = true
@@ -117,7 +124,7 @@ export async function renderVersion(
     return out
   }
   if (index.size <= MAX_HOME_BYTES) {
-    const bytes = await deps.blobs.get(key('index.html'))
+    const bytes = await read('index.html')
     if (bytes) {
       const html = decode(bytes)
       if (hasPathsBlock(html)) out.home = 'block'
@@ -142,10 +149,11 @@ async function unless(write: Promise<unknown>): Promise<boolean> {
 async function countedCopy(
   deps: Deps,
   key: (path: string) => string,
+  read: (path: string) => Promise<Uint8Array | null>,
   path: string
 ): Promise<boolean> {
   try {
-    const bytes = await deps.blobs.get(key(path))
+    const bytes = await read(path)
     if (!bytes) return false
     const body = new TextEncoder().encode(withViewBeacon(decode(bytes)))
     await deps.blobs.put(key(`${COUNTED_DIR}${path}`), body, {

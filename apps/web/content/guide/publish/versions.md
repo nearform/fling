@@ -4,7 +4,7 @@ part: publish
 order: 60
 summary: Every publish is kept as a version; put an earlier one back in an instant.
 requires: [rollback]
-sources: [apps/api/src/sites.ts, apps/api/src/publication.ts, apps/cli/src/commands/sites.ts, apps/web/src/components/site/SiteVersions.tsx, apps/web/src/components/site/PathVersions.tsx, apps/web/src/lib/site-tabs.ts]
+sources: [apps/api/src/sites.ts, apps/api/src/publication.ts, apps/cli/src/commands/sites.ts, apps/web/src/components/site/SiteVersions.tsx, apps/web/src/components/site/PathVersions.tsx, apps/web/src/lib/site-tabs.ts, apps/api/src/pull.ts, apps/api/src/target.ts]
 verified: 0a10243
 ---
 

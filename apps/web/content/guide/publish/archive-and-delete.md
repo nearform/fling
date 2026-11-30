@@ -3,7 +3,7 @@ title: Archive or delete a site
 part: publish
 order: 70
 summary: Take a site offline and keep it, or delete it and free its name.
-sources: [apps/api/src/sites.ts, apps/api/src/publication.ts, apps/cli/src/commands/sites.ts, apps/web/src/components/site/SiteDangerZone.tsx, apps/web/src/pages/Sites.tsx, apps/web/src/lib/site-tabs.ts, packages/shared/src/deletion.ts]
+sources: [apps/api/src/sites.ts, apps/api/src/publication.ts, apps/cli/src/commands/sites.ts, apps/web/src/components/site/SiteDangerZone.tsx, apps/web/src/pages/Sites.tsx, apps/web/src/lib/site-tabs.ts, packages/shared/src/deletion.ts, apps/api/src/deletion.ts, apps/api/src/target.ts]
 verified: 0a10243
 ---
 

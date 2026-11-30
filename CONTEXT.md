@@ -32,8 +32,11 @@ archived ones included; folders of at most `MAX_PATH_FOLDER_LENGTH` characters. 
 **Target** — what versions belong to: a site (its root) or one of its **Path**s
 (`targetOf` in `apps/api/src/target.ts`). Each has its own versions, its own storage id for their
 files, its own current version and what policy is asked of about it; publication, rollback, the
-routes, retention, view counting, pull, delete and restore act on a target, written once for both.
-A plain value over the site and Path records, read through each time, never a cache. Not a site
+routes, retention, view counting, pull, delete and restore act on a target, written once for both:
+going live (`goLive` in `apps/api/src/publication.ts`, as a publish, a rollback or a server's
+start), its routes (`syncRoutes` in `apps/api/src/route-sync.ts`), archiving (`archiveTarget` in
+`apps/api/src/sites.ts`) and a delete (`removeTarget` in `apps/api/src/deletion.ts`). A plain value
+over the site and Path records, read through each time, never a cache. Not a site
 server's target (`SiteRecord.server.target`, `applyServer` in `apps/api/src/servers/index.ts`),
 which is where the platform reaches the server.
 
@@ -126,7 +129,7 @@ it off.
 published again or rolled back to meanwhile is kept.
 
 **Soft delete** — what deleting a site or a Path does unless the instance sets
-`SITE_DELETE=hard` (`config.siteDelete`, advertised as `recoverableDeletes`;
+`SITE_DELETE=hard` (`config.siteDelete`, advertised as `recoverableDeletes`; `removeTarget` in
 `apps/api/src/deletion.ts`): it takes the site down and frees its name at once, but keeps its files
 in the blob store, with a recovery file beside them and a deleted-site record, so an admin can
 restore it. Every delete, soft or hard, an owner's own included, is audited (`site.delete`,
@@ -325,7 +328,7 @@ by its own site, SPA navigations. `SITE_VIEW_COUNTS=off`
 stops it; the `viewCounts` capability.
 
 **View counting** — an admin's switch for every site (Admin → Usage; `VIEWS/COUNTING`,
-`setViewCounting` in `apps/api/src/views.ts`), within what `SITE_VIEW_COUNTS` allows: on, live
+`setViewCounting` in `apps/api/src/views.ts`, `viewCountingOn` in `apps/api/src/view-counting.ts`), within what `SITE_VIEW_COUNTS` allows: on, live
 versions are served from their counted copies and views are counted; off, the pages as published
 and nothing counted, the counts so far kept. Maintenance's **rollout** (`rolloutViewCounting`)
 applies a change to every live site without a new version, and the first time, adds the copies to
@@ -764,7 +767,8 @@ ports:
 limit).
 
 **Route format** — how the API writes the route table's values (`packages/shared/src/kvs.ts`
-`RouteFormat`; `apps/api/src/route-format.ts`): `json`, which every release's edge reads, or
+`RouteFormat`; `apps/api/src/route-format.ts`, read by `routeFormat` in
+`apps/api/src/route-sync.ts`): `json`, which every release's edge reads, or
 `compact` (`~<id>|<v>|<flags>…`, about a third of the size, a share link as a pointer `>` to its
 site's value), for a store with a size limit (CloudFront KeyValueStore: 5 MB). The edge reads both
 (`parseRoute` in `site-routing.ts`). An admin chooses it in Admin → Routes (`ROUTES/FORMAT`);

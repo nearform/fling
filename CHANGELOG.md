@@ -22,6 +22,8 @@ Up to 0.6.0, each release was the CLI's alone (tagged `cli-v<version>`).
   - `notify drain failed` is an `error` line and `maintenance failed` a `warn` line everywhere, with the error's name in `err`; AWS logs them too now, and `servers sweep failed` gives the error's name. Azure and the Node host log the runner's `migrate` progress lines, as AWS does.
   - AWS and Cloudflare run their own maintenance work (the site servers' sweep; the D1 purge and the server-log compaction) beside maintenance, until its deadline; a notify tick without a mailer does nothing and returns `{"mail":false}`.
   - Google Cloud, Azure and the Node host no longer write the site cookie key into the route table: only AWS's CloudFront Function reads it there.
+- **Publishing a site's earlier version again refreshes its Paths listing.** A publish whose files are a version the site had before (the `repointed` shortcut) renders the home page's Paths listing for that version, and gets the Paths hints, as any other publish does. Its home page used to keep the listing of the version it replaced, or show none.
+- **Publishing a Path's earlier version again queues its maintenance.** A `repointed` publish to a Path queues the site for retention, as any other publish does, and the Path takes that version's title (none, if its home page has no `<title>`) rather than keeping the one it had.
 
 ## 0.24.5 (2026-11-26)
 

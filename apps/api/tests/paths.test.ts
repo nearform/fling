@@ -152,6 +152,19 @@ describe('Paths', () => {
     expect(again.body.status).toBe('unchanged')
   })
 
+  it('a site published again as an earlier version (repointed) lists its Paths on its home page', async () => {
+    const { env, alice, bob } = await world()
+    await deploy(env, bob.key, 'team', plan('PAY-1'), { path: 'PAY-1' })
+    const other = [file('index.html', '<title>Team</title><h1>other</h1>')]
+    expect((await deploy(env, alice.key, 'team', other)).status).toBe(200)
+    expect(await get(env, 'team', '/')).not.toContain('Plan PAY-1')
+    const back = await deploy(env, alice.key, 'team', site)
+    expect(back.body.status).toBe('repointed')
+    const home = await get(env, 'team', '/')
+    expect(home).toContain('<h1>home</h1>')
+    expect(home).toContain('Plan PAY-1')
+  })
+
   it('a site whose first publish is a Path gets a default home page listing it', async () => {
     const env = setup()
     const alice = await createUser(env, ALICE)

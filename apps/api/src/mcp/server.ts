@@ -87,6 +87,7 @@ import { ApiError } from '../lib/errors.ts'
 import * as notifications from '../notifications/settings.ts'
 import * as paths from '../paths.ts'
 import { canInstance, type Principal, userActor } from '../policy.ts'
+import * as publication from '../publication.ts'
 import { siteLogs } from '../servers/api.ts'
 import type { StoredManifest } from '../sites.ts'
 import * as sites from '../sites.ts'
@@ -858,14 +859,14 @@ export function createRemoteMcpServer(deps: Deps, user: User, principal: Princip
   registerSiteTool(mcpTools.rollback, async args => {
     if (args.path !== undefined) {
       const folder = folderOf(args.path)
-      const path = await paths.rollbackPath(deps, user, args.name, folder, args.versionId)
+      const path = await publication.rollbackPath(deps, user, args.name, folder, args.versionId)
       return {
         text: `/${folder}/ of ${args.name} now serves version ${path.currentVersionId}: ${path.url} (the rest of the site untouched)`,
         data: { name: args.name, ...path },
       }
     }
     const site = await serverAware(args.name, 'fling_rollback', () =>
-      sites.rollback(deps, user, args.name, args.versionId)
+      publication.rollback(deps, user, args.name, args.versionId)
     )
     return {
       text: `${site.name} now serves version ${site.currentVersionId}: ${site.url}`,

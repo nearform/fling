@@ -1,6 +1,6 @@
 /**
- * Site lifecycle around publication (publication.ts makes versions live): name checks, listing,
- * settings, rollback, share links, archive, delete. The route table is a projection of the store:
+ * Site lifecycle around publication (publication.ts makes versions live, rollback included): name
+ * checks, listing, settings, share links, archive, delete. The route table is a projection of the store:
  * `syncRouteTable` writes `site:<label>` (and `share:<token>`) for a live site and removes them otherwise.
  *
  * Names are one global namespace (first come, first served). Deleting a site frees its name;
@@ -115,9 +115,8 @@ import { mapLimit } from './lib/concurrency.ts'
 import { ApiError, badRequest, conflict, notFound } from './lib/errors.ts'
 import { newShareToken } from './lib/ids.ts'
 import { type PageRequest, pageOfSites } from './lib/site-page.ts'
-import { queueMaintenance, reviveVersion } from './maintenance.ts'
+import { queueMaintenance } from './maintenance.ts'
 import { actingOf, notifyAudienceChange, notifyRoleChange } from './notifications/notify.ts'
-import { refreshHome } from './paths.ts'
 import {
   type Action,
   type Actor,
@@ -130,16 +129,7 @@ import {
   userActor,
 } from './policy.ts'
 import { routeFormat } from './route-format.ts'
-import {
-  applyServer,
-  limitsOf,
-  noteLive,
-  principalOfUser,
-  publicServerMessage,
-  serverSite,
-  serversOn,
-  startServer,
-} from './servers/index.ts'
+import { limitsOf, publicServerMessage, serverSite, serversOn } from './servers/index.ts'
 import {
   accessOfSite,
   firstOwner,
@@ -153,7 +143,7 @@ import {
   type User,
 } from './store/types.ts'
 import type { Deps } from './types.ts'
-import { countPush, countsViews, listedMetrics } from './views.ts'
+import { countsViews, listedMetrics } from './views.ts'
 
 /** A root index.html bigger than this can't be a generated listing page; don't read it. */
 const MAX_LISTING_BYTES = 1024 * 1024
@@ -1185,32 +1175,6 @@ export async function updateSite(
     ...(before ? { audience: await audienceOf(deps, site) } : {}),
     ...(roles ? await rolesView(deps, site) : {}),
   }
-}
-
-/**
- * Make a complete version current again. A version with a site server starts it first, as a
- * publish does (servers/index.ts `startServer`: its secrets set, the start probe).
- */
-export async function rollback(deps: Deps, user: User, name: string, versionId: string) {
-  const { site, actor } = await requireSiteAs(deps, user, name, 'site.rollback')
-  const version = await reviveVersion(deps, site, await deps.store.getVersion(site, versionId))
-  if (version?.status !== 'complete') throw notFound(`No version ${versionId} for "${name}"`)
-  const started =
-    site.currentVersionId === versionId
-      ? null
-      : await startServer(deps, principalOfUser(user), site, version)
-  const as = await changeSite(deps, actor, site, ['site.rollback'], s => {
-    const target = started ?? s.server?.target ?? null
-    s.currentVersionId = versionId
-    applyServer(s, version, target)
-    return true
-  })
-  await noteLive(deps, user.email, site, version)
-  await countPush(deps, site.id)
-  await queueMaintenance(deps, site)
-  // The home page is the version's: with Paths, render it again.
-  if (site.paths) await refreshHome(deps, site)
-  return toSite(deps, as, site)
 }
 
 export async function rotateShare(deps: Deps, user: User, name: string) {

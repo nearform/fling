@@ -1,5 +1,7 @@
 /** Helpers for showing a version's file list. */
 
+import { hasHomePage } from '@fling/shared/markdown-path'
+
 /** Split a site path into its folder prefix (with trailing slash, or '') and file name. */
 export function splitPath(path: string): { folder: string; name: string } {
   const slash = path.lastIndexOf('/')
@@ -8,9 +10,16 @@ export function splitPath(path: string): { folder: string; name: string } {
     : { folder: path.slice(0, slash + 1), name: path.slice(slash + 1) }
 }
 
-/** Without a root index.html the site's root URL 404s (SPA fallback serves index.html too). */
-export function hasRootIndex(files: readonly { path: string }[]): boolean {
-  return files.some(f => f.path === 'index.html')
+/**
+ * Without a root home page the site's root URL 404s (SPA fallback serves index.html too): an
+ * index.html, or where the Fling renders Markdown (`markdown`), the Markdown it renders in its
+ * place (`hasHomePage`, the rule publishing uses).
+ */
+export function hasRootIndex(
+  files: readonly { path: string; size: number }[],
+  markdown: boolean
+): boolean {
+  return hasHomePage(files, markdown)
 }
 
 /** The served URL of a file: the site URL plus the path, each segment percent-encoded. */

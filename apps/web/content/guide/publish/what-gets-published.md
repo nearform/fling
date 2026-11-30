@@ -56,7 +56,8 @@ other HTML pages, Fling can make one for you: a page that links every HTML page,
 page's own title. It is added to the site only; your folder is not changed.
 
 <!-- requires: markdown -->
-A Markdown file can be the home page too: see [Markdown pages](/guide/publish/markdown).
+A Markdown file can be the home page too: see [Markdown pages](/guide/publish/markdown). A folder
+whose Markdown is its home page is not offered the listing.
 <!-- /requires -->
 
 - **In your assistant**, it asks whether you want the listing or not.

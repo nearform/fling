@@ -1,10 +1,11 @@
 /**
  * The files in one version of a site, or of one of its Paths (`folder`): path, size and type, with
- * a warning when there is no root index.html (the root URL 404s — the most common "why is my link
- * broken?"). Paths link to the live file only for the version being served (`siteUrl` set: the
+ * a warning when there is no root home page (`hasRootIndex`: the root URL 404s — the most common
+ * "why is my link broken?"). Paths link to the live file only for the version being served (`siteUrl` set: the
  * Path's URL for a Path, whose files are listed under it); older versions aren't served.
  */
 import { ExclamationTriangleIcon } from '@heroicons/react/24/outline'
+import { useInstance } from '../hooks/instance'
 import { useVersionFiles } from '../hooks/queries'
 import { errorMessage } from '../lib/api'
 import { fileUrl, hasRootIndex, sortForDisplay, splitPath } from '../lib/files'
@@ -24,6 +25,7 @@ export function VersionFiles({
   siteUrl?: string
 }) {
   const query = useVersionFiles(name, versionId, true, folder)
+  const markdown = useInstance()?.capabilities.markdown === true
 
   if (query.isPending) {
     return (
@@ -43,13 +45,13 @@ export function VersionFiles({
         <span>
           {count} · {formatBytes(totalBytes)}
         </span>
-        {!hasRootIndex(files) && (
+        {!hasRootIndex(files, markdown) && (
           <span
             className="badge badge-sm tone-warning gap-1"
             title={`The ${folder ? 'Path' : 'site'}'s root URL has no page to serve. Each file still works at its own path.`}
           >
             <ExclamationTriangleIcon className="h-3 w-3" />
-            {folder ? `/${folder}/ will 404 — no index.html` : 'Root will 404 — no index.html'}
+            {folder ? `/${folder}/ will 404 — no home page` : 'Root will 404 — no home page'}
           </span>
         )}
         {generatedIndex && (

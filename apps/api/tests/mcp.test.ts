@@ -271,6 +271,26 @@ describe('/mcp tools', () => {
     expect(b.content[0]?.text).toMatch(/not valid base64/)
   })
 
+  it('a Markdown home page is the root page: no listing question, nothing generated', async () => {
+    for (const home of ['index.md', 'README.md']) {
+      const name = `md-${home.slice(0, 5).toLowerCase()}`
+      const files = [
+        { path: home, content: '# Home' },
+        { path: 'a.html', content: page('Alpha') },
+      ]
+      const done = await callTool(env, bearer, 'fling_publish', { name, files })
+      expect(done.isError).toBeFalsy()
+      expect(done.structuredContent).toMatchObject({ status: 'live', generatedIndex: false })
+      expect(done.structuredContent.warnings ?? []).not.toContainEqual(expect.stringMatching(/404/))
+      const kvs = JSON.parse(env.routeTable.data.get(siteKvsKey(name)) ?? '{}')
+      const index = Buffer.from(
+        (await env.blobs.get(`sites/${kvs.id}/${kvs.v}/index.html`)) ?? []
+      ).toString('utf8')
+      expect(index).toContain('<h1')
+      expect(index).toContain('Home')
+    }
+  })
+
   it('no root index.html: asks first, then lists HTML pages or publishes without', async () => {
     const files = [
       { path: 'a.html', content: page('Alpha') },

@@ -125,6 +125,35 @@ describe('retention', () => {
     expect(kept.map(v => v.id).sort()).toEqual([pathIds[1], pathIds[2]].sort())
   })
 
+  it('a Path rolled back is queued for maintenance, as a Path going live is', async () => {
+    const env = setup({ maintenanceSweep: false, versionRetention: 1 })
+    const alice = await createUser(env, ALICE)
+    await deploy(env, alice.key, 'docs', [file('index.html', 'home')])
+    const pathIds: string[] = []
+    for (let i = 1; i <= 3; i++) {
+      const done = await deploy(env, alice.key, 'docs', [file('P/index.html', `p${i}`)], {
+        path: 'P',
+      })
+      pathIds.push(done.body.versionId)
+      env.advance(MINUTE)
+    }
+    const [p1, p2, p3] = pathIds as [string, string, string]
+    await maintain(env.deps)
+    expect(await maintain(env.deps)).toMatchObject({ sites: 0 })
+    const back = await api(env, alice.key, 'POST', '/api/sites/docs/paths/P/current', {
+      versionId: p1,
+    })
+    expect(back.status).toBe(200)
+    // Only queued sites are visited: the rollback queued this one, so p2 falls out of retention.
+    expect(await maintain(env.deps)).toMatchObject({ sites: 1, queued: 1 })
+    const site = await env.store.findSite('docs')
+    const path = await env.store.getPath(site?.id as string, 'P')
+    const now = await statuses(env, { id: path?.id as string, email: ALICE })
+    expect(now[p1]).toBe('complete')
+    expect(now[p2]).toBe('pruning')
+    expect(now[p3]).toBe('complete')
+  })
+
   it('a deploy staged and never finalized goes after a day', async () => {
     const { env, alice, site } = await world(0)
     const staged = await json(

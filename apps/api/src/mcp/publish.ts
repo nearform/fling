@@ -33,10 +33,12 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import {
   type AccessLevel,
+  CORE_CAPABILITIES,
   checkFormsConfig,
   extractHtmlTitle,
   FORMS_FILE,
   type FormsConfig,
+  hasHomePage,
   isHtmlPath,
   isSitePath,
   isValidSitePath,
@@ -276,8 +278,13 @@ export async function publishFiles(
   }
   const warnings: string[] = []
   let generatedIndex = false
-  // On a base the site keeps the pages it has: no listing to decide on.
-  if (base === undefined && !files.has('index.html')) {
+  // On a base the site keeps the pages it has: no listing to decide on. A home page is what go-live
+  // will serve at the root: an index.html, or the Markdown it renders in its place.
+  const home = hasHomePage(
+    [...files].map(([path, bytes]) => ({ path, size: bytes.byteLength })),
+    CORE_CAPABILITIES.markdown
+  )
+  if (base === undefined && !home) {
     const htmlPages = [...files.keys()].filter(isHtmlPath).sort()
     if (htmlPages.length === 0) {
       warnings.push(

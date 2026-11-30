@@ -243,7 +243,8 @@ const ENCODING =
   '`encoding` is "utf8" (default, for text: HTML, CSS, JS, SVG, JSON, Markdown…) or "base64" (binary: images, fonts, PDFs).'
 
 const LIST_HTML =
-  'If the files have no root index.html but do include HTML pages, the call does not publish: it reports how ' +
+  'If the files have no home page at the root (an index.html, or a Markdown index.md, README.md or lone .md file ' +
+  'that the Fling renders in its place) but do include HTML pages, the call does not publish: it reports how ' +
   'many HTML pages there are and asks you to check with the user. Ask them whether to generate an index.html ' +
   'listing those pages (retry with `listHtml: true`) or to publish without one (`listHtml: false` — the site root ' +
   'will 404, the pages still work at their own paths), then retry.'
@@ -1660,7 +1661,8 @@ export const mcpRemoteInstructions = (
       'name is taken, offer the returned suggestions.',
     `${ACCESS_NOTE(w)} To show a site that is not public to someone who cannot sign in, create a share link with ` +
       'fling_share.',
-    'If a site has HTML pages but no root index.html, fling_publish / fling_upload_finish stop and ask: check with ' +
+    'If a site has HTML pages but no home page at the root (an index.html, or a Markdown index.md, README.md or ' +
+      'lone .md file), fling_publish / fling_upload_finish stop and ask: check with ' +
       'the user whether to generate an index.html listing the pages (`listHtml: true`) or publish without one ' +
       '(`listHtml: false`, the root URL will 404), then retry.',
     PULL_NOTE,

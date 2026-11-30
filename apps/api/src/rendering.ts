@@ -23,7 +23,7 @@
  * Rendering never fails a publish: a file that can't be rendered is served as it is.
  */
 import { cacheControlFor, type ManifestFile, siteObjectKey } from '@fling/shared'
-import { markdownHomePages, markdownPages, renderMarkdownPage } from '@fling/shared/markdown'
+import { hasHomePage, markdownPages, renderMarkdownPage } from '@fling/shared/markdown'
 import { hasPathsBlock } from '@fling/shared/paths-index'
 import { COUNTED_DIR, FLING_DIR } from '@fling/shared/route-keys'
 import { withViewBeacon } from '@fling/shared/view-beacon'
@@ -71,7 +71,6 @@ export async function renderVersion(
   opts: { counting?: boolean } = {}
 ): Promise<Pick<VersionRecord, 'markdown' | 'home' | 'title' | 'counted'>> {
   const key = (path: string) => siteObjectKey(storageId, versionId, path)
-  const homes = markdownHomePages(files.map(f => f.path))
   const pages = files.filter(f => isHtmlPath(f.path) && !`/${f.path}`.startsWith(FLING_DIR))
   const counting =
     (opts.counting ?? (await viewCountingOn(deps))) &&
@@ -110,7 +109,7 @@ export async function renderVersion(
   if (copied) out.counted = true
   const index = files.find(f => f.path === 'index.html')
   if (!index) {
-    if (homes.has('')) {
+    if (hasHomePage(files, true)) {
       if (rootTitle) out.title = rootTitle
     } else {
       out.home = 'none'

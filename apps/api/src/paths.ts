@@ -327,7 +327,11 @@ export async function pathDetail(
   }
 }
 
-/** POST /api/sites/:name/paths/:folder/current: make an earlier version current again. */
+/**
+ * POST /api/sites/:name/paths/:folder/current: make an earlier version current again, with what a
+ * Path going live does after (`goLivePath` in publication.ts): the push counted, maintenance
+ * queued. Nothing for servers: a Path never has one (`server_on_path`).
+ */
 export async function rollbackPath(
   deps: Deps,
   user: User,
@@ -343,6 +347,8 @@ export async function rollbackPath(
   }
   await makePathCurrent(deps, site, path, versionId, version.title ?? '')
   await countPush(deps, site.id)
+  // Retention moves with the current version, as when a Path goes live (publication.ts).
+  await queueMaintenance(deps, site)
   return toSitePath(deps, site, siteActor, path)
 }
 

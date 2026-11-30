@@ -11,14 +11,24 @@
 // links to other `.md` files reach their rendered pages too.
 
 import { Marked, type Token, type Tokens } from 'marked'
-import { isMarkdownPath, MARKDOWN_EXTENSION, markdownHomePages } from './markdown-path.ts'
+import {
+  hasHomePage,
+  isMarkdownPath,
+  MARKDOWN_EXTENSION,
+  MAX_MARKDOWN_BYTES,
+  MAX_RENDERED_MARKDOWN,
+  markdownHomePages,
+  renderedMarkdownFiles,
+} from './markdown-path.ts'
 
-/** Publish renders at most this many Markdown files per version. */
-export const MAX_RENDERED_MARKDOWN = 200
-/** Publish renders only Markdown files up to this size, in bytes. */
-export const MAX_MARKDOWN_BYTES = 2 * 1024 * 1024
-
-export { isMarkdownPath, markdownHomePages }
+export {
+  hasHomePage,
+  isMarkdownPath,
+  MAX_MARKDOWN_BYTES,
+  MAX_RENDERED_MARKDOWN,
+  markdownHomePages,
+  renderedMarkdownFiles,
+}
 
 /**
  * Where the rendered page for a Markdown file lives inside a version's prefix. Site paths never
@@ -43,13 +53,10 @@ export function markdownPages(
   const homeOf = new Map<string, string[]>()
   for (const [folder, source] of homes)
     homeOf.set(source, [...(homeOf.get(source) ?? []), homePageKey(folder)])
-  return files
-    .filter(f => isMarkdownPath(f.path) && f.size <= MAX_MARKDOWN_BYTES)
-    .slice(0, MAX_RENDERED_MARKDOWN)
-    .map(f => ({
-      path: f.path,
-      keys: [renderedMarkdownKey(f.path), ...(homeOf.get(f.path) ?? [])],
-    }))
+  return renderedMarkdownFiles(files).map(f => ({
+    path: f.path,
+    keys: [renderedMarkdownKey(f.path), ...(homeOf.get(f.path) ?? [])],
+  }))
 }
 
 const escapeHtml = (text: string): string =>

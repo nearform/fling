@@ -244,8 +244,8 @@ type DeployOutcome =
   | { kind: 'needs_decision'; summary: string; data?: unknown }
   | { kind: 'deployed'; summary: string; data: unknown }
 
-/** The Fling a call goes to. */
-interface Target {
+/** The Fling a call goes to (not the core's Target, a site or a Path). */
+interface FlingTarget {
   client: ApiClient
   url: string
   config: ResolvedConfig
@@ -320,7 +320,7 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
     return !resolved.serverUrl && only ? store.resolve({ serverUrl: only.url }) : resolved
   }
 
-  async function target(server: string | undefined, tool: string): Promise<Target> {
+  async function target(server: string | undefined, tool: string): Promise<FlingTarget> {
     const config = await choose(server, tool)
     if (!config.serverUrl) throw new NoServerError('fling')
     if (!config.apiKey) throw new CliError('Not logged in', { exitCode: EXIT_NOT_LOGGED_IN })
@@ -343,13 +343,13 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
   }
 
   /** Who may open a private site on the call's Fling, for copy. */
-  async function membersOn(target: Target) {
+  async function membersOn(target: FlingTarget) {
     const instance = await target.instance()
     return instance ? privateAudience(instance) : 'anyone signed in to this Fling'
   }
 
   /** How the shared gates check the call's Fling: its metadata read again when it predates a flag. */
-  const gatesOn = (t: Target) => ({
+  const gatesOn = (t: FlingTarget) => ({
     where: ` (${serverLabel(t.url)})`,
     instanceWith: (capability: string) => loadInstanceWith(store, t.config, fetchImpl, capability),
   })
@@ -358,7 +358,7 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
    * A path publish's folder, normalised, on a Fling that takes it. Refused without it: an older
    * server would ignore the path and replace the whole site with the folder.
    */
-  async function publishFolder(target: Target, raw: string) {
+  async function publishFolder(target: FlingTarget, raw: string) {
     const folder = normalizePathFolder(raw)
     if (folder === null) {
       throw new CliError(
@@ -370,7 +370,7 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
   }
 
   /** The operations on the call's Fling, over its API. */
-  const operationsOn = (t: Target, instance: InstanceMetadata | null) =>
+  const operationsOn = (t: FlingTarget, instance: InstanceMetadata | null) =>
     httpOperations({
       client: t.client,
       fetch: fetchImpl,
@@ -380,7 +380,7 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
     })
 
   /** The shared handlers' view of the call's Fling. */
-  const contextOn = (t: Target, instance: InstanceMetadata | null): McpContext => ({
+  const contextOn = (t: FlingTarget, instance: InstanceMetadata | null): McpContext => ({
     instance,
     server: t.url,
     local: true,
@@ -402,7 +402,7 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
    * Fling runs a newer release than this server.
    */
   let updateNoted = false
-  async function updateNoteFor(t: Target): Promise<string> {
+  async function updateNoteFor(t: FlingTarget): Promise<string> {
     if (updateNoted) return ''
     // Read again: the call's responses may have stored a newer release (Fling-Release).
     const stored = await store.resolve({ serverUrl: t.url }).catch(() => null)
@@ -418,7 +418,7 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
   async function run(
     tool: string,
     server: string | undefined,
-    op: (t: Target) => Promise<{ summary: string; data?: unknown }>
+    op: (t: FlingTarget) => Promise<{ summary: string; data?: unknown }>
   ): Promise<CallToolResult> {
     try {
       const t = await target(server, tool)
@@ -432,7 +432,7 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
 
   /** Deploy a prepared folder: the listing decision, the deploy, and the name-taken message. */
   async function deployFolder(
-    t: Target,
+    t: FlingTarget,
     dir: string,
     opts: {
       name: string

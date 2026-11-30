@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  hasHomePage,
   isMarkdownPath,
   MAX_MARKDOWN_BYTES,
+  MAX_RENDERED_MARKDOWN,
   markdownHomePages,
   markdownPages,
   renderedMarkdownKey,
@@ -176,5 +178,34 @@ describe('markdownPages', () => {
     expect(keys.get('site/notes.md')).toEqual([renderedMarkdownKey('site/notes.md')])
     expect(keys.has('big.md')).toBe(false)
     expect(keys.has('site/index.html')).toBe(false)
+  })
+})
+
+describe('hasHomePage', () => {
+  const of = (...paths: string[]) => paths.map(path => ({ path, size: 10 }))
+
+  it('is an index.html at the root, wherever Markdown is rendered or not', () => {
+    expect(hasHomePage(of('index.html', 'a.html'), false)).toBe(true)
+    expect(hasHomePage(of('index.html'), true)).toBe(true)
+    expect(hasHomePage(of('docs/index.html', 'a.html'), true)).toBe(false)
+  })
+
+  it('counts the root Markdown home page only where Markdown is rendered', () => {
+    expect(hasHomePage(of('index.md', 'a.html'), false)).toBe(false)
+    expect(hasHomePage(of('index.md', 'a.html'), true)).toBe(true)
+    expect(hasHomePage(of('README.md', 'notes.md'), true)).toBe(true)
+    expect(hasHomePage(of('plan.md'), true)).toBe(true)
+    expect(hasHomePage(of('a.md', 'b.md'), true)).toBe(false)
+    expect(hasHomePage(of('docs/README.md'), true)).toBe(false)
+  })
+
+  it('only when go-live renders that Markdown file', () => {
+    expect(hasHomePage([{ path: 'index.md', size: MAX_MARKDOWN_BYTES + 1 }], true)).toBe(false)
+    const many = Array.from({ length: MAX_RENDERED_MARKDOWN }, (_, i) => ({
+      path: `a${String(i).padStart(4, '0')}.md`,
+      size: 10,
+    }))
+    expect(hasHomePage([...many, { path: 'index.md', size: 10 }], true)).toBe(false)
+    expect(hasHomePage([{ path: 'index.md', size: 10 }, ...many], true)).toBe(true)
   })
 })

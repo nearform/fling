@@ -19,9 +19,19 @@ describe('file list helpers', () => {
     expect(sorted).toEqual(['a.html', 'b.html', 'index.html', 'a/x.html', 'a/b/y.css'])
   })
 
-  it('detects a missing root index.html (a nested one does not count)', () => {
-    expect(hasRootIndex([{ path: 'index.html' }])).toBe(true)
-    expect(hasRootIndex([{ path: 'docs/index.html' }, { path: 'a.html' }])).toBe(false)
+  it('detects a missing root home page (a nested one does not count)', () => {
+    const of = (...paths: string[]) => paths.map(path => ({ path, size: 10 }))
+    expect(hasRootIndex(of('index.html'), false)).toBe(true)
+    expect(hasRootIndex(of('docs/index.html', 'a.html'), true)).toBe(false)
+  })
+
+  it('counts a Markdown home page on a Fling that renders Markdown', () => {
+    const files = [
+      { path: 'index.md', size: 10 },
+      { path: 'a.html', size: 10 },
+    ]
+    expect(hasRootIndex(files, true)).toBe(true)
+    expect(hasRootIndex(files, false)).toBe(false)
   })
 
   it('builds encoded file URLs', () => {

@@ -238,7 +238,8 @@ The note says `(new)` or `(updates your existing site)`. If the name is taken it
 and offers the first one. Press Enter to accept, type another name to check that one, or `n` to
 abort.
 
-If there is no `index.html` at the top it asks:
+If there is no `index.html` at the top (nor, on a Fling that renders Markdown, an `index.md`,
+`README.md` or lone `.md` file to serve in its place) it asks:
 
 ```
 No index.html at the root. [L]ist the HTML pages on a generated index page / [f]ling anyway (the root will 404) / [a]bort
@@ -660,7 +661,8 @@ The MCP server never prompts:
 - **Names.** Without a `name`, `fling_deploy` uses the generated name and fails with suggestions if
   it is taken. `fling_check_name` (with a `name`, or a `path` to see its generated name) lets the
   agent confirm a name with you first.
-- **No `index.html`.** If there are HTML pages but no `index.html`, `fling_deploy` and
+- **No `index.html`.** If there are HTML pages but no home page (no `index.html`, nor a Markdown
+  `index.md`, `README.md` or lone `.md` file on a Fling that renders Markdown), `fling_deploy` and
   `fling_publish` don't deploy. They ask the agent to check with you, then retry with
   `listHtml: true` (generate the listing) or `listHtml: false` (deploy anyway).
 

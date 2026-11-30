@@ -13,6 +13,9 @@ Up to 0.6.0, each release was the CLI's alone (tagged `cli-v<version>`).
 
 ## Unreleased
 
+- **A Markdown home page counts as a home page everywhere.** A folder whose only home page is Markdown (`index.md`, `README.md` or a lone `.md` file) is published straight away by `fling_publish` and `fling_upload_finish`, as by `fling deploy` and `fling_deploy`, instead of being asked about a generated listing of its HTML pages. The site's files in the web app no longer warn that its root will 404. A Markdown file too big for Fling to render (over 2 MB) doesn't count, in the CLI as on the server.
+- **Rolling back a Path queues its maintenance.** Making an earlier version of a Path current queues the site for retention, as a publish does, so the version it replaced is pruned in time on instances that only maintain queued sites.
+
 ## 0.24.5 (2026-11-26)
 
 - **A Slack card keeps its picture.** The thumbnail is a link signed by Fling that doesn't expire, served from `/api/integrations/slack/thumbnails/…` while the site is live, instead of a storage link that expired after an hour. Slack fetches the picture again whenever it shows the message, so older cards showed a broken image. Cards posted before this release keep the broken one; post the link again for a new card.

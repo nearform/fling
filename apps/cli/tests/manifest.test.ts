@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdir, symlink, truncate, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { MAX_DEPLOY_BYTES, MAX_FILE_BYTES } from '@fling/shared'
+import { MAX_DEPLOY_BYTES, MAX_FILE_BYTES, MAX_MARKDOWN_BYTES } from '@fling/shared'
 import { afterEach, describe, expect, it } from 'vitest'
 import { buildManifest, contentTypeFor, hasRootIndex, toManifest } from '../src/manifest.ts'
 import { captureError, runCleanups, tempDir, writeTree } from './helpers.ts'
@@ -116,7 +116,7 @@ describe('buildManifest', () => {
 })
 
 describe('hasRootIndex', () => {
-  const of = (...paths: string[]) => ({ files: paths.map(path => ({ path })) })
+  const of = (...paths: string[]) => ({ files: paths.map(path => ({ path, size: 10 })) })
   it('is an index.html, or on a Fling that renders Markdown, the Markdown standing in for one', () => {
     expect(hasRootIndex(of('index.html'))).toBe(true)
     expect(hasRootIndex(of('README.md'))).toBe(false)
@@ -125,6 +125,11 @@ describe('hasRootIndex', () => {
     expect(hasRootIndex(of('plan.md'), true)).toBe(true)
     expect(hasRootIndex(of('a.md', 'b.md'), true)).toBe(false)
     expect(hasRootIndex(of('docs/README.md'), true)).toBe(false)
+  })
+
+  it('not a Markdown file too big for the Fling to render', () => {
+    const big = { files: [{ path: 'index.md', size: MAX_MARKDOWN_BYTES + 1 }] }
+    expect(hasRootIndex(big, true)).toBe(false)
   })
 })
 

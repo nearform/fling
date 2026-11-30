@@ -101,8 +101,9 @@ Notes:
   dotfiles and gitignored files are listed in the result (`skipped`).
 - `node_modules` and anything in a `.flingignore` (gitignore syntax) are skipped too. Limits:
   25 MB per file, 100 MB per deploy.
-- **No `index.html` at the root, but HTML pages.** `fling_deploy` and `fling_publish` don't deploy.
-  They report the pages. Ask the user whether to generate an index page that links them (retry with
+- **No home page at the root, but HTML pages.** No `index.html`, and no Markdown standing in for
+  one (`index.md`, `README.md` or a lone `.md` file, which the Fling serves as the home page).
+  `fling_deploy` and `fling_publish` don't deploy. They report the pages. Ask the user whether to generate an index page that links them (retry with
   `listHtml: true`) or deploy without one (`listHtml: false`; the root URL 404s but the pages still
   work). If you might have flung the wrong folder (for example the project root instead of
   `dist/`), say so.

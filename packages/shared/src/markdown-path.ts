@@ -1,6 +1,7 @@
 /**
- * Which site paths are Markdown, the files Fling serves rendered (markdown.ts), and which of them
- * stands in as a folder's home page. Kept apart from the renderer so clients can ask without
+ * Which site paths are Markdown, the files Fling serves rendered (markdown.ts), which of them
+ * go-live renders, which stands in as a folder's home page, and so whether a folder of files has
+ * a home page at all (`hasHomePage`). Kept apart from the renderer so clients can ask without
  * bundling it.
  */
 
@@ -8,6 +9,22 @@ export const MARKDOWN_EXTENSION = /\.(md|markdown)$/i
 
 /** Whether a site path is a Markdown file (`.md` or `.markdown`, any case). */
 export const isMarkdownPath = (path: string): boolean => MARKDOWN_EXTENSION.test(path)
+
+/** Publish renders at most this many Markdown files per version. */
+export const MAX_RENDERED_MARKDOWN = 200
+/** Publish renders only Markdown files up to this size, in bytes. */
+export const MAX_MARKDOWN_BYTES = 2 * 1024 * 1024
+
+/**
+ * The Markdown files go-live renders, in the order given: those of at most MAX_MARKDOWN_BYTES, the
+ * first MAX_RENDERED_MARKDOWN of them. The rest are served as they are.
+ */
+export const renderedMarkdownFiles = <F extends { path: string; size: number }>(
+  files: readonly F[]
+): F[] =>
+  files
+    .filter(f => isMarkdownPath(f.path) && f.size <= MAX_MARKDOWN_BYTES)
+    .slice(0, MAX_RENDERED_MARKDOWN)
 
 const HOME_PAGE_NAMES = [/^index\.(md|markdown)$/i, /^readme\.(md|markdown)$/i]
 
@@ -37,4 +54,21 @@ export function markdownHomePages(files: readonly string[]): Map<string, string>
     if (chosen) pages.set(folder, folder ? `${folder}/${chosen}` : chosen)
   }
   return pages
+}
+
+/**
+ * Whether a folder of files (folder-relative paths) has a home page at its root: an `index.html`,
+ * or, where Markdown is rendered (the `markdown` capability), the Markdown that stands in for one
+ * (markdownHomePages) when go-live renders it (renderedMarkdownFiles). Without one the root URL
+ * 404s, so publishing asks whether to generate a listing of the HTML pages. The one rule for the
+ * API, the remote MCP server, the CLI, the local MCP server and the web app.
+ */
+export function hasHomePage(
+  files: readonly { path: string; size: number }[],
+  markdown: boolean
+): boolean {
+  if (files.some(f => f.path === 'index.html')) return true
+  if (!markdown) return false
+  const home = markdownHomePages(files.map(f => f.path)).get('')
+  return home !== undefined && renderedMarkdownFiles(files).some(f => f.path === home)
 }

@@ -10,14 +10,17 @@
  *
  * --remote makes the D1 binding a remote binding (wrangler proxies it to the real database, with
  * CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID): it needs the same token as the deploy, nothing
- * reachable from the internet. Prints the runner's report; exits 1 unless every migration is done.
+ * reachable from the internet. Runs the core's migration job (@fling/api/runtime `runMigrationJob`)
+ * until it is done, waiting out another run's lock. Prints the runner's report; exits 1 unless
+ * every migration is done.
  */
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import type { D1Database } from '@cloudflare/workers-types'
-import { MIGRATIONS, type RunReport, runMigrations } from '@fling/api/migrations'
+import type { RunReport } from '@fling/api/migrations'
+import { runMigrationJob } from '@fling/api/runtime'
 import { getPlatformProxy } from 'wrangler'
 import { D1Table } from '../src/table/d1.ts'
 import { ROOT, readJsonc, TEMPLATE } from './config.mjs'
@@ -75,23 +78,14 @@ const where = args.remote ? `remote D1 ${db.database_name}` : `local D1 (${persi
 console.log(`Data migrations on ${where}${args['dry-run'] ? ' (dry run)' : ''}`)
 let report: RunReport
 try {
-  const table = new D1Table(proxy.env.DB)
-  for (;;) {
-    report = await runMigrations(table, {
-      migrations: MIGRATIONS,
-      only: args.only,
-      dryRun: args['dry-run'],
-      log: line => console.log(`  ${line}`),
-    })
-    // Another run holds a migration's lock (a crashed one's lease runs out within 2 minutes).
-    const busy = report.migrations.find(m => m.status === 'busy')
-    if (report.done || !busy) break
-    const wait = Math.max(Date.parse(busy.lockedUntil ?? '') - Date.now(), 0) + 1000
-    console.log(
-      `  ${busy.id} is locked until ${busy.lockedUntil}; waiting ${Math.ceil(wait / 1000)} s`
-    )
-    await new Promise(r => setTimeout(r, wait))
-  }
+  // Run after run while another holds a migration's lock (a crashed one's lease runs out within
+  // 2 minutes), each waiting for the lease to end.
+  report = await runMigrationJob(new D1Table(proxy.env.DB), {
+    ...(args.only ? { only: args.only } : {}),
+    dryRun: args['dry-run'],
+    untilDone: {},
+    log: line => console.log(`  ${line}`),
+  })
 } finally {
   await proxy.dispose()
 }

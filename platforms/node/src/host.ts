@@ -17,10 +17,12 @@
  *   (what a quiet site's last views wait for) and once more when the host closes.
  *
  * Ticks and migrations are endpoints a scheduler or the deploy calls, `POST /ticks/notify` (every
- * minute, with mail), `POST /ticks/maintain` (hourly) and `POST /ticks/migrate` (the deploy, until
- * it reports `done`), behind a caller check the platform supplies (`ticks.authorize`): by default a
- * shared secret (`sharedSecretTicks`, TICK_SECRET); a cloud plugs in its scheduler's identity.
- * Without a check they answer 404.
+ * minute, with mail), `POST /ticks/maintain` (every 15 minutes) and `POST /ticks/migrate` (the
+ * deploy, until it reports `done`), behind a caller check the platform supplies
+ * (`ticks.authorize`): by default a shared secret (`sharedSecretTicks`, TICK_SECRET); a cloud plugs
+ * in its scheduler's identity. Without a check they answer 404. Each runs the core's platform
+ * runtime (@fling/api/runtime: `runTick`, with the platform's `ticks.extras`, and
+ * `runMigrationJob`), within the request's budget (`ticks.budgetMs`).
  *
  * Every adapter is passed in (`deps`), so a cloud platform on Node supplies its own Table, Blobs and
  * mailer and keeps the rest.
@@ -47,16 +49,14 @@ import { ApiError } from '@fling/api/errors'
 import { contentTypeFor } from '@fling/api/lib/mime'
 import type { MemoryLiveHub } from '@fling/api/live-memory'
 import { acceptLiveSockets } from '@fling/api/live-ws'
-import { MAINTAIN_BUDGET_MS } from '@fling/api/maintenance'
-import { MIGRATIONS, runMigrations } from '@fling/api/migrations'
 import type { RouteTable } from '@fling/api/route-table'
+import { runMigrationJob, runTick, type TickExtras } from '@fling/api/runtime'
 import { handleSiteRequest, invokeSiteServer, type SitesPage } from '@fling/api/sites-host'
 import type { Table } from '@fling/api/table'
 import type { Deps } from '@fling/api/types'
 import { cacheControlFor } from '@fling/shared'
 import { NOT_FOUND_PAGE, REVIEW_SHELL, ROBOTS_TXT } from '@fling/shared/route-keys'
 import { serve } from '@hono/node-server'
-import { drain, maintain } from './ticks.ts'
 
 /** Decides whether a request to a tick or migrate endpoint comes from the instance's scheduler. */
 export type TickAuthorizer = (request: Request) => boolean | Promise<boolean>
@@ -85,8 +85,8 @@ export interface PageFiles {
 
 export interface NodeHostOptions {
   deps: Deps
-  /** the Table, for migrations (`/ticks/migrate`) and the purge of expired items */
-  table: Table & { purgeExpired?: () => Promise<number> }
+  /** the Table, for migrations (`/ticks/migrate`) */
+  table: Table
   /** the route table the sites host reads (default: deps.routeTable) */
   siteRoutes?: RouteTable
   /** the web UI's build (apps/web/dist); absent, the app host answers the API only */
@@ -102,14 +102,17 @@ export interface NodeHostOptions {
   ticks?: {
     authorize: TickAuthorizer
     /**
-     * how long a notify tick or a migrate call may run before it returns (default 50 s);
-     * maintenance takes MAINTAIN_BUDGET_MS
+     * how long a notify tick or a migrate call may take before it answers (default
+     * DEFAULT_TICK_BUDGET_MS); maintenance takes the core's budget
      */
     budgetMs?: number
-    /** more hourly work (the platform's own), after maintenance */
-    maintain?: () => Promise<unknown>
+    /** the platform's own work on each tick (runTick's extras) */
+    extras?: TickExtras
   }
 }
+
+/** How long a notify tick or a migrate call may take, by default: inside a scheduler's minute. */
+export const DEFAULT_TICK_BUDGET_MS = 50_000
 
 /** How often the host writes the views it holds: a stopped process loses at most this much. */
 export const VIEW_FLUSH_EVERY_MS = 60_000
@@ -250,6 +253,9 @@ async function serveUi(uiDir: string, request: Request, https: boolean): Promise
   })
 }
 
+/** A tick's answer carries its extras' outcomes when it had any. */
+const extrasOf = (extras: Record<string, unknown>) => (Object.keys(extras).length ? { extras } : {})
+
 export interface NodeHost {
   /** one request, whatever its host */
   fetch(request: Request): Promise<Response>
@@ -275,7 +281,7 @@ export function createNodeHost(opts: NodeHostOptions): NodeHost {
   }
   const https = config.appOrigin.startsWith('https:')
   const page = pageReader(opts.pages ?? {}, config.appOrigin)
-  const budget = () => Date.now() + (opts.ticks?.budgetMs ?? 50_000)
+  const budgetMs = opts.ticks?.budgetMs ?? DEFAULT_TICK_BUDGET_MS
   const routes = opts.siteRoutes ?? deps.routeTable
   const views = deps.views
   // Unref'd, so a host that is never closed (a test, a one-off) doesn't keep the process up.
@@ -291,20 +297,27 @@ export function createNodeHost(opts: NodeHostOptions): NodeHost {
   async function tick(request: Request, path: string): Promise<Response> {
     if (!opts.ticks || request.method !== 'POST') return notFound()
     if (!(await opts.ticks.authorize(request))) return notFound()
-    if (path === TICK_PATHS.notify) return json((await drain(deps, budget())) ?? { mail: false })
+    const extras = opts.ticks.extras ?? {}
+    if (path === TICK_PATHS.notify) {
+      const report = await runTick(deps, 'notify', {
+        remainingMs: budgetMs,
+        ...(extras.notify ? { extras: extras.notify } : {}),
+      })
+      return json({ ...(report.result ?? { mail: false }), ...extrasOf(report.extras) })
+    }
     if (path === TICK_PATHS.maintain) {
-      const result = await maintain(deps, opts.table, Date.now() + MAINTAIN_BUDGET_MS)
-      await opts.ticks.maintain?.()
-      return json(result)
+      const report = await runTick(deps, 'maintain', {
+        ...(extras.maintain ? { extras: extras.maintain } : {}),
+      })
+      return json({ ...report.result, ...extrasOf(report.extras) })
     }
     const url = new URL(request.url)
     const only = url.searchParams.getAll('only')
     return json(
-      await runMigrations(opts.table, {
-        migrations: MIGRATIONS,
+      await runMigrationJob(opts.table, {
         ...(only.length ? { only } : {}),
         dryRun: url.searchParams.get('dryRun') === 'true',
-        deadline: budget(),
+        budgetMs,
       })
     )
   }

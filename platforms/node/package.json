@@ -11,7 +11,6 @@
     "./table/items": "./src/table/items.ts",
     "./mail/smtp": "./src/mail/smtp.ts",
     "./host": "./src/host.ts",
-    "./ticks": "./src/ticks.ts",
     "./route-table/cached": "./src/route-table/cached.ts",
     "./live/postgres-fanout": "./src/live/postgres-fanout.ts",
     "./blobs": "./src/blobs.ts"

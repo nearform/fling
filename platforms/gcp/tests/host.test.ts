@@ -4,14 +4,14 @@
  * upload routes for a client that sends no MD5. On the core's memory Table and fs Blobs, so it
  * runs in every `pnpm gate`.
  */
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { FsBlobs } from '@fling/api/blobs/fs'
 import { MemoryTable } from '@fling/api/table/memory'
 import { TICK_PATHS } from '@fling/platform-node/host'
 import { afterAll, describe, expect, it } from 'vitest'
-import { GCP_DRIVERS, gcpConfig, instanceFileEnv, tickServiceAccounts } from '../src/env.ts'
+import { GCP_DRIVERS, gcpConfig, tickServiceAccounts } from '../src/env.ts'
 import { createGcpHost } from '../src/host.ts'
 
 const APP = 'http://app.example.test'
@@ -50,15 +50,7 @@ describe('the environment', () => {
     expect(() => gcpConfig({ ...ENV, SERVERS: 'admins' })).toThrow(/SERVERS/)
   })
 
-  it('reads instance.json under the environment, and the tick callers', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'fling-gcp-'))
-    const file = join(dir, 'instance.json')
-    writeFileSync(file, JSON.stringify({ INSTANCE_NAME: 'Example', INVITES_PER_DAY: 5 }))
-    expect(instanceFileEnv(new URL(`file://${file}`))).toEqual({
-      INSTANCE_NAME: 'Example',
-      INVITES_PER_DAY: '5',
-    })
-    expect(instanceFileEnv(new URL(`file://${dir}/missing.json`))).toEqual({})
+  it('reads the tick callers', () => {
     expect(tickServiceAccounts({ TICK_SERVICE_ACCOUNTS: ' a@x.test, b@x.test ,' })).toEqual([
       'a@x.test',
       'b@x.test',

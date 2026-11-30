@@ -43,7 +43,7 @@ It sits behind a TLS front that only terminates TLS:
 | Site servers | off | off | — | The Node host's child processes isolate nothing; §7 |
 | Server logs | — | — | — | With site servers |
 | Ticks | the Node host's in-process timers | the same | `platforms/node/src/main.ts` | App Platform's scheduled jobs run at most every 15 minutes. Every tick is safe to repeat, so every replica runs them; `POST /ticks/*` with `TICK_SECRET` takes an outside scheduler too |
-| Migrations | on start, then `POST /ticks/migrate` from the deploy workflow until done | on start; the Helm chart's post-upgrade hook Job calls `POST /ticks/migrate` | `runMigrations` | Schema migrations run under a Postgres lock, so replicas starting together apply each once |
+| Migrations | on start, then `POST /ticks/migrate` from the deploy workflow until done | on start; the Helm chart's post-upgrade hook Job calls `POST /ticks/migrate` | `runMigrationJob` (`@fling/api/runtime`) | Schema migrations run under a Postgres lock, so replicas starting together apply each once |
 | Secrets | App Platform's encrypted environment variables (`SECRET`) | a `.env` file (Compose) or a Kubernetes Secret | `secretsFromEnv` | On DigitalOcean the Terraform state holds them (§8) |
 | Sign-in | (core OIDC) | (core OIDC) | — | |
 

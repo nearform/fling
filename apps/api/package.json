@@ -23,6 +23,8 @@
     "./notifications": "./src/notifications/index.ts",
     "./revocations": "./src/revocations.ts",
     "./maintenance": "./src/maintenance.ts",
+    "./runtime": "./src/runtime/index.ts",
+    "./runtime/node": "./src/runtime/node.ts",
     "./blobs": "./src/blobs/types.ts",
     "./blobs/fs": "./src/blobs/fs.ts",
     "./blobs/signed-url": "./src/blobs/signed-url.ts",

@@ -16,10 +16,11 @@
  */
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { instanceFileEnv } from '@fling/api/runtime/node'
 import { Firestore } from '@google-cloud/firestore'
 import { Storage } from '@google-cloud/storage'
 import { GcsBlobs } from './blobs/gcs.ts'
-import { type Env, gcpConfig, instanceFileEnv, tickServiceAccounts } from './env.ts'
+import { type Env, gcpConfig, tickServiceAccounts } from './env.ts'
 import { createGcpHost } from './host.ts'
 import { FirestoreTable } from './table/firestore.ts'
 

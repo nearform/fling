@@ -10,7 +10,8 @@
  *   site to a `ViewCounter`, which keeps the counts in memory and writes them in batches, so a
  *   busy site costs a few writes a flush, not a few per view. When the platform flushes is its
  *   own: after each request at most every FLUSH_INTERVAL_MS (AWS's Lambda, the Worker), or on a
- *   timer (the Node host). Counts not yet written when a runtime is frozen or stopped are lost:
+ *   timer (the Node host); and after every tick (@fling/api/runtime `runTick`). Counts not yet
+ *   written when a runtime is frozen or stopped are lost:
  *   at most an interval's worth.
  *
  * **View counting** is an admin's switch (Admin → Usage, `setViewCounting`), within what the

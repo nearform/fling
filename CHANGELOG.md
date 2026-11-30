@@ -15,6 +15,13 @@ Up to 0.6.0, each release was the CLI's alone (tagged `cli-v<version>`).
 
 - **A Markdown home page counts as a home page everywhere.** A folder whose only home page is Markdown (`index.md`, `README.md` or a lone `.md` file) is published straight away by `fling_publish` and `fling_upload_finish`, as by `fling deploy` and `fling_deploy`, instead of being asked about a generated listing of its HTML pages. The site's files in the web app no longer warn that its root will 404. A Markdown file too big for Fling to render (over 2 MB) doesn't count, in the CLI as on the server.
 - **Rolling back a Path queues its maintenance.** Making an earlier version of a Path current queues the site for retention, as a publish does, so the version it replaced is pruned in time on instances that only maintain queued sites.
+- **One platform runtime for the ticks and the data migrations** (internal). Every platform's entry point hands its trigger to the core's `@fling/api/runtime` (`runTick`, `runMigrationJob`; `instanceFileEnv` in `@fling/api/runtime/node`), which owns the budgets, the log lines and the views flush, instead of a copy of its own. What operators can see:
+  - The views a runtime holds are written after every tick on every platform, as AWS did.
+  - Node host, Google Cloud and Azure: a notify tick drains for at most 20 s (`DRAIN_BUDGET_MS`), as AWS and Cloudflare do, instead of 50 s.
+  - Node host: the purge of expired items logs its own `purged expired items` line (as on Cloudflare) instead of a `purged` field on `maintenance`; `POST /ticks/maintain` answers it as `extras.purge.count`. The startup's `migrations` line is the job's (the runner's report, with `data`), after a `schema migrations` line with the schema migrations applied.
+  - `notify drain failed` is an `error` line and `maintenance failed` a `warn` line everywhere, with the error's name in `err`; AWS logs them too now, and `servers sweep failed` gives the error's name. Azure and the Node host log the runner's `migrate` progress lines, as AWS does.
+  - AWS and Cloudflare run their own maintenance work (the site servers' sweep; the D1 purge and the server-log compaction) beside maintenance, until its deadline; a notify tick without a mailer does nothing and returns `{"mail":false}`.
+  - Google Cloud, Azure and the Node host no longer write the site cookie key into the route table: only AWS's CloudFront Function reads it there.
 
 ## 0.24.5 (2026-11-26)
 

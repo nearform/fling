@@ -878,6 +878,18 @@ Timestamp feeds the TTL policy; reads hide expired items at once.
 their semantics, the sites host, ticks, secrets, domains, deploy and local runtime, and the design
 choices behind them. `docs/design/platform.md`.
 
+**Platform runtime** — the core's side of a platform's entry point (`@fling/api/runtime`,
+`apps/api/src/runtime/index.ts`): `runTick` runs a **Tick**, `runMigrationJob` the data
+migrations (once within a budget, or `untilDone`), and `instanceFileEnv`
+(`@fling/api/runtime/node`, Node only) reads a build's `instance.json`. The entry point only
+turns its trigger into one of these calls.
+
+**Tick** — one scheduled run of the core's recurring work: `notify` (every minute, with mail: the
+notifications drain) or `maintain` (every 15 minutes: **Maintenance**). It runs for the core's
+budget or what its trigger has left, with the platform's **tick extras** beside it (its own work
+for the tick, each named and logged on its own, such as a store's purge of expired items), and
+writes the views the runtime holds when it ends.
+
 **Platform doc** — one platform's mapping of the **Logical platform** onto its cloud, supported or
 proposed, all written to one template: `docs/platforms/<name>.md`, indexed in
 `docs/platforms/README.md` and linked from the platform's `DEPLOY.md`.

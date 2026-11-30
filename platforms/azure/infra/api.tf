@@ -2,7 +2,7 @@
 # Front Door only, and three Container Apps jobs on the same image, identity, environment and
 # secrets, each running its work in its own process:
 # - migrate (started by the deploy): `node main.mjs migrate`, the data migrations until done;
-# - maintain (hourly): `node main.mjs tick maintain`;
+# - maintain (every 15 minutes): `node main.mjs tick maintain`;
 # - notify (every minute, with var.mail only): `node main.mjs tick notify`, the notifications drain.
 #
 # Ingress is external, because Front Door Standard reaches origins over the internet. The app

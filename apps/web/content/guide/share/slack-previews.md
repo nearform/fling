@@ -5,7 +5,7 @@ order: 50
 summary: Post a site's link in Slack and it shows its title, picture and who can open it.
 requires: [slackUnfurls]
 sources: [apps/api/src/slack/**, apps/api/src/routes/slack.ts]
-verified: 08b20a3
+verified: 17ccd69
 ---
 
 When you post a link to a site in Slack, {{instance:name}} shows a small preview card under it:
@@ -34,8 +34,8 @@ everyone signed in can see gets a card for it too.
   and nobody learns more from it than from the address. {{instance:name}} knows you by the email
   address on your Slack profile: check it is the address you sign in to {{instance:name}} with,
   that you have signed in at least once, and that this address can open the site. An archived
-  site, a site with nothing published yet, a share link and any other page of {{instance:name}}
-  get the same card.
+  site and a site with nothing published yet get the same card. A share link, or any other page
+  of {{instance:name}}, gets a card with only {{instance:name}}'s name.
 
 ## Good to know
 

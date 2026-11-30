@@ -5,7 +5,7 @@ order: 23
 summary: Archive the sites nobody uses, delete what it archived, purge deleted sites: dry run first, owners always warned.
 audience: admin
 sources: [apps/web/src/pages/AdminArchivePolicy.tsx, apps/web/src/lib/archive-policy.ts, apps/api/src/archive-policy.ts, packages/shared/src/archive-policy.ts, apps/api/src/config.ts, apps/api/src/maintenance.ts, apps/cli/src/commands/admin.ts, apps/cli/src/archive-policy.ts]
-verified: 0a10243
+verified: 17ccd69
 ---
 
 The archive policy tidies {{instance:name}} for you. It archives the sites nobody has viewed or

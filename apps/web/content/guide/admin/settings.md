@@ -5,7 +5,7 @@ order: 30
 summary: See how the instance is configured; changing it is a deploy.
 audience: admin
 sources: [apps/web/src/pages/AdminSettings.tsx, apps/web/src/lib/admin.ts, apps/api/src/config.ts, apps/api/src/admin.ts]
-verified: 0a10243
+verified: 17ccd69
 ---
 
 The **Settings** page shows how {{instance:name}} is configured as it runs: who may sign in, its
@@ -22,7 +22,7 @@ Open **Admin → Settings**. The values are in groups:
 | **Sign-in** | The email domains and addresses that may sign in, the admins, and the sign-in provider |
 | **Sites** | The app's address, the sites' domain, who can open a new site by default, and how many live Paths one site may have |
 | **Branding** | The instance's name, the install command it shows, its logo, favicon and colours |
-| **Features** | Comments, live review, outside invitations and their daily limit, whether sites count their views, how many versions of each site are kept, what a delete keeps, the archive policy's days, and site servers: who may publish one, what they may reach and their limits |
+| **Features** | Comments, live review, outside invitations and their daily limit, whether sites count their views, how many versions of each site are kept, what a delete keeps, the archive policy's days, site servers: who may publish one, what they may reach and their limits, and the Slack app's secrets for link previews in Slack |
 | **Mail** | How email is sent, and from which address |
 | **Platform** | Where its data and files are kept |
 

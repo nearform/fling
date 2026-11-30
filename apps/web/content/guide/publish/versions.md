@@ -4,8 +4,8 @@ part: publish
 order: 60
 summary: Every publish is kept as a version; put an earlier one back in an instant.
 requires: [rollback]
-sources: [apps/api/src/sites.ts, apps/api/src/publication.ts, apps/cli/src/commands/sites.ts, apps/web/src/components/site/SiteVersions.tsx, apps/web/src/components/site/PathVersions.tsx, apps/web/src/lib/site-tabs.ts, apps/api/src/pull.ts, apps/api/src/target.ts]
-verified: 0a10243
+sources: [apps/api/src/sites.ts, apps/api/src/publication.ts, apps/cli/src/commands/sites.ts, apps/web/src/components/site/SiteVersions.tsx, apps/web/src/components/site/PathVersions.tsx, apps/web/src/pages/Path.tsx, apps/web/src/lib/site-tabs.ts, apps/api/src/pull.ts, apps/api/src/target.ts]
+verified: 17ccd69
 ---
 
 Each time you publish new files, Fling keeps them as a version and serves the newest. The earlier
@@ -56,8 +56,8 @@ A Path's own page has the same **Versions** section for that Path.
 
 ## When it goes wrong
 
-- **Restore is greyed out.** The site, or the Path, is archived. Unarchive it first: see [Archive or
-  delete](/guide/publish/archive-and-delete).
+- **Restore is greyed out or missing.** The site, or the Path, is archived. Unarchive it first: see
+  [Archive or delete](/guide/publish/archive-and-delete).
 - **You rolled back, but the address still shows a 404.** The site, or the Path, is archived, and a
   rollback leaves it archived. On the command line the rollback picks the version it will serve
   once an owner unarchives it.

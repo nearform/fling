@@ -350,6 +350,13 @@ export async function probeServer(
  * The site's server state as `version` goes live on it (before the site is saved): where its
  * server is reached, or no server.
  */
+/**
+ * The current version's server is not running yet: the site was restored (deletion.ts) and its
+ * server waits for its secrets, or to start, as `server.awaiting` names that version.
+ */
+export const awaitsSecretsLive = (site: Pick<SiteRecord, 'server' | 'currentVersionId'>) =>
+  site.currentVersionId !== null && site.server?.awaiting?.versionId === site.currentVersionId
+
 export function applyServer(
   site: SiteRecord,
   version: Pick<VersionRecord, 'server'>,

@@ -78,7 +78,7 @@ import {
   type SiteRecord,
 } from './store/types.ts'
 import type { Deps } from './types.ts'
-import { viewCountingIn } from './views.ts'
+import { viewCountingIn } from './view-counting.ts'
 
 const DAY_MS = 86_400_000
 /** How long a dry run waits before it looks again at a site it would act on now. */

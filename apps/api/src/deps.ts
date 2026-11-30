@@ -28,7 +28,8 @@ import { Records } from './store/records.ts'
 import type { Store } from './store/types.ts'
 import { MemoryTable } from './table/memory.ts'
 import { type Deps, systemClock } from './types.ts'
-import { FLUSH_INTERVAL_MS, ViewCounter, viewCountingOn } from './views.ts'
+import { viewCountingOn } from './view-counting.ts'
+import { FLUSH_INTERVAL_MS, ViewCounter } from './views.ts'
 
 export interface Adapters {
   store?: Store

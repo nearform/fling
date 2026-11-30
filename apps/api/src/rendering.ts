@@ -30,7 +30,7 @@ import { withViewBeacon } from '@fling/shared/view-beacon'
 import { mapLimit } from './lib/concurrency.ts'
 import type { VersionRecord } from './store/types.ts'
 import type { Deps } from './types.ts'
-import { viewCountingOn } from './views.ts'
+import { viewCountingOn } from './view-counting.ts'
 
 const RENDER_CONCURRENCY = 8
 /** Home pages are read whole to find a Paths block and a title; bigger ones are left alone. */

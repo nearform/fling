@@ -188,6 +188,7 @@ import { renderVersion } from './rendering.ts'
 import {
   admitServer,
   applyServer,
+  awaitsSecretsLive,
   checkBundle,
   noteLive,
   principalOfUser,
@@ -201,7 +202,6 @@ import {
   actorOn,
   applySettings,
   auditAdmin,
-  awaitsSecretsLive,
   changeSite,
   detectGeneratedIndex,
   initialAccess,
@@ -774,13 +774,19 @@ async function prepare(
     site.server.awaiting.versionId !== version.id &&
     !awaitsSecretsLive(site)
   ) {
-    await writeSite(deps, site, s => {
-      if (!s.server?.awaiting || s.server.awaiting.versionId === version.id) return false
-      if (awaitsSecretsLive(s)) return false
-      const { awaiting: _, ...rest } = s.server
-      s.server = rest
-      return true
-    })
+    // Not the live version's wait: the routes don't change.
+    await writeSite(
+      deps,
+      site,
+      s => {
+        if (!s.server?.awaiting || s.server.awaiting.versionId === version.id) return false
+        if (awaitsSecretsLive(s)) return false
+        const { awaiting: _, ...rest } = s.server
+        s.server = rest
+        return true
+      },
+      { routes: false }
+    )
   }
   const kept = new Set(layer?.kept)
   const sent = req.manifest.files.filter(f => !kept.has(f.path))
@@ -922,7 +928,7 @@ async function preparePath(
       )
     }
   }
-  // Checked before the upload, and again as it goes live (makePathCurrent).
+  // Checked before the upload, and again as it goes live (goLive).
   if (!isLivePath(path)) await ensureRoomForLivePath(deps, site, path)
   const prefix = `${folder}/`
   const what = `${displayPublishPath(folder)} of "${site.name}"`
@@ -1284,10 +1290,19 @@ export async function goLive(deps: Deps, target: Target, opts: GoLive): Promise<
     live = { ...version, ...rendered, status: 'complete', publishedBy: user.email }
     await deps.store.putVersion(target.ref, live)
   }
+  // A site with Paths has its routes written once, after its home page follows (`refreshHome`).
+  const withPaths = path !== undefined || site.paths === true
   let actor = opts.actor ?? userActor(user)
   try {
     if (path) await saveLivePath(deps, target, path, live, { layer, restores })
-    else actor = await saveLiveSite(deps, target, live, started, { ...opts, layer, restores })
+    else {
+      actor = await saveLiveSite(deps, target, live, started, {
+        ...opts,
+        layer,
+        restores,
+        routes: !withPaths,
+      })
+    }
   } catch (err) {
     // Back to pending, unless the site was deleted meanwhile (404): nothing to keep it for.
     const gone = err instanceof ApiError && err.status === 404
@@ -1313,8 +1328,7 @@ export async function goLive(deps: Deps, target: Target, opts: GoLive): Promise<
       opts.acting ?? {}
     )
   }
-  const withPaths = path !== undefined || site.paths === true
-  if (withPaths) await refreshHome(deps, site)
+  if (withPaths) await refreshHome(deps, site, { routes: !path })
   const hints =
     as === 'publish' && withPaths ? await pathHints(deps, site, path ? [] : (opts.files ?? [])) : []
   return {
@@ -1332,7 +1346,7 @@ async function saveLiveSite(
   target: Target,
   version: VersionRecord,
   started: string | null,
-  opts: GoLive & { layer: Layer | null; restores: boolean }
+  opts: GoLive & { layer: Layer | null; restores: boolean; routes: boolean }
 ): Promise<Actor> {
   const { site } = target
   const { as, layer } = opts
@@ -1350,7 +1364,7 @@ async function saveLiveSite(
     applyServer(s, version, started ?? s.server?.target ?? null)
     return true
   }
-  const write = layer ? { ifCurrentVersion: layer.base } : {}
+  const write = { ...(layer ? { ifCurrentVersion: layer.base } : {}), routes: opts.routes, version }
   if (!opts.actor) {
     await writeSite(deps, site, s => change(s, userActor(opts.user)), write)
     return userActor(opts.user)

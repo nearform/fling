@@ -9,6 +9,7 @@ import {
   runList,
   runListShared,
   runRemove,
+  runRollback,
   runShare,
   runVersions,
   runVisibility,
@@ -446,5 +447,30 @@ describe('no default server', () => {
       "No Fling server set — run `fling login <url>` with your Fling's address"
     )
     expect(exitCodeFor(error)).toBe(2)
+  })
+
+  it('rollback says the site now serves the version', async () => {
+    const store = await loggedInStore()
+    const m = mockFetch({
+      'POST /api/sites/my-app/current': () => jsonResponse(site({ currentVersionId: 'v1' })),
+    })
+    const { ctx, log } = await testContext({ store, fetch: m.fetch })
+    await runRollback(ctx, 'my-app', 'v1')
+    expect(log.lines.join('\n')).toMatch(/my-app now serves version v1/)
+  })
+
+  it('rollback of an archived site says it stays archived, not served', async () => {
+    const store = await loggedInStore()
+    const m = mockFetch({
+      'POST /api/sites/my-app/current': () =>
+        jsonResponse(site({ currentVersionId: 'v1', archived: true })),
+    })
+    const { ctx, log } = await testContext({ store, fetch: m.fetch })
+    await runRollback(ctx, 'my-app', 'v1')
+    const said = log.lines.join('\n')
+    expect(said).toContain(
+      "my-app's current version is now v1, but my-app is archived: it is not served until one of its owners unarchives it"
+    )
+    expect(said).not.toMatch(/now serves/)
   })
 })

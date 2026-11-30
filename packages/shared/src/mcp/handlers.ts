@@ -28,6 +28,7 @@ import {
   describeReadFiles,
   describeResponses,
   describeRoles,
+  describeRollback,
   describeSharedSite,
   describeSiteArchive,
   describeSiteMetrics,
@@ -109,6 +110,17 @@ function folderOf(raw: string): string {
     )
   }
   return folder
+}
+
+/**
+ * Whether the site is archived, which hides its Paths too; false when the site can't be read, as
+ * a Path rollback is reported as served then.
+ */
+async function siteArchived(ops: McpOperations, name: string): Promise<boolean> {
+  return ops.siteDetail(name).then(
+    site => site.archived,
+    () => false
+  )
 }
 
 /** A Path's folder on a Fling with Paths. */
@@ -464,19 +476,31 @@ export const mcpHandlers: { [K in SharedTool]: McpHandler<ToolInput<K>> } = {
       if (args.path !== undefined) {
         const folder = await pathOn(args.path, ctx)
         const path = await ops.rollbackPath(args.name, folder, args.versionId)
-        return {
-          summary: `/${folder}/ of ${args.name} now serves version ${path.currentVersionId}: ${path.url} (the rest of the site untouched)`,
-          data: { name: args.name, ...path },
-        }
+        const archived = path.archived
+          ? 'path'
+          : (await siteArchived(ops, args.name))
+            ? 'site'
+            : null
+        const summary = describeRollback({
+          name: args.name,
+          folder,
+          versionId: path.currentVersionId ?? args.versionId,
+          archived,
+          url: path.url,
+        })
+        return { summary, data: { name: args.name, ...path } }
       }
       const site = await serverAware(
         { site: args.name, retryWith: 'fling_rollback', local: ctx.local },
         () => ops.rollback(args.name, args.versionId)
       )
-      return {
-        summary: `${site.name} now serves version ${site.currentVersionId}: ${site.url}`,
-        data: site,
-      }
+      const summary = describeRollback({
+        name: site.name,
+        versionId: site.currentVersionId ?? args.versionId,
+        archived: site.archived ? 'site' : null,
+        url: site.url,
+      })
+      return { summary, data: site }
     },
   },
 

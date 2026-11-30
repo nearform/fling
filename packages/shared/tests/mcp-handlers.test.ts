@@ -206,6 +206,53 @@ describe('shared MCP handlers', () => {
     ).rejects.toBeInstanceOf(ToolError)
   })
 
+  it('fling_rollback says the site serves the version, or that an archived one is not served', async () => {
+    const rolledBack = (archived: boolean) =>
+      runTool(
+        'rollback',
+        { name: 's', versionId: 'v1' },
+        fakeOps({ rollback: async () => site('s', { archived }) }),
+        ctx()
+      )
+    expect((await rolledBack(false)).summary).toBe(
+      's now serves version v1: https://s.sites.example.test/'
+    )
+    expect((await rolledBack(true)).summary).toBe(
+      "s's current version is now v1, but s is archived: it is not served until one of its owners unarchives it"
+    )
+  })
+
+  it('fling_rollback with a path says whether the Path is served', async () => {
+    const rolledBack = (pathArchived: boolean, siteArchived: boolean) =>
+      runTool(
+        'rollback',
+        { name: 's', versionId: 'v1', path: 'PAY-1' },
+        fakeOps({
+          rollbackPath: async () => ({
+            folder: 'PAY-1',
+            title: '',
+            url: 'https://s.sites.example.test/PAY-1/',
+            currentVersionId: 'v1',
+            archived: pathArchived,
+            canPublish: true,
+            createdAt: '2026-11-01T00:00:00Z',
+            updatedAt: '2026-11-01T00:00:00Z',
+          }),
+          siteDetail: async () => ({ ...site('s', { archived: siteArchived }), versions: [] }),
+        }),
+        ctx({ instance: instance({ paths: true }) })
+      )
+    expect((await rolledBack(false, false)).summary).toBe(
+      '/PAY-1/ of s now serves version v1: https://s.sites.example.test/PAY-1/ (the rest of the site untouched)'
+    )
+    expect((await rolledBack(true, false)).summary).toBe(
+      "/PAY-1/ of s's current version is now v1, but the Path is archived: it is not served until one of its owners unarchives it"
+    )
+    expect((await rolledBack(false, true)).summary).toBe(
+      "/PAY-1/ of s's current version is now v1, but s is archived: the Path is not served until one of the site's owners unarchives it"
+    )
+  })
+
   it('fling_comments_list leaves resolved threads out of the data, with the review page', async () => {
     const comments = [
       comment('c1'),

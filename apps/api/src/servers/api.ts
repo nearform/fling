@@ -45,7 +45,7 @@ import { ensure } from '../admin.ts'
 import type { ServerLimits } from '../config.ts'
 import { ApiError, badRequest, notFound } from '../lib/errors.ts'
 import type { Principal } from '../policy.ts'
-import { publish } from '../publication.ts'
+import { goLive, publish } from '../publication.ts'
 import {
   auditAdmin,
   awaitsSecretsLive,
@@ -55,18 +55,9 @@ import {
   writeSite,
 } from '../sites.ts'
 import type { ServerMark, SiteRecord, User, VersionRecord } from '../store/types.ts'
+import { targetOf } from '../target.ts'
 import type { Deps } from '../types.ts'
-import {
-  applyServer,
-  limitsOf,
-  noteLive,
-  principalOfUser,
-  probeServer,
-  reconfigureLive,
-  serverSite,
-  serversOn,
-  startServer,
-} from './index.ts'
+import { limitsOf, probeServer, reconfigureLive, serverSite, serversOn } from './index.ts'
 import { readLogs, resolveViewer, sinceOf } from './logs.ts'
 import { listSecrets, removeSecret, secretValues, setSecret } from './secrets.ts'
 
@@ -155,9 +146,10 @@ async function deployAwaiting(
 
 /**
  * The live version's server, waiting to start (a restored site's, deletion.ts): once every secret
- * it declares is set, it starts the usual way (`startServer`: activate, probe, go live) as `user`,
- * and the site records where it is reached. Any refusal keeps it waiting, never running, so each
- * later secret set or removed tries again; the static site serves throughout.
+ * it declares is set, it starts through the one go-live step (publication.ts `goLive`, as
+ * `start`: activate, probe, go live) as `user`, and the site records where it is reached. Any
+ * refusal keeps it waiting, never running, so each later secret set or removed tries again; the
+ * static site serves throughout.
  */
 export async function startAwaiting(
   deps: Deps,
@@ -168,19 +160,7 @@ export async function startAwaiting(
   const { missing } = await secretValues(deps, site.id, version.server.secrets)
   if (missing.length > 0) return { missing }
   try {
-    const target = await startServer(deps, principalOfUser(user), site, version)
-    await writeSite(deps, site, s => {
-      if (s.currentVersionId !== version.id || s.server?.awaiting?.versionId !== version.id) {
-        return false
-      }
-      applyServer(s, version, target)
-      return true
-    })
-    await noteLive(deps, user.email, site, version)
-    // Started on an archived site, or one an admin stopped: it stays dark with it.
-    if (deps.servers && (site.archived || site.server?.stopped)) {
-      await deps.servers.setEnabled(serverSite(site), false)
-    }
+    await goLive(deps, targetOf(site), { user, version, as: 'start' })
     const url = siteUrl(siteLabel(site.name), deps.config.sitesDomain, `${deps.config.siteScheme}:`)
     return { deployed: { versionId: version.id, url } }
   } catch (err) {

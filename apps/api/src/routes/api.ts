@@ -405,7 +405,12 @@ apiRoutes.post('/uploads/:id/finish', async c => {
 
 apiRoutes.post('/sites/:name/current', async c => {
   const { versionId } = await jsonBody(c, RollbackRequestSchema)
-  const site = await sites.rollback(c.get('deps'), c.get('user'), c.req.param('name'), versionId)
+  const site = await publication.rollback(
+    c.get('deps'),
+    c.get('user'),
+    c.req.param('name'),
+    versionId
+  )
   return c.json(SiteSchema.parse(site))
 })
 
@@ -480,7 +485,7 @@ apiRoutes.patch('/sites/:name/paths/:folder', async c => {
 apiRoutes.post('/sites/:name/paths/:folder/current', async c => {
   const folder = pathParam(c.req.param('folder')) as string
   const { versionId } = await jsonBody(c, RollbackRequestSchema)
-  const path = await paths.rollbackPath(
+  const path = await publication.rollbackPath(
     c.get('deps'),
     c.get('user'),
     c.req.param('name'),

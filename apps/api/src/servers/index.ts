@@ -1,7 +1,7 @@
 /**
  * Site servers in the core: everything about them that isn't a platform's (servers/types.ts has
- * the ports). Publication (publication.ts) and rollback (sites.ts) call in here; nothing else
- * decides whether a server may go live.
+ * the ports). Publication (publication.ts: publishing, rollback, a waiting server's start) calls
+ * in here; nothing else decides whether a server may go live.
  *
  * Admission (`admitServer`, from the manifest, before anything is stored), in this order:
  *   - a Path publish with any file under `_fling/` → 400 `server_on_path` (servers run at the

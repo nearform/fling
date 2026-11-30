@@ -42,7 +42,7 @@ import { withViewBeacon } from '@fling/shared/view-beacon'
 import { manifestKey } from './blobs/types.ts'
 import { removeOwnPath, softDeletes } from './deletion.ts'
 import { ApiError, conflict, notFound } from './lib/errors.ts'
-import { GRACE_MS, queueMaintenance, reviveVersion } from './maintenance.ts'
+import { GRACE_MS, queueMaintenance } from './maintenance.ts'
 import { type Action, type Actor, can, pathPolicySite } from './policy.ts'
 import { routeFormat } from './route-format.ts'
 import {
@@ -59,7 +59,7 @@ import type { PathRecord, SiteRecord, User } from './store/types.ts'
 import { ConditionFailed } from './table/types.ts'
 import { pathRef } from './target.ts'
 import type { Deps } from './types.ts'
-import { countPush, countsViews } from './views.ts'
+import { countsViews } from './views.ts'
 
 /** How many replaced home pages a site remembers for maintenance to delete (`homeOld`). */
 const MAX_HOME_OLD = 50
@@ -196,30 +196,11 @@ export async function refreshHome(deps: Deps, site: SiteRecord) {
 }
 
 /**
- * Point the Path at a complete version (unarchiving it), then its route and the site's home page.
- * The Path is written only while its current version is still `base` (the one read): a change
- * meanwhile wins, and this is 409 `base_changed`.
+ * Write the Path, while its current version is still `base` (the one read; else 409
+ * `base_changed`: a change meanwhile wins), and its route. Its site's home page is the caller's
+ * (`refreshHome`).
  */
-export async function makePathCurrent(
-  deps: Deps,
-  site: SiteRecord,
-  path: PathRecord,
-  versionId: string,
-  title: string | null,
-  base: string | null = path.currentVersionId
-) {
-  if (!isLivePath(path)) await ensureRoomForLivePath(deps, site, path)
-  path.currentVersionId = versionId
-  path.archived = false
-  if (title !== null) path.title = title
-  path.updatedAt = deps.clock.now().toISOString()
-  await putPathOn(deps, site, path, base)
-  await syncPathRoute(deps, site, path)
-  await refreshHome(deps, site)
-}
-
-/** Write the Path while its current version is still `base`; else 409 `base_changed`. */
-async function putPathOn(deps: Deps, site: SiteRecord, path: PathRecord, base: string | null) {
+export async function putPath(deps: Deps, site: SiteRecord, path: PathRecord, base: string | null) {
   try {
     await deps.store.putPath(path, base === null ? {} : { ifCurrentVersion: base })
   } catch (err) {
@@ -231,6 +212,20 @@ async function putPathOn(deps: Deps, site: SiteRecord, path: PathRecord, base: s
     }
     throw err
   }
+  await syncPathRoute(deps, site, path)
+}
+
+/**
+ * Take an archived Path out of the archive as it is (a publish of its current version), when
+ * there is room for another live Path; its route and the site's home page follow.
+ */
+export async function unarchivePath(deps: Deps, site: SiteRecord, path: PathRecord) {
+  if (!isLivePath(path)) await ensureRoomForLivePath(deps, site, path)
+  const base = path.currentVersionId
+  path.archived = false
+  path.updatedAt = deps.clock.now().toISOString()
+  await putPath(deps, site, path, base)
+  await refreshHome(deps, site)
 }
 
 // --- the Path routes (/api/sites/:name/paths…) -------------------------------------------------
@@ -258,7 +253,7 @@ export async function requirePath(
 }
 
 /** The Path as the API shows it to `actor` (SitePathSchema). */
-async function toSitePath(
+export async function toSitePath(
   deps: Deps,
   site: SiteRecord,
   siteActor: Actor,
@@ -320,31 +315,6 @@ export async function pathDetail(
 }
 
 /**
- * POST /api/sites/:name/paths/:folder/current: make an earlier version current again, with what a
- * Path going live does after (`goLivePath` in publication.ts): the push counted, maintenance
- * queued. Nothing for servers: a Path never has one (`server_on_path`).
- */
-export async function rollbackPath(
-  deps: Deps,
-  user: User,
-  name: string,
-  folder: string,
-  versionId: string
-): Promise<SitePath> {
-  const { site, path, siteActor } = await requirePath(deps, user, name, folder, 'site.rollback')
-  const ref = pathRef(site, path)
-  const version = await reviveVersion(deps, ref, await deps.store.getVersion(ref, versionId))
-  if (version?.status !== 'complete') {
-    throw notFound(`No version ${versionId} of ${displayPublishPath(folder)} of "${name}"`)
-  }
-  await makePathCurrent(deps, site, path, versionId, version.title ?? '')
-  await countPush(deps, site.id)
-  // Retention moves with the current version, as when a Path goes live (publication.ts).
-  await queueMaintenance(deps, site)
-  return toSitePath(deps, site, siteActor, path)
-}
-
-/**
  * PATCH /api/sites/:name/paths/:folder: its owners and publishers (`site.owners` /
  * `site.publishers` on the Path: its owners and the site's), and archiving (`site.archive`).
  */
@@ -376,8 +346,7 @@ export async function updatePath(
   }
   if (patch.archived !== undefined) path.archived = patch.archived
   path.updatedAt = deps.clock.now().toISOString()
-  await putPathOn(deps, site, path, base)
-  await syncPathRoute(deps, site, path)
+  await putPath(deps, site, path, base)
   await refreshHome(deps, site)
   return toSitePath(deps, site, siteActor, path)
 }

@@ -4,8 +4,8 @@ part: team-sites
 order: 20
 summary: A team site's home page that lists its Paths, kept up to date by Fling.
 requires: [paths]
-sources: [packages/shared/src/paths-index.ts, packages/shared/src/paths-templates.ts, apps/api/src/paths.ts, apps/api/src/rendering.ts, apps/cli/src/commands/paths.ts, packages/shared/src/mcp-tools.ts]
-verified: 0a10243
+sources: [packages/shared/src/paths-index.ts, packages/shared/src/paths-templates.ts, apps/api/src/paths.ts, apps/api/src/rendering.ts, apps/cli/src/commands/paths.ts, packages/shared/src/mcp-tools.ts, packages/shared/src/mcp/**]
+verified: 17ccd69
 ---
 
 A team site's home page can list its [Paths](/guide/team-sites/paths), newest first, with a search
@@ -14,8 +14,10 @@ published, archived or deleted. You never edit it by hand.
 
 There are three ways to have a home page on a site with Paths:
 
-- **The default.** A site with no `index.html` of its own lists its Paths. A site whose first
-  publish is a Path gets this page. There is nothing to do.
+- **The default.** A site with no home page of its own lists its Paths. A site whose first
+  publish is a Path gets this page. There is nothing to do.<!-- requires: markdown --> A
+  [Markdown home page](/guide/publish/markdown) is a home page of its own, and lists
+  nothing.<!-- /requires -->
 - **Your own page.** Publish an `index.html` with a Paths block where the list should go.
 - **No list.** An `index.html` without a Paths block lists nothing. When a site has two or more
   Paths and its home page doesn't list them, publishing says so.
@@ -108,8 +110,9 @@ A site whose home page lists its Paths also serves the same list as JSON at
   written.
 - **"The template item has no link to its Path"**: add `<a href="{{href}}">` to the item.
 - **"More than one Paths block"**: only the first is filled in.
-- **The home page shows no Paths** (`paths_index_missing`): its `index.html` has no block. Add one,
-  or publish the site without an `index.html` to use the default list.
+- **The home page shows no Paths** (`paths_index_missing`): its home page has no block: an
+  `index.html` without one, or a Markdown page. Publish an `index.html` with a block, or publish the
+  site without a home page to use the default list.
 
 ## Good to know
 

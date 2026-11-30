@@ -4,8 +4,8 @@ part: start
 order: 25
 summary: Allow your Fling in Claude's settings once, so Claude publishes the files it makes without typing them out again.
 requires: [sandboxUpload]
-sources: [packages/shared/src/sandbox-upload.ts, packages/shared/src/mcp-tools.ts, apps/api/src/mcp/publish.ts, apps/cli/src/mcp.ts]
-verified: 0a10243
+sources: [packages/shared/src/sandbox-upload.ts, packages/shared/src/mcp-tools.ts, apps/api/src/mcp/publish.ts, apps/api/src/mcp/server.ts, packages/shared/src/mcp/**, apps/cli/src/mcp.ts]
+verified: 17ccd69
 ---
 
 When Claude builds you a page, a report or a small site with code execution, the files are in

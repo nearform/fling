@@ -282,6 +282,53 @@ describe('the Path routes', () => {
     expect(await get(env, 'team', '/PAY-1/')).toContain('carol')
   })
 
+  it('its publisher rolls back an archived Path: the version is current, the Path stays archived and unrouted', async () => {
+    const { env, alice, bob, carol } = await world()
+    const first = await deploy(env, bob.key, 'team', plan('PAY-1'), { path: 'PAY-1' })
+    await deploy(env, bob.key, 'team', plan('PAY-1', 'v2'), { path: 'PAY-1' })
+    await api(env, bob.key, 'PATCH', '/api/sites/team/paths/PAY-1', {
+      publishers: { emails: [CAROL] },
+    })
+    await api(env, alice.key, 'PATCH', '/api/sites/team/paths/PAY-1', { archived: true })
+    const rolled = await api(env, carol.key, 'POST', '/api/sites/team/paths/PAY-1/current', {
+      versionId: first.body.versionId,
+    })
+    expect(rolled.status).toBe(200)
+    expect(await json(rolled)).toMatchObject({
+      archived: true,
+      currentVersionId: first.body.versionId,
+    })
+    const detail = await json(await api(env, bob.key, 'GET', '/api/sites/team/paths/PAY-1'))
+    expect(detail).toMatchObject({ archived: true, currentVersionId: first.body.versionId })
+    expect(await get(env, 'team', '/PAY-1/')).toBe(404)
+    expect(await get(env, 'team', '/')).not.toContain('Plan PAY-1')
+    // Its owners take it out of the archive, at the version rolled back to.
+    await api(env, alice.key, 'PATCH', '/api/sites/team/paths/PAY-1', { archived: false })
+    expect(await get(env, 'team', '/PAY-1/')).toContain('<h1>PAY-1</h1>')
+  })
+
+  it('an archived site and an archived Path both stay archived when rolled back', async () => {
+    const { env, alice, bob } = await world()
+    const path = await deploy(env, bob.key, 'team', plan('PAY-1'), { path: 'PAY-1' })
+    await deploy(env, bob.key, 'team', plan('PAY-1', 'v2'), { path: 'PAY-1' })
+    const home = await env.store.findSite('team')
+    await deploy(env, alice.key, 'team', [file('index.html', '<h1>home v2</h1>')])
+    await api(env, alice.key, 'PATCH', '/api/sites/team/paths/PAY-1', { archived: true })
+    const pathRolled = await api(env, bob.key, 'POST', '/api/sites/team/paths/PAY-1/current', {
+      versionId: path.body.versionId,
+    })
+    expect(pathRolled.status).toBe(200)
+    expect(await json(pathRolled)).toMatchObject({ archived: true })
+    expect((await api(env, alice.key, 'POST', '/api/sites/team/archive')).status).toBe(200)
+    const siteRolled = await api(env, bob.key, 'POST', '/api/sites/team/current', {
+      versionId: home?.currentVersionId,
+    })
+    expect(siteRolled.status).toBe(200)
+    expect(await json(siteRolled)).toMatchObject({ archived: true })
+    expect(await get(env, 'team', '/')).not.toContain('home')
+    expect(await get(env, 'team', '/PAY-1/')).toBe(404)
+  })
+
   it('deleting a Path removes its route and files; deleting the site removes every Path', async () => {
     const { env, alice, bob } = await world({ siteDelete: 'hard' })
     await deploy(env, bob.key, 'team', plan('PAY-1'), { path: 'PAY-1' })
@@ -358,16 +405,22 @@ describe('the live Paths limit (PATHS_PER_SITE_MAX)', () => {
     expect(await get(env, 'team', '/PAY-1/')).toContain('again')
   })
 
-  it('rolling an archived Path back is refused at the limit', async () => {
+  it('rolling an archived Path back at the limit succeeds: it stays archived, needing no room', async () => {
     const { env, alice, bob } = await world({ pathsPerSite: 1 })
     const first = await deploy(env, bob.key, 'team', plan('PAY-1'), { path: 'PAY-1' })
+    await deploy(env, bob.key, 'team', plan('PAY-1', 'v2'), { path: 'PAY-1' })
     await api(env, alice.key, 'PATCH', '/api/sites/team/paths/PAY-1', { archived: true })
     await deploy(env, bob.key, 'team', plan('PAY-2'), { path: 'PAY-2' })
     const rolled = await api(env, alice.key, 'POST', '/api/sites/team/paths/PAY-1/current', {
       versionId: first.body.versionId,
     })
-    expect(rolled.status).toBe(413)
-    expect((await json(rolled)).error.code).toBe('too_large')
+    expect(rolled.status).toBe(200)
+    expect(await json(rolled)).toMatchObject({
+      archived: true,
+      currentVersionId: first.body.versionId,
+    })
+    expect(await get(env, 'team', '/PAY-1/')).toBe(404)
+    expect(await get(env, 'team', '/PAY-2/')).toContain('<h1>PAY-2</h1>')
   })
 
   it(`still holds every site to ${MAX_PATHS_PER_SITE} Paths in all, archived ones included`, async () => {

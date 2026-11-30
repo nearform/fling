@@ -63,8 +63,8 @@ export const isPathFolder = (path: string) => path.indexOf('/') === -1
 export const isLivePath = (path: PathRecord) => !path.archived && path.currentVersionId !== null
 
 /**
- * Before `path` becomes live (a first publish, a publish or rollback to an archived or unpublished
- * Path, unarchiving one): refuse when its site already has as many live Paths as the instance
+ * Before `path` becomes live (a first publish, a publish to an archived or unpublished Path,
+ * unarchiving one): refuse when its site already has as many live Paths as the instance
  * allows (`pathsPerSite`, PATHS_PER_SITE_MAX), since each live Path is a route key and some
  * platforms' route tables are small and shared by every site. Archived Paths don't count. 413
  * `too_large`, with the count and the limit, naming the way out. `paths`: the site's Paths, when

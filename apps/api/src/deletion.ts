@@ -111,7 +111,6 @@ import { queueMaintenance } from './maintenance.ts'
 import {
   ensureRoomForLivePath,
   isLivePath,
-  pathRef,
   refreshHome,
   removePath,
   syncPathRoute,
@@ -133,6 +132,7 @@ import {
   type User,
   type VersionRecord,
 } from './store/types.ts'
+import { pathRef } from './target.ts'
 import type { Deps } from './types.ts'
 
 /** The recovery file's format: the one this code writes and reads. */

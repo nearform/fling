@@ -49,7 +49,7 @@ import { audit } from './audit.ts'
 import { manifestKey } from './blobs/types.ts'
 import { mapLimit } from './lib/concurrency.ts'
 import { badRequest } from './lib/errors.ts'
-import { pathRef, refreshHome, syncPathRoute } from './paths.ts'
+import { refreshHome, syncPathRoute } from './paths.ts'
 import { type Actor, can, type Principal } from './policy.ts'
 import { renderVersion } from './rendering.ts'
 import { listSites, requireSite, type StoredManifest, syncRouteTable } from './sites.ts'
@@ -57,12 +57,12 @@ import type {
   SiteCounts,
   SiteMetricRecord,
   SiteRecord,
-  SiteRef,
   Store,
   User,
   VersionRecord,
   ViewCountingRecord,
 } from './store/types.ts'
+import { type Target, targetsOf } from './target.ts'
 import type { Clock, Deps } from './types.ts'
 
 const DAY_MS = 86_400_000
@@ -432,20 +432,16 @@ const ROLLOUT_PAGE = 50
  * Markdown has its pages rendered again with the beacon. Off: one with Markdown has its pages
  * rendered again without it. The copies stay, so turning counting back on needs no copying.
  */
-async function applyToVersion(
-  deps: Deps,
-  ref: SiteRef,
-  storageId: string,
-  versionId: string,
-  on: boolean
-) {
-  const version = await deps.store.getVersion(ref, versionId)
+async function applyToVersion(deps: Deps, target: Target, on: boolean) {
+  const { ref, storage, current } = target
+  if (!current) return
+  const version = await deps.store.getVersion(ref, current)
   if (version?.status !== 'complete') return
   const untried = version.counted === undefined
   if (!(version.markdown || (on && untried))) return
-  const manifest = await deps.blobs.getJson<StoredManifest>(manifestKey(storageId, versionId))
+  const manifest = await deps.blobs.getJson<StoredManifest>(manifestKey(storage, current))
   if (!manifest) return
-  const rendered = await renderVersion(deps, storageId, versionId, manifest.files, {
+  const rendered = await renderVersion(deps, storage, current, manifest.files, {
     counting: on,
   })
   if (on && untried) await deps.store.putVersion(ref, { ...version, counted: !!rendered.counted })
@@ -453,16 +449,9 @@ async function applyToVersion(
 
 /** Apply view counting as it is now to a site, its Paths and their routes. */
 async function applyToSite(deps: Deps, site: SiteRecord, on: boolean) {
-  // Archived ones too, so unarchiving one serves it as view counting is then.
-  if (site.currentVersionId) {
-    await applyToVersion(deps, site, site.id, site.currentVersionId, on)
-  }
   const paths = await deps.store.listPaths(site.id)
-  for (const path of paths) {
-    if (path.currentVersionId) {
-      await applyToVersion(deps, pathRef(site, path), path.id, path.currentVersionId, on)
-    }
-  }
+  // Archived ones too, so unarchiving one serves it as view counting is then.
+  for (const target of targetsOf(site, paths)) await applyToVersion(deps, target, on)
   await syncRouteTable(deps, site)
   for (const path of paths) await syncPathRoute(deps, site, path)
   if (site.paths) await refreshHome(deps, site)

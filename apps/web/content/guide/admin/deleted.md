@@ -5,7 +5,7 @@ order: 24
 summary: Find a deleted site or Path whose files are kept, restore it, or delete it for good.
 audience: admin
 sources: [apps/web/src/pages/AdminDeleted.tsx, apps/web/src/lib/deleted.ts, packages/shared/src/deletion.ts, apps/api/src/routes/admin.ts, apps/api/src/deletion.ts, apps/cli/src/commands/admin.ts, apps/cli/src/deleted.ts, apps/api/src/archive-policy.ts]
-verified: 17ccd69
+verified: 6638a5f
 ---
 
 When someone deletes a site or a Path, its address stops working and the name is free for anyone.

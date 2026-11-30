@@ -5,7 +5,7 @@ order: 50
 summary: Post a site's link in Slack and it shows its title, picture and who can open it.
 requires: [slackUnfurls]
 sources: [apps/api/src/slack/**, apps/api/src/routes/slack.ts]
-verified: 17ccd69
+verified: 6638a5f
 ---
 
 When you post a link to a site in Slack, {{instance:name}} shows a small preview card under it:

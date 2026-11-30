@@ -5,7 +5,7 @@ order: 25
 summary: See what admins did, and the archive policy: impersonations, invitations, changes to other people's sites.
 audience: admin
 sources: [apps/web/src/pages/AdminAudit.tsx, apps/web/src/lib/archive-policy.ts, apps/api/src/audit.ts, apps/api/src/admin.ts, apps/api/src/archive-policy.ts]
-verified: 17ccd69
+verified: 6638a5f
 ---
 
 {{instance:name}} records what admins do beyond their own sites, and what its archive policy does,

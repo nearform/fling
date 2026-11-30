@@ -24,6 +24,9 @@
  * unless `versionId` names another), on the same terms with the Path's roles (`pathPolicySite`)
  * for other versions. Its files are the Path's, named within it (`pullable`) and, in the API's
  * answer, by site path (`<path>/…`).
+ *
+ * Listing a version's files (`versionFiles`) is reading its versions (`version.read`), for the
+ * site's or a Path's, with no download.
  */
 import {
   FLING_DIR,
@@ -32,13 +35,15 @@ import {
   type PullResponse,
   type ServerConfig,
   siteObjectKey,
+  type VersionFiles,
 } from '@fling/shared'
 import { manifestKey } from './blobs/types.ts'
 import { readForms } from './forms.ts'
 import { mapLimit } from './lib/concurrency.ts'
 import { notFound } from './lib/errors.ts'
+import { requireTarget } from './paths.ts'
 import { can } from './policy.ts'
-import { requireSiteAs, type StoredManifest } from './sites.ts'
+import { detectGeneratedIndex, requireSiteAs, type StoredManifest } from './sites.ts'
 import type { SiteRecord, User } from './store/types.ts'
 import { targetOf } from './target.ts'
 import type { Deps } from './types.ts'
@@ -127,5 +132,38 @@ export async function pull(
     expiresAt: expiresAt.toISOString(),
     ...(forms ? { forms } : {}),
     ...(server ? { server } : {}),
+  }
+}
+
+/**
+ * GET /api/sites/:name/versions/:versionId/files (with `path`, of that Path): one complete
+ * version of the target, its files by path (a Path's named within it), for whoever may read its
+ * versions (`version.read`).
+ */
+export async function versionFiles(
+  deps: Deps,
+  user: User,
+  name: string,
+  versionId: string,
+  folder?: string
+): Promise<VersionFiles> {
+  const { target } = await requireTarget(deps, user, name, folder, 'version.read')
+  const { what } = target
+  const version = await deps.store.getVersion(target.ref, versionId)
+  if (version?.status !== 'complete') {
+    throw notFound(`No version ${versionId} ${target.path ? 'of' : 'for'} ${what}`)
+  }
+  const manifest = await deps.blobs.getJson<StoredManifest>(manifestKey(target.storage, versionId))
+  if (!manifest) throw notFound(`Manifest for version ${versionId} of ${what} is gone`)
+  const files = manifest.files
+    .map(f => ({ path: f.path, size: f.size, contentType: f.contentType }))
+    .sort(byPath)
+  return {
+    versionId,
+    files,
+    totalBytes: files.reduce((n, f) => n + f.size, 0),
+    generatedIndex:
+      manifest.generatedIndex ??
+      (await detectGeneratedIndex(deps, target.storage, versionId, manifest.files)),
   }
 }

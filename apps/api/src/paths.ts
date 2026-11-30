@@ -31,13 +31,9 @@ import {
   type SitePath,
   type SiteRoleInput,
   siteObjectKey,
-  sitePrefix,
-  type VersionFiles,
 } from '@fling/shared'
 import { type PathListing, renderPathsIndex } from '@fling/shared/paths-index'
 import { withViewBeacon } from '@fling/shared/view-beacon'
-import { manifestKey } from './blobs/types.ts'
-import { removeOwnPath, softDeletes } from './deletion.ts'
 import { ApiError, conflict, notFound } from './lib/errors.ts'
 import { GRACE_MS, queueMaintenance } from './maintenance.ts'
 import { type Action, type Actor, can, pathPolicySite } from './policy.ts'
@@ -45,16 +41,15 @@ import { syncRoutes } from './route-sync.ts'
 import {
   actorOn,
   applyRoles,
-  detectGeneratedIndex,
+  archiveTarget,
   requireSiteAs,
   rolesView,
-  type StoredManifest,
   toSite,
   writeSite,
 } from './sites.ts'
 import type { PathRecord, SiteRecord, User } from './store/types.ts'
 import { ConditionFailed } from './table/types.ts'
-import { pathRef, targetOf } from './target.ts'
+import { pathRef, type Target, targetOf } from './target.ts'
 import type { Deps } from './types.ts'
 import { countsViews } from './view-counting.ts'
 
@@ -234,6 +229,26 @@ export async function requirePath(
   return { site, path, actor, siteActor }
 }
 
+/**
+ * The target of the site named `name` (with `folder`, that Path's), if the user may do every one
+ * of `actions` to it: `requireSiteAs` for the site, `requirePath` for a Path; else 404. `actor`:
+ * the user resolved against the target; `siteActor`, against the site.
+ */
+export async function requireTarget(
+  deps: Deps,
+  user: User,
+  name: string,
+  folder: string | undefined,
+  ...actions: [Action, ...Action[]]
+): Promise<{ target: Target; actor: Actor; siteActor: Actor }> {
+  if (folder === undefined) {
+    const { site, actor } = await requireSiteAs(deps, user, name, ...actions)
+    return { target: targetOf(site), actor, siteActor: actor }
+  }
+  const { site, path, actor, siteActor } = await requirePath(deps, user, name, folder, ...actions)
+  return { target: targetOf(site, path), actor, siteActor }
+}
+
 /** The Path as the API shows it to `actor` (SitePathSchema). */
 export async function toSitePath(
   deps: Deps,
@@ -323,59 +338,13 @@ export async function updatePath(
   if (patch.owners !== undefined || patch.publishers !== undefined) {
     await applyRoles(deps, path, patch)
   }
-  if (patch.archived === false && path.archived && path.currentVersionId !== null) {
-    await ensureRoomForLivePath(deps, site, path)
+  // The roles are saved with the archive state, or on their own.
+  if (patch.archived !== undefined) {
+    await archiveTarget(deps, targetOf(site, path), patch.archived)
+  } else {
+    path.updatedAt = deps.clock.now().toISOString()
+    await putPath(deps, site, path, base)
+    await refreshHome(deps, site)
   }
-  if (patch.archived !== undefined) path.archived = patch.archived
-  path.updatedAt = deps.clock.now().toISOString()
-  await putPath(deps, site, path, base)
-  await refreshHome(deps, site)
   return toSitePath(deps, site, siteActor, path)
-}
-
-/**
- * DELETE /api/sites/:name/paths/:folder: the Path (`site.delete` on it), soft or hard as the
- * instance deletes (deletion.ts `removeOwnPath`).
- */
-export async function deletePathOf(deps: Deps, user: User, name: string, folder: string) {
-  const { site, path } = await requirePath(deps, user, name, folder, 'site.delete')
-  await removeOwnPath(deps, user, site, path)
-  await refreshHome(deps, site)
-}
-
-/**
- * Take a Path off its site: its route key and records, and with `SITE_DELETE=hard` its files
- * (a soft delete keeps them, deletion.ts). Its recovery file and record are the caller's.
- */
-export async function removePath(deps: Deps, site: SiteRecord, path: PathRecord) {
-  await syncRoutes(deps, targetOf(site, path), { gone: true })
-  if (!softDeletes(deps)) await deps.blobs.deletePrefix(sitePrefix(path.id))
-  await deps.store.deletePath(site, path)
-}
-
-/** GET /api/sites/:name/versions/:versionId/files?path=: one (complete) version of the Path. */
-export async function pathVersionFiles(
-  deps: Deps,
-  user: User,
-  name: string,
-  folder: string,
-  versionId: string
-): Promise<VersionFiles> {
-  const { site, path } = await requirePath(deps, user, name, folder, 'version.read')
-  const what = `${displayPublishPath(folder)} of "${name}"`
-  const version = await deps.store.getVersion(pathRef(site, path), versionId)
-  if (version?.status !== 'complete') throw notFound(`No version ${versionId} of ${what}`)
-  const manifest = await deps.blobs.getJson<StoredManifest>(manifestKey(path.id, versionId))
-  if (!manifest) throw notFound(`Manifest for version ${versionId} of ${what} is gone`)
-  const files = manifest.files
-    .map(f => ({ path: f.path, size: f.size, contentType: f.contentType }))
-    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
-  return {
-    versionId,
-    files,
-    totalBytes: files.reduce((n, f) => n + f.size, 0),
-    generatedIndex:
-      manifest.generatedIndex ??
-      (await detectGeneratedIndex(deps, path.id, versionId, manifest.files)),
-  }
 }

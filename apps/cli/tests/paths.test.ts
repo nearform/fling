@@ -23,6 +23,7 @@ import {
   mockFetch,
   runCleanups,
   SERVER,
+  site,
   tempDir,
   testContext,
 } from './helpers.ts'
@@ -62,8 +63,13 @@ const version = (id: string, createdAt: string) => ({
 })
 
 /** A Fling with Paths (unless `capabilities` says otherwise) holding team's Path PAY-1. */
-async function fling(capabilities: object = { paths: true }, json = false, extra: object = {}) {
-  let current = sitePath()
+async function fling(
+  capabilities: object = { paths: true },
+  json = false,
+  extra: object = {},
+  start: { path?: Partial<SitePath>; siteArchived?: boolean } = {}
+) {
+  let current = sitePath(start.path)
   const bodies: { method: string; path: string; body: unknown }[] = []
   const record = (method: string, url: URL, init: RequestInit) =>
     bodies.push({
@@ -78,6 +84,11 @@ async function fling(capabilities: object = { paths: true }, json = false, extra
   }
   const m = mockFetch({
     'GET /.well-known/fling': () => jsonResponse(instance),
+    'GET /api/sites/team': () =>
+      jsonResponse({
+        ...site({ name: 'team', archived: start.siteArchived ?? false }),
+        versions: [],
+      }),
     'GET /api/sites/team/paths': () =>
       jsonResponse({
         paths: [
@@ -202,6 +213,24 @@ describe('--path on versions, files, rollback, owners and publishers', () => {
     ])
     expect(log.lines.join('\n')).toMatch(/\/PAY-1\/ of team now serves version v1/)
     expect(out.content()).toContain('https://team.sites.example.test/PAY-1/')
+  })
+
+  it('rollback --path of an archived Path says it stays archived, not served', async () => {
+    const { ctx, log } = await fling({ paths: true }, false, {}, { path: { archived: true } })
+    await runRollback(ctx, 'team', 'v1', { path: 'PAY-1' })
+    const said = log.lines.join('\n')
+    expect(said).toContain(
+      "/PAY-1/ of team's current version is now v1, but the Path is archived: it is not served until one of its owners unarchives it"
+    )
+    expect(said).not.toMatch(/now serves/)
+  })
+
+  it('rollback --path on an archived site says the Path is not served', async () => {
+    const { ctx, log } = await fling({ paths: true }, false, {}, { siteArchived: true })
+    await runRollback(ctx, 'team', 'v1', { path: 'PAY-1' })
+    expect(log.lines.join('\n')).toContain(
+      "/PAY-1/ of team's current version is now v1, but team is archived: the Path is not served until one of the site's owners unarchives it"
+    )
   })
 
   it('owners and publishers --path show and change the Path’s lists', async () => {

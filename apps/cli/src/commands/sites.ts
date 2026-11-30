@@ -11,6 +11,7 @@ import {
   deletedText,
   describeAudience,
   describeRoles,
+  describeRollback,
   describeSiteArchive,
   privateAudience,
   recoverableDeletesOf,
@@ -364,16 +365,38 @@ export async function runRollback(
 ): Promise<void> {
   if (opts.path !== undefined) {
     const folder = pathFolder(opts.path)
-    const path = await rollbackPath(await pathsClient(ctx), name, folder, versionId)
-    ctx.log.success(
-      `/${folder}/ of ${name} now serves version ${path.currentVersionId ?? versionId} (the rest of the site untouched)`
+    const client = await pathsClient(ctx)
+    const path = await rollbackPath(client, name, folder, versionId)
+    // An archived site hides its Paths; a site that can't be read is taken as served.
+    const siteArchived =
+      !path.archived &&
+      (await getSite(client, name).then(
+        s => s.archived,
+        () => false
+      ))
+    const archived = path.archived ? 'path' : siteArchived ? 'site' : null
+    say(
+      ctx,
+      archived,
+      describeRollback({ name, folder, versionId: path.currentVersionId ?? versionId, archived })
     )
     ctx.out.data(path, () => path.url)
     return
   }
   const site = await rollback(requireClient(ctx), name, versionId)
-  ctx.log.success(`${name} now serves version ${site.currentVersionId ?? versionId}`)
+  const archived = site.archived ? 'site' : null
+  say(
+    ctx,
+    archived,
+    describeRollback({ name, versionId: site.currentVersionId ?? versionId, archived })
+  )
   ctx.out.data(site, () => site.url)
+}
+
+/** A rollback that leaves its target archived is a warning: nothing new is served. */
+function say(ctx: CommandContext, archived: 'site' | 'path' | null, message: string) {
+  if (archived === null) ctx.log.success(message)
+  else ctx.log.warn(message)
 }
 
 export async function runShare(

@@ -59,8 +59,8 @@ A Path's own page has the same **Versions** section for that Path.
 - **Restore is greyed out or missing.** The site, or the Path, is archived. Unarchive it first: see
   [Archive or delete](/guide/publish/archive-and-delete).
 - **You rolled back, but the address still shows a 404.** The site, or the Path, is archived, and a
-  rollback leaves it archived. On the command line the rollback picks the version it will serve
-  once an owner unarchives it.
+  rollback leaves it archived. On the command line, or through your assistant, the rollback picks
+  the version it will serve once an owner unarchives it, and says it is not served until then.
 - **Publishing the same files again made no new version.** A version is its files: publishing a
   set of files you published before puts that version back rather than adding a copy.
 

@@ -24,6 +24,8 @@ Up to 0.6.0, each release was the CLI's alone (tagged `cli-v<version>`).
   - Google Cloud, Azure and the Node host no longer write the site cookie key into the route table: only AWS's CloudFront Function reads it there.
 - **Publishing a site's earlier version again refreshes its Paths listing.** A publish whose files are a version the site had before (the `repointed` shortcut) renders the home page's Paths listing for that version, and gets the Paths hints, as any other publish does. Its home page used to keep the listing of the version it replaced, or show none.
 - **Publishing a Path's earlier version again queues its maintenance.** A `repointed` publish to a Path queues the site for retention, as any other publish does, and the Path takes that version's title (none, if its home page has no `<title>`) rather than keeping the one it had.
+- **Finalizing a publish to an archived Path takes one of its owners.** A Path archived after a publish to it was staged is restored only when one of its owners (or the site's) finalizes it, as for a site: anyone else gets 400 `owner_only`, where the publish used to restore it. An admin restoring a Path only as an admin is audited, as for a site.
+- **A Path's version being deleted is named like a site's.** Publishing or finalizing a version of a Path that retention is deleting says `Version <id> of /<folder>/ of "<site>" is being deleted: deploy again in a minute` (409 `retry_later`), as for a site.
 
 ## 0.24.5 (2026-11-26)
 

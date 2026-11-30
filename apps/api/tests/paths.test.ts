@@ -340,6 +340,24 @@ describe('the live Paths limit (PATHS_PER_SITE_MAX)', () => {
     expect(await get(env, 'team', '/PAY-1/')).toContain('Plan PAY-1')
   })
 
+  it('a Path archived after a publish to it was staged is restored at finalize only by its owners', async () => {
+    const { env, alice, bob, carol } = await world()
+    await deploy(env, bob.key, 'team', plan('PAY-1'), { path: 'PAY-1' })
+    await api(env, bob.key, 'PATCH', '/api/sites/team/paths/PAY-1', {
+      publishers: { emails: [CAROL] },
+    })
+    const files = plan('PAY-1', 'again')
+    const staged = await stageAs(env, carol.key, 'team', files, { path: 'PAY-1' })
+    await upload(env, staged.body.uploads, files)
+    await api(env, alice.key, 'PATCH', '/api/sites/team/paths/PAY-1', { archived: true })
+    const refused = await finalize(env, carol.key, 'team', staged.body.versionId)
+    expect(refused.status).toBe(400)
+    expect(refused.body.error.code).toBe('owner_only')
+    expect(await get(env, 'team', '/PAY-1/')).toBe(404)
+    expect((await finalize(env, bob.key, 'team', staged.body.versionId)).status).toBe(200)
+    expect(await get(env, 'team', '/PAY-1/')).toContain('again')
+  })
+
   it('rolling an archived Path back is refused at the limit', async () => {
     const { env, alice, bob } = await world({ pathsPerSite: 1 })
     const first = await deploy(env, bob.key, 'team', plan('PAY-1'), { path: 'PAY-1' })

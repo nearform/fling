@@ -79,7 +79,7 @@ import { archivePolicyStatus } from '../archive-policy.ts'
 import { manifestKey } from '../blobs/types.ts'
 import * as comments from '../comments.ts'
 import { isAdminEmail } from '../config.ts'
-import { listDeleted, softDeletes } from '../deletion.ts'
+import { deleteTarget, listDeleted, softDeletes } from '../deletion.ts'
 import { formsOf, readForms, responsesOf } from '../forms.ts'
 import * as groups from '../groups.ts'
 import { instanceMetadata, notificationChannels } from '../instance.ts'
@@ -88,6 +88,7 @@ import * as notifications from '../notifications/settings.ts'
 import * as paths from '../paths.ts'
 import { canInstance, type Principal, userActor } from '../policy.ts'
 import * as publication from '../publication.ts'
+import { versionFiles } from '../pull.ts'
 import { siteLogs } from '../servers/api.ts'
 import type { StoredManifest } from '../sites.ts'
 import * as sites from '../sites.ts'
@@ -506,7 +507,7 @@ export function createRemoteMcpServer(deps: Deps, user: User, principal: Princip
       if (!versionId) {
         throw new ApiError(404, 'not_found', `/${folder}/ of ${args.name} has no version yet`)
       }
-      const files = await paths.pathVersionFiles(deps, user, args.name, folder, versionId)
+      const files = await versionFiles(deps, user, args.name, versionId, folder)
       const current = versionId === found.path.currentVersionId
       const url = `${sites.toSite(deps, found.siteActor, found.site).url}${encodeURIComponent(folder)}/`
       return {
@@ -518,7 +519,7 @@ export function createRemoteMcpServer(deps: Deps, user: User, principal: Princip
     const versionId = args.versionId ?? site.currentVersionId
     if (!versionId)
       throw new ApiError(404, 'not_found', `${args.name} has no published version yet`)
-    const files = await sites.versionFiles(deps, user, args.name, versionId)
+    const files = await versionFiles(deps, user, args.name, versionId)
     const current = versionId === site.currentVersionId
     const url = sites.toSite(deps, actor, site).url
     return {
@@ -673,9 +674,7 @@ export function createRemoteMcpServer(deps: Deps, user: User, principal: Princip
     // An archived (or never published) site isn't served, so there is nothing to wait for.
     const served =
       current.currentVersionId && !current.archived
-        ? await sites
-            .versionFiles(deps, user, args.name, current.currentVersionId)
-            .catch(() => null)
+        ? await versionFiles(deps, user, args.name, current.currentVersionId).catch(() => null)
         : null
     const edge = served
       ? await edgeReady(
@@ -804,7 +803,7 @@ export function createRemoteMcpServer(deps: Deps, user: User, principal: Princip
   }
 
   registerSiteTool(mcpTools.delete, async args => {
-    await sites.deleteSite(deps, user, args.name)
+    await deleteTarget(deps, user, args.name)
     const recoverable = softDeletes(deps)
     return {
       text: `${deletedText(recoverable, args.name)} The name is free again.`,

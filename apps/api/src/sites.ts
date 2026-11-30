@@ -82,7 +82,6 @@ import {
   slugify,
   type Thumbnail,
   thumbnailProblem,
-  type VersionFiles,
   type Visibility,
   WHY_SITE_NAME,
   type WhySite,
@@ -96,8 +95,7 @@ import {
 import { siteArchiveDue } from './archive-policy.ts'
 import { audit } from './audit.ts'
 import { admittedByConfig, asRequestUser } from './auth/standing.ts'
-import { manifestKey, thumbnailKey } from './blobs/types.ts'
-import { removeSite } from './deletion.ts'
+import { thumbnailKey } from './blobs/types.ts'
 import {
   checkAddresses,
   checkMembers,
@@ -112,6 +110,7 @@ import { newShareToken } from './lib/ids.ts'
 import { type PageRequest, pageOfSites } from './lib/site-page.ts'
 import { queueMaintenance } from './maintenance.ts'
 import { actingOf, notifyAudienceChange, notifyRoleChange } from './notifications/notify.ts'
+import { ensureRoomForLivePath, putPath, refreshHome } from './paths.ts'
 import {
   type Action,
   type Actor,
@@ -138,7 +137,7 @@ import {
   type User,
   type VersionRecord,
 } from './store/types.ts'
-import { targetOf } from './target.ts'
+import { type Target, targetOf } from './target.ts'
 import type { Deps } from './types.ts'
 import { listedMetrics } from './views.ts'
 
@@ -1029,31 +1028,6 @@ export async function siteDetail(deps: Deps, user: User, name: string): Promise<
   }
 }
 
-/** GET /api/sites/:name/versions/:versionId/files — one (complete) version's files, by path. */
-export async function versionFiles(
-  deps: Deps,
-  user: User,
-  name: string,
-  versionId: string
-): Promise<VersionFiles> {
-  const site = await requireSite(deps, user, name, 'version.read')
-  const version = await deps.store.getVersion(site, versionId)
-  if (version?.status !== 'complete') throw notFound(`No version ${versionId} for "${name}"`)
-  const manifest = await deps.blobs.getJson<StoredManifest>(manifestKey(site.id, versionId))
-  if (!manifest) throw notFound(`Manifest for version ${versionId} of "${name}" is gone`)
-  const files = manifest.files
-    .map(f => ({ path: f.path, size: f.size, contentType: f.contentType }))
-    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
-  return {
-    versionId,
-    files,
-    totalBytes: files.reduce((n, f) => n + f.size, 0),
-    generatedIndex:
-      manifest.generatedIndex ??
-      (await detectGeneratedIndex(deps, site.id, versionId, manifest.files)),
-  }
-}
-
 /**
  * PATCH /api/sites/:name. `access` sets the level (with `audience` for `groups` and `people`);
  * without it, `visibility` and `audience` edit those alone, and an audience edit restricts the site
@@ -1170,18 +1144,57 @@ export function archive(site: SiteRecord, at: string, by?: 'policy') {
 }
 
 export async function setArchived(deps: Deps, user: User, name: string, archived: boolean) {
-  const { site, actor: resolved } = await requireSiteAs(deps, user, name, 'site.archive')
-  const actor = await changeSite(deps, resolved, site, ['site.archive'], s => {
-    const at = deps.clock.now().toISOString()
-    if (archived) archive(s, at)
-    else unarchive(s, at)
-    return true
-  })
-  // An archived site's server goes dark with it; restored, it runs again unless an admin stopped it.
-  if (site.server && deps.servers) {
-    await deps.servers.setEnabled(serverSite(site), !archived && !site.server.stopped)
+  const { site, actor } = await requireSiteAs(deps, user, name, 'site.archive')
+  const saved = await archiveTarget(deps, targetOf(site), archived, { actor })
+  return toSite(deps, saved.actor ?? actor, site)
+}
+
+/**
+ * Archive the target, or take it out of the archive, and what follows: its routes; a site's
+ * server, dark while the site is archived or an admin stopped it; a Path's site's home page,
+ * which lists it while it is live. A site is saved on behalf of `opts.actor` (its owners or an
+ * admin, asked again of a newer copy) or, for the archive policy (`by`), only while `when` holds
+ * of the site as saved. A Path (its owners'; whatever else changed in it, its roles, saved with
+ * it) is saved only while its current version is the one read, and taken out of the archive
+ * only while there is room for another live Path. Whether it was saved, and for a site saved on
+ * behalf of an actor, the actor as resolved against it.
+ */
+export async function archiveTarget(
+  deps: Deps,
+  target: Target,
+  archived: boolean,
+  opts: { actor?: Actor; by?: 'policy'; when?: (site: SiteRecord) => boolean; at?: string } = {}
+): Promise<{ written: boolean; actor?: Actor }> {
+  const { site, path } = target
+  const at = opts.at ?? deps.clock.now().toISOString()
+  if (path) {
+    if (!archived && path.archived && path.currentVersionId !== null) {
+      await ensureRoomForLivePath(deps, site, path)
+    }
+    const base = path.currentVersionId
+    path.archived = archived
+    path.updatedAt = at
+    await putPath(deps, site, path, base)
+    await refreshHome(deps, site)
+    return { written: true }
   }
-  return toSite(deps, actor, site)
+  let written = false
+  const change = (s: SiteRecord) => {
+    written = false
+    if (opts.when && !opts.when(s)) return false
+    if (archived) archive(s, at, opts.by)
+    else unarchive(s, at)
+    written = true
+    return true
+  }
+  let actor: Actor | undefined
+  if (opts.actor) actor = await changeSite(deps, opts.actor, site, ['site.archive'], change)
+  else await writeSite(deps, site, change)
+  // An archived site's server goes dark with it; restored, it runs again unless an admin stopped it.
+  if (written && site.server && deps.servers) {
+    await deps.servers.setEnabled(serverSite(site), !site.archived && !site.server.stopped)
+  }
+  return { written, ...(actor ? { actor } : {}) }
 }
 
 /**
@@ -1303,15 +1316,4 @@ export async function signedInReturn(deps: Deps, user: User, ret: string): Promi
     : signDenyHandoff({ s: site.id, x }, key)
   const r = encodeURIComponent(`${url.pathname}${url.search}`)
   return `${url.origin}${SITE_PASS_PATH}?t=${t}&r=${r}`
-}
-
-/**
- * Delete a site (deletion.ts `removeSite`): soft by default, so an admin can restore it; hard with
- * `SITE_DELETE=hard`. The site comes from the name claim (requireSite → findSite), so the
- * `site:<name>` key removed is always this site's; a stale record of another user's for the same
- * name can never reach it.
- */
-export async function deleteSite(deps: Deps, user: User, name: string) {
-  const { site } = await requireSiteAs(deps, user, name, 'site.delete')
-  await removeSite(deps, user.email, site)
 }

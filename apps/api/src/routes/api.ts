@@ -67,6 +67,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { meOf } from '../admin.ts'
 import { principalOf, requireAccountAction, requireAuth } from '../auth/middleware.ts'
 import * as comments from '../comments.ts'
+import { deleteTarget } from '../deletion.ts'
 import { formsOf, responsesOf } from '../forms.ts'
 import * as groups from '../groups.ts'
 import { ApiError, badRequest, forbidden, notFound } from '../lib/errors.ts'
@@ -80,7 +81,7 @@ import { decide, requestInfo } from '../oauth/flow.ts'
 import * as paths from '../paths.ts'
 import { canInstance, userActor } from '../policy.ts'
 import * as publication from '../publication.ts'
-import { pull } from '../pull.ts'
+import { pull, versionFiles } from '../pull.ts'
 import * as servers from '../servers/api.ts'
 import * as sites from '../sites.ts'
 import type { AppEnv } from '../types.ts'
@@ -304,22 +305,12 @@ apiRoutes.get('/sites/:name', async c => {
 })
 
 apiRoutes.get('/sites/:name/versions/:versionId/files', async c => {
-  const folder = pathParam(c.req.query('path'))
-  if (folder !== undefined) {
-    const files = await paths.pathVersionFiles(
-      c.get('deps'),
-      c.get('user'),
-      c.req.param('name'),
-      folder,
-      c.req.param('versionId')
-    )
-    return c.json(VersionFilesSchema.parse(files))
-  }
-  const files = await sites.versionFiles(
+  const files = await versionFiles(
     c.get('deps'),
     c.get('user'),
     c.req.param('name'),
-    c.req.param('versionId')
+    c.req.param('versionId'),
+    pathParam(c.req.query('path'))
   )
   return c.json(VersionFilesSchema.parse(files))
 })
@@ -444,7 +435,7 @@ apiRoutes.put('/sites/:name/keep', async c => {
 })
 
 apiRoutes.delete('/sites/:name', async c => {
-  await sites.deleteSite(c.get('deps'), c.get('user'), c.req.param('name'))
+  await deleteTarget(c.get('deps'), c.get('user'), c.req.param('name'))
   return c.body(null, 204)
 })
 
@@ -497,7 +488,7 @@ apiRoutes.post('/sites/:name/paths/:folder/current', async c => {
 
 apiRoutes.delete('/sites/:name/paths/:folder', async c => {
   const folder = pathParam(c.req.param('folder')) as string
-  await paths.deletePathOf(c.get('deps'), c.get('user'), c.req.param('name'), folder)
+  await deleteTarget(c.get('deps'), c.get('user'), c.req.param('name'), folder)
   return c.body(null, 204)
 })
 

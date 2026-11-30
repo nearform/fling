@@ -26,7 +26,7 @@
  *   then archived as an owner's archive does it (taken off the route table, its server disabled),
  *   with `archivedBy: 'policy'`.
  * - **Delete** (DELETE_ARCHIVED_DAYS) only a site the policy archived, that long after it did,
- *   warned the same way (`site.delete_due`), through deletion.ts `removeSite` as the policy:
+ *   warned the same way (`site.delete_due`), through deletion.ts `removeTarget` as the policy:
  *   soft unless SITE_DELETE=hard. An instance without mail never deletes: the site page is the
  *   only warning there, which an archived site's owners may not open. It still archives.
  * - **Purge** (PURGE_DELETED_DAYS): deleted-site records older than that, whoever deleted them,
@@ -65,18 +65,18 @@ import {
 import { ensure } from './admin.ts'
 import { audit } from './audit.ts'
 import type { ArchivePolicyConfig } from './config.ts'
-import { purgeRecord, removeSite } from './deletion.ts'
+import { purgeRecord, removeTarget } from './deletion.ts'
 import { ApiError } from './lib/errors.ts'
 import { notify } from './notifications/notify.ts'
 import type { Principal } from './policy.ts'
-import { serverSite } from './servers/index.ts'
-import { archive, writeSite } from './sites.ts'
+import { archiveTarget, writeSite } from './sites.ts'
 import {
   type DeletedSiteRecord,
   firstOwner,
   type SiteActivityRecord,
   type SiteRecord,
 } from './store/types.ts'
+import { targetOf } from './target.ts'
 import type { Deps } from './types.ts'
 import { viewCountingIn } from './view-counting.ts'
 
@@ -348,15 +348,13 @@ async function archiveAsPolicy(
     owner: firstOwner(site),
     siteId: site.id,
   })
-  const at = new Date(run.now).toISOString()
-  const written = await writeSite(deps, site, s => {
-    if (s.keep || s.archived || s.policyWarning?.kind !== 'archive') return false
-    archive(s, at, 'policy')
-    return true
+  // As an owner's archive does: its server goes dark with it.
+  const { written } = await archiveTarget(deps, targetOf(site), true, {
+    by: 'policy',
+    at: new Date(run.now).toISOString(),
+    when: s => !s.keep && !s.archived && s.policyWarning?.kind === 'archive',
   })
   if (!written) return undefined
-  // As an owner's archive does: its server goes dark with it.
-  if (site.server && deps.servers) await deps.servers.setEnabled(serverSite(site), false)
   counts.archived++
   info('archive policy archived', { site: site.name })
   const next = planSite(run, site, 0)
@@ -374,7 +372,7 @@ async function deleteAsPolicy(
   if (fresh?.id !== site.id) return false
   const plan = planSite(run, fresh, 0)
   if (plan?.action !== 'delete' || plan.at > run.now) return false
-  await removeSite(deps, ARCHIVE_POLICY_ACTOR, fresh)
+  await removeTarget(deps, targetOf(fresh), ARCHIVE_POLICY_ACTOR)
   counts.deleted++
   info('archive policy deleted', { site: site.name, siteId: site.id })
   return true

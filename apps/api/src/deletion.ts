@@ -6,7 +6,7 @@
  * admin find it and put it back. What it kept stays until an admin restores it or deletes it for
  * good (purges it) on Admin → Deleted.
  *
- * Soft delete (`removeSite`, and `removeOwnPath` for a Path deleted on its own), in this order:
+ * Soft delete (`removeTarget`: a site, or a Path deleted on its own), in this order:
  *   1. The recovery file, `sites/<siteId>/deleted.json` (`deletedKey`), and one for each of the
  *      site's Paths at `sites/<pathId>/deleted.json` (a Path's files have their own prefix):
  *      `format: 1`, the domain records (never Table items): the site record, its versions,
@@ -104,9 +104,10 @@ import { ensure } from './admin.ts'
 import { audit } from './audit.ts'
 import { admittedByConfig } from './auth/standing.ts'
 import { deletedKey } from './blobs/types.ts'
+import { mapLimit } from './lib/concurrency.ts'
 import { ApiError, badRequest, conflict, notFound } from './lib/errors.ts'
 import { queueMaintenance } from './maintenance.ts'
-import { ensureRoomForLivePath, isLivePath, refreshHome, removePath } from './paths.ts'
+import { ensureRoomForLivePath, isLivePath, refreshHome, requireTarget } from './paths.ts'
 import { type Principal, restrictsToAudience } from './policy.ts'
 import { syncRoutes, syncSiteRoutes } from './route-sync.ts'
 import { startAwaiting } from './servers/api.ts'
@@ -121,12 +122,16 @@ import {
   type ServerMark,
   type SiteAudience,
   type SiteRecord,
+  type SiteRef,
   type SiteRoleList,
   type User,
   type VersionRecord,
 } from './store/types.ts'
-import { pathRef, targetOf } from './target.ts'
+import { pathRef, type Target, targetOf } from './target.ts'
 import type { Deps } from './types.ts'
+
+/** Records, files and routes a delete, restore or purge handles at once. */
+const CONCURRENCY = 8
 
 /** The recovery file's format: the one this code writes and reads. */
 export const RECOVERY_FORMAT = 1
@@ -250,12 +255,12 @@ async function writeRecovery(
 
 async function pathRecovery(
   deps: Deps,
-  site: SiteRecord,
-  path: PathRecord,
+  target: Target & { path: PathRecord },
   by: string,
   at: string
 ): Promise<PathRecoveryFile> {
-  const versions = await deps.store.listVersions(pathRef(site, path))
+  const { site, path } = target
+  const versions = await deps.store.listVersions(target.ref)
   return {
     format: RECOVERY_FORMAT,
     kind: 'path',
@@ -300,98 +305,84 @@ async function readRecovery<S extends z.ZodType>(
 // --- deleting ------------------------------------------------------------------------------------
 
 /**
- * Delete a site, soft or hard as the instance deletes (see the header): `by` is who deletes it,
- * a user who may (resolved against it) or the archive policy (ARCHIVE_POLICY_ACTOR).
+ * DELETE /api/sites/:name, and with `folder` DELETE /api/sites/:name/paths/:folder: the site, or
+ * that Path (`site.delete` on it), soft or hard as the instance deletes (`removeTarget`). The site
+ * comes from the name claim (requireSiteAs → findSite), so the `site:<name>` key removed is always
+ * this site's; a stale record of another user's for the same name can never reach it.
  */
-export async function removeSite(deps: Deps, by: string, site: SiteRecord) {
-  const soft = softDeletes(deps)
-  const paths = await deps.store.listPaths(site.id)
-  if (soft) {
-    const at = deps.clock.now().toISOString()
-    const recorded = (await deps.store.getDeletedSite('site', site.id)) !== null
-    const pathBytes: number[] = []
-    for (const path of paths) {
-      await writeRecovery(deps, path.id, recorded, async () => {
-        const file = await pathRecovery(deps, site, path, by, at)
-        pathBytes.push(file.bytes)
-        return file
-      })
-    }
-    let bytes = 0
-    await writeRecovery(deps, site.id, recorded, async () => {
-      const [versions, comments, secrets] = await Promise.all([
-        deps.store.listVersions(site),
-        deps.store.listComments(site.id),
-        deps.store.listSiteSecrets(site.id),
-      ])
-      bytes = bytesOf(versions) + pathBytes.reduce((n, b) => n + b, 0)
-      return {
-        format: RECOVERY_FORMAT,
-        kind: 'site',
-        deletedBy: by,
-        deletedAt: at,
-        bytes,
-        site,
-        versions,
-        comments,
-        paths: paths.map(p => ({ folder: p.folder, pathId: p.id })),
-        secrets: secrets.map(s => s.name),
-      }
-    })
-    if (!recorded) {
-      await deps.store.putDeletedSite({
-        kind: 'site',
-        siteId: site.id,
-        name: site.name,
-        owner: firstOwner(site),
-        deletedBy: by,
-        deletedAt: at,
-        bytes,
-        paths: paths.map(p => ({ folder: p.folder, pathId: p.id })),
-        ...(site.keep ? { keep: true as const } : {}),
-      })
-    }
-  }
-  await audit(deps, {
-    action: 'site.delete',
-    actor: by,
-    target: site.name,
-    owner: firstOwner(site),
-    siteId: site.id,
-    change: soft ? 'soft' : 'hard',
-  })
-  await syncRoutes(deps, targetOf(site), { gone: true })
-  for (const path of paths) await removePath(deps, site, path)
-  if (site.server && deps.servers) await deps.servers.retire(serverSite(site))
-  if (!soft) await deps.blobs.deletePrefix(sitePrefix(site.id))
-  await deps.store.deleteSite(site)
+export async function deleteTarget(deps: Deps, user: User, name: string, folder?: string) {
+  const { target } = await requireTarget(deps, user, name, folder, 'site.delete')
+  await removeTarget(deps, target, user.email)
+  // The home page lists the Paths left.
+  if (target.path) await refreshHome(deps, target.site)
 }
 
 /**
- * Delete one Path of a site (the caller refreshes the site's home page), soft or hard as the
- * instance deletes: a soft delete keeps its files with a recovery file and a record of its own,
- * under its site's name.
+ * Delete a target, soft or hard as the instance deletes (see the header): a site with every one of
+ * its Paths, or one Path on its own (the caller refreshes its site's home page; a soft delete
+ * keeps its files with a recovery file and a record of its own, under its site's name). `by` is
+ * who deletes it, a user who may (resolved against it) or the archive policy
+ * (ARCHIVE_POLICY_ACTOR).
  */
-export async function removeOwnPath(deps: Deps, user: User, site: SiteRecord, path: PathRecord) {
+export async function removeTarget(deps: Deps, target: Target, by: string) {
+  const { site, path } = target
   const soft = softDeletes(deps)
+  const paths = path ? [] : (await deps.store.listPaths(site.id)).map(p => pathTarget(site, p))
   if (soft) {
     const at = deps.clock.now().toISOString()
-    const recorded = (await deps.store.getDeletedSite('path', path.id)) !== null
-    let bytes = 0
-    await writeRecovery(deps, path.id, recorded, async () => {
-      const file = await pathRecovery(deps, site, path, user.email, at)
-      bytes = file.bytes
-      return file
-    })
+    const recorded =
+      (await deps.store.getDeletedSite(path ? 'path' : 'site', target.storage)) !== null
+    // Each Path's recovery file, then (a site's) the site's, which names them.
+    const pathBytes = await mapLimit(
+      path ? [pathTarget(site, path)] : paths,
+      CONCURRENCY,
+      async t => {
+        let bytes = 0
+        await writeRecovery(deps, t.storage, recorded, async () => {
+          const file = await pathRecovery(deps, t, by, at)
+          bytes = file.bytes
+          return file
+        })
+        return bytes
+      }
+    )
+    let bytes = pathBytes.reduce((n, b) => n + b, 0)
+    const listed = paths.map(t => ({ folder: t.path.folder, pathId: t.path.id }))
+    if (!path) {
+      await writeRecovery(deps, site.id, recorded, async () => {
+        const [versions, comments, secrets] = await Promise.all([
+          deps.store.listVersions(site),
+          deps.store.listComments(site.id),
+          deps.store.listSiteSecrets(site.id),
+        ])
+        bytes += bytesOf(versions)
+        return {
+          format: RECOVERY_FORMAT,
+          kind: 'site',
+          deletedBy: by,
+          deletedAt: at,
+          bytes,
+          site,
+          versions,
+          comments,
+          paths: listed,
+          secrets: secrets.map(s => s.name),
+        }
+      })
+    }
     if (!recorded) {
       await deps.store.putDeletedSite({
-        kind: 'path',
+        kind: path ? 'path' : 'site',
         siteId: site.id,
         name: site.name,
-        folder: path.folder,
-        pathId: path.id,
-        owner: path.owners.emails[0] ?? firstOwner(site),
-        deletedBy: user.email,
+        ...(path
+          ? {
+              folder: path.folder,
+              pathId: path.id,
+              owner: path.owners.emails[0] ?? firstOwner(site),
+            }
+          : { owner: firstOwner(site), paths: listed }),
+        deletedBy: by,
         deletedAt: at,
         bytes,
         ...(site.keep ? { keep: true as const } : {}),
@@ -399,15 +390,37 @@ export async function removeOwnPath(deps: Deps, user: User, site: SiteRecord, pa
     }
   }
   await audit(deps, {
-    action: 'path.delete',
-    actor: user.email,
-    target: `${site.name}/${path.folder}`,
+    action: path ? 'path.delete' : 'site.delete',
+    actor: by,
+    target: path ? `${site.name}/${path.folder}` : site.name,
     owner: firstOwner(site),
     siteId: site.id,
     change: soft ? 'soft' : 'hard',
   })
-  await removePath(deps, site, path)
+  // The teardown, as a hard delete does it but for the files kept: the site's routes go first, so
+  // its Paths are never served from the site's own copy of their folders meanwhile.
+  await syncRoutes(deps, target, { gone: true })
+  await mapLimit(paths, CONCURRENCY, async t => {
+    await syncRoutes(deps, t, { gone: true })
+    await tearDown(deps, t, soft)
+  })
+  await tearDown(deps, target, soft)
 }
+
+/**
+ * A target's teardown once its routes are gone: a site's server retired on its platform, its
+ * files with a hard delete, then its records (a site's last: its secrets and the name claim).
+ */
+async function tearDown(deps: Deps, target: Target, soft: boolean) {
+  const { site, path } = target
+  if (!path && site.server && deps.servers) await deps.servers.retire(serverSite(site))
+  if (!soft) await deps.blobs.deletePrefix(sitePrefix(target.storage))
+  if (path) await deps.store.deletePath(site, path)
+  else await deps.store.deleteSite(site)
+}
+
+const pathTarget = (site: SiteRecord, path: PathRecord) =>
+  targetOf(site, path) as Target & { path: PathRecord }
 
 // --- listing -------------------------------------------------------------------------------------
 
@@ -545,7 +558,28 @@ const deletedIdOf = (r: DeletedSiteRecord) => (r.kind === 'path' ? (r.pathId ?? 
 /** Forget what a restore used: the record first, then the recovery files (see the header). */
 async function forget(deps: Deps, record: DeletedSiteRecord, storageIds: readonly string[]) {
   await deps.store.deleteDeletedSite(record)
-  for (const id of storageIds) await deps.blobs.delete(deletedKey(id))
+  await mapLimit(storageIds, CONCURRENCY, id => deps.blobs.delete(deletedKey(id)))
+}
+
+/** A recovery file's versions, back into their target's partition (`ref`). */
+async function putVersions(deps: Deps, ref: SiteRef, versions: readonly unknown[]) {
+  await mapLimit(versions, CONCURRENCY, v => deps.store.putVersion(ref, v as VersionRecord))
+}
+
+/**
+ * A Path back on its site (`site`: where its versions are kept, under the site's creator): its
+ * versions, then its record. Whether the Path at its folder is this one (made now, or by a restore
+ * that stopped part way); false when another holds the folder.
+ */
+async function putBackPath(
+  deps: Deps,
+  site: Pick<SiteRecord, 'email'>,
+  path: PathRecord,
+  versions: readonly unknown[]
+): Promise<boolean> {
+  await putVersions(deps, pathRef(site, path), versions)
+  if (await deps.store.createPath(path)) return true
+  return (await deps.store.getPath(path.siteId, path.folder))?.id === path.id
 }
 
 /**
@@ -578,17 +612,9 @@ export async function restoreSite(
   if (record.purging) throw purgeInProgress()
   const what = `"${record.name}" (${siteId})`
   const file = await readRecovery(deps, siteId, SiteRecoverySchema, what)
-  const pathFiles: PathRecovery[] = []
-  for (const { folder, pathId } of file.paths) {
-    pathFiles.push(
-      await readRecovery(
-        deps,
-        pathId,
-        PathRecoverySchema,
-        `${displayPublishPath(folder)} of ${what}`
-      )
-    )
-  }
+  const pathFiles = await mapLimit(file.paths, CONCURRENCY, ({ folder, pathId }) =>
+    readRecovery(deps, pathId, PathRecoverySchema, `${displayPublishPath(folder)} of ${what}`)
+  )
 
   // The name: the one a restore under way holds, else the one asked for, else its own.
   const held = record.restoring
@@ -621,21 +647,16 @@ export async function restoreSite(
   // The records, into the site's own partitions: nothing reads them until the site exists.
   const original = file.site as unknown as SiteRecord
   const ref = { id: siteId, email: original.email }
-  for (const v of file.versions) await deps.store.putVersion(ref, v as unknown as VersionRecord)
-  for (const c of file.comments) await deps.store.createComment(c as unknown as CommentRecord)
-  const paths: PathRecord[] = []
-  for (const pf of pathFiles) {
+  await putVersions(deps, ref, file.versions)
+  await mapLimit(file.comments, CONCURRENCY, c =>
+    deps.store.createComment(c as unknown as CommentRecord)
+  )
+  const paths = await mapLimit(pathFiles, CONCURRENCY, async pf => {
     const recorded = pf.path as unknown as PathRecord
     const path: PathRecord = { ...recorded, siteId, ...(await keptPeople(deps, recorded, dropped)) }
-    for (const v of pf.versions) {
-      await deps.store.putVersion(pathRef(ref, path), v as unknown as VersionRecord)
-    }
-    if (!(await deps.store.createPath(path))) {
-      const there = await deps.store.getPath(siteId, path.folder)
-      if (there?.id !== path.id) throw deleteIncomplete(what)
-    }
-    paths.push(path)
-  }
+    if (!(await putBackPath(deps, ref, path, pf.versions))) throw deleteIncomplete(what)
+    return path
+  })
 
   // The name, through the usual claim; then the site goes live as it was.
   const {
@@ -769,12 +790,8 @@ export async function restorePath(
   const adminBecameOwner = people.owners.emails.length === 0
   if (adminBecameOwner) ownedBy(people, user.email)
   const path: PathRecord = { ...recorded, siteId, ...people }
-  for (const v of file.versions) {
-    await deps.store.putVersion(pathRef(site, path), v as unknown as VersionRecord)
-  }
-  if (!resumed && !(await deps.store.createPath(path))) {
-    if ((await deps.store.getPath(siteId, folder))?.id !== pathId) throw taken()
-  }
+  if (resumed) await putVersions(deps, pathRef(site, path), file.versions)
+  else if (!(await putBackPath(deps, site, path, file.versions))) throw taken()
   await syncRoutes(deps, targetOf(site, path))
   await refreshHome(deps, site)
   await queueMaintenance(deps, site)
@@ -842,7 +859,7 @@ async function purge(
     owner: record.owner,
     siteId: record.siteId,
   })
-  for (const id of storageIds) await deps.blobs.deletePrefix(sitePrefix(id))
+  await mapLimit(storageIds, CONCURRENCY, id => deps.blobs.deletePrefix(sitePrefix(id)))
   await deps.store.deleteDeletedSite(record)
 }
 

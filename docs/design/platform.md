@@ -248,7 +248,19 @@ Each element uses the same headings:
 
 ### 3.7 Ticks and migrations
 
-- **Port:** entry-point handlers that call the core's `drain`, `maintain` and `runMigrations`.
+- **Port:** the trigger only. The core's platform runtime (`@fling/api/runtime`,
+  `apps/api/src/runtime/index.ts`) does the work: `runTick(deps, 'notify' | 'maintain')` and
+  `runMigrationJob(table)`. A platform's entry point turns its trigger (a Lambda event, a cron, a
+  job's command, an HTTP endpoint) into one of those calls, passing:
+  - the time the trigger has left (`remainingMs`), when it is shorter than the tick's budget;
+  - its own work for the tick as named `extras` (`{ name, msg, failedMsg, run(deadline) }`), such
+    as a store's purge of expired items (`purgeExpiredExtra`), the AWS site servers' sweep or
+    Cloudflare's server-log compaction;
+  - for the migration job, a budget per run (`budgetMs`) and, for a job that must finish in one
+    go, `untilDone` (run after run, waiting out another run's lock).
+
+  A Node-based platform reads its build's `instance.json` with `instanceFileEnv`
+  (`@fling/api/runtime/node`).
 - **Semantics:**
   - `notify` runs every minute (with mail) and drains the outbox. `maintain` runs every 15
     minutes on every instance (`MAINTAIN_EVERY_MS`, `apps/api/src/maintenance.ts`), for up to 4
@@ -258,6 +270,14 @@ Each element uses the same headings:
     from a cursor (`MAINTAIN/CURSOR`; off with `MAINTENANCE_SWEEP_ENABLED=off`). The work is
     version retention and replaced home pages. Each finished lap of the sweep is logged
     (`maintenance lap`, `lapMs`).
+  - `notify` does nothing without a mailer.
+  - A tick runs for the core's budget (`DRAIN_BUDGET_MS`, `MAINTAIN_BUDGET_MS`), or for what the
+    trigger has left less `TICK_MARGIN_MS` when that is shorter. Its extras run beside the core's
+    work, until the same deadline; one that fails is logged and hides nothing else. Then the
+    views the runtime holds are written (`deps.views.flush()`). The tick fails when the core's work
+    fails.
+  - The log lines (`notify drain`, `maintenance`, `notify drain failed`, `maintenance failed`, an
+    extra's own `msg`, and the job's `migrate` and `migrations`) are the same on every platform.
   - `migrate` runs from the deploy, after the new code is live, until it reports done.
   - Every tick is safe to repeat, because leases are conditional updates in the Table.
 - **Conformance:** `migrationsConformance`. The ticks are covered by the e2e.
@@ -272,8 +292,9 @@ Each element uses the same headings:
   - `ORIGIN_VERIFY_SECRET`, where an origin must refuse traffic that skipped the CDN.
 - **Semantics:**
   - Secrets stay out of Terraform state and the code.
-  - The platform copies the site HMAC key into the route table (`cfg:site-hmac`) wherever the
-    edge reads it from there.
+  - The platform copies the site HMAC key into the route table (`cfg:site-hmac`) only where the
+    edge reads it from there: the CloudFront Function on AWS. The core's sites host takes it from
+    the config.
 - **Gates:** nothing.
 
 ### 3.9 Domains and TLS
@@ -311,7 +332,8 @@ Each element uses the same headings:
 A platform is `platforms/<cloud>/`. It adds:
 
 1. driver names to the config schema (`apps/api/src/config.ts`). This is the only core change.
-2. an entry point that builds `Deps` (`buildDeps` with its adapters) and handles the ticks.
+2. an entry point that builds `Deps` (`buildDeps` with its adapters) and turns its scheduler's and
+   its deploy's triggers into the core's `runTick` and `runMigrationJob` (§3.7).
 3. adapters for Table, Blobs and RouteTable that pass `packages/conformance`.
 4. a sites host that calls `routeSiteRequest` and adds the decision's headers to what it serves.
 5. optionally, a `LiveHub` with a `LIVE_URL`, a `Mailer`, and `SiteServers` with `ServerLogs`.
@@ -346,7 +368,8 @@ host that routes* shape, on a Node runtime. The parts they share are written onc
      share a Postgres;
    - exposes `POST /ticks/notify`, `/ticks/maintain` and `/ticks/migrate` behind a caller check
      the platform supplies (`TickAuthorizer`; by default a `TICK_SECRET` bearer,
-     `sharedSecretTicks`). Without one they answer 404, and `src/main.ts` also runs the ticks on
+     `sharedSecretTicks`), each a call of the core's runtime with the platform's extras
+     (`ticks.extras`). Without one they answer 404, and `src/main.ts` also runs the ticks on
      timers in process.
 
    It takes request bodies of at most 32 MiB by default (`maxBodyBytes`, `MAX_REQUEST_BYTES`):

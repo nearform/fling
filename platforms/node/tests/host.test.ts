@@ -15,6 +15,7 @@ import { buildDeps } from '@fling/api/deps'
 import { type Admission, signTicket } from '@fling/api/live'
 import { type LiveFanout, MemoryLiveHub } from '@fling/api/live-memory'
 import { TableRouteTable } from '@fling/api/route-table/table'
+import { purgeExpiredExtra } from '@fling/api/runtime'
 import type { SiteServers } from '@fling/api/servers/types'
 import { Records } from '@fling/api/store/records'
 import { type LiveHubClient, liveHubConformance, routeTableConformance } from '@fling/conformance'
@@ -93,7 +94,10 @@ async function world(
       robots: join(web, 'robots.txt'),
     },
     live,
-    ticks: { authorize: sharedSecretTicks(TICKS) },
+    ticks: {
+      authorize: sharedSecretTicks(TICKS),
+      extras: { maintain: [purgeExpiredExtra(table)] },
+    },
     ...(opts.maxBodyBytes ? { maxBodyBytes: opts.maxBodyBytes } : {}),
   })
   return { host, deps, routes, blobs, live, table }
@@ -301,7 +305,7 @@ describe('the Node host', () => {
     expect(await (await tick(TICK_PATHS.maintain, `Bearer ${TICKS}`)).json()).toMatchObject({
       partial: false,
       revocations: 0,
-      purged: 0,
+      extras: { purge: { count: 0 } },
     })
     expect(await (await tick(TICK_PATHS.migrate, `Bearer ${TICKS}`)).json()).toMatchObject({
       done: true,

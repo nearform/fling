@@ -290,7 +290,8 @@ Mark destructive steps `auto: false` and run them by hand later. Then:
 - **Rehearse it.** Before it first runs on a production table, rehearse it on a point-in-time copy
   ([platforms/aws/DEPLOY.md](../platforms/aws/DEPLOY.md#rehearsing-a-data-migration-point-in-time-copy)).
 
-Deploys run pending migrations after the new code is live. AWS invokes the Lambda with
+Deploys run pending migrations after the new code is live, each platform through the core's
+migration job (`runMigrationJob`, `@fling/api/runtime`). AWS invokes the Lambda with
 `{"fling":"migrate"}`. Cloudflare runs `scripts/migrate.ts` over a remote D1 binding.
 
 ## Adding a configuration value
@@ -310,7 +311,10 @@ The contract every platform meets and the steps to add one are in
 [docs/design/platform.md](design/platform.md) (§4). A platform on a Node runtime starts from
 `platforms/node` (§5): the Node host, the Postgres Table, the Postgres live fan-out and the SMTP
 mailer, and supplies only the adapters its cloud needs, its infrastructure and a deploy, as
-`platforms/gcp` and `platforms/azure` do. A store
+`platforms/gcp` and `platforms/azure` do. Its entry point does not run the ticks or the data
+migrations itself: it calls the core's platform runtime (`@fling/api/runtime`: `runTick` with its
+own `extras`, `runMigrationJob`), which owns their budgets, log lines and the views flush, and
+reads `instance.json` with `@fling/api/runtime/node`. A store
 that speaks the S3 API takes `S3Blobs` from `platforms/s3` (`STORAGE_DRIVER=s3` on the Node host).
 The Node host image (`platforms/node/Dockerfile`, bundled by `platforms/node/scripts/build.mjs`)
 takes another entry point as the `FLING_ENTRY` build argument, so a platform on Node can ship its

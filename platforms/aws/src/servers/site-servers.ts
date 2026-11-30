@@ -32,7 +32,7 @@
  *     SERVER_ENVIRONMENTS × 2 vCPU exceeds the account's Arm vCPU quota for Web Functions.
  *   - retire deletes a version's revisions and zip, or the site's function, its two log groups
  *     and its zips. Lambda may write a deleted function's central log group again a minute later;
- *     the hourly sweep (`sweep`) deletes those, and any tagged function whose site is gone.
+ *     the maintain tick's sweep (`sweep`) deletes those, and any tagged function whose site is gone.
  */
 import { createHash } from 'node:crypto'
 import type { Blobs } from '@fling/api/blobs'
@@ -328,7 +328,7 @@ export class AwsSiteServers implements SiteServers {
   }
 
   /**
-   * The hourly sweep: every function of this instance whose site is gone (deleted while a delete
+   * The maintain tick's sweep: every function of this instance whose site is gone (deleted while a delete
    * failed halfway, or created by a publish that never finished) is deleted, and every server log
    * group whose function is gone (Lambda writes them again after a delete). `exists` says whether
    * the site with this id and name is still there. Returns how many of each it deleted.

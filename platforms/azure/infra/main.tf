@@ -7,7 +7,7 @@
 #   Cosmos DB for NoSQL (serverless, one container, one partition), Blob Storage (`sites`),
 #   Web PubSub (the live rooms, upstream events to the app), Key Vault (secrets, read by the
 #   Container Apps platform through Key Vault references), Container Apps jobs (migrate; the
-#   minute's notify with mail; the hourly maintain), Log Analytics, a container registry, and
+#   minute's notify with mail; maintain every 15 minutes), Log Analytics, a container registry, and
 #   Communication Services Email with var.mail.
 #
 # Who changes what:

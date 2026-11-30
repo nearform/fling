@@ -2,7 +2,7 @@
 # MinIO's side of the compose file, safe to run on every start: the private sites bucket, a
 # lifecycle rule for chunked MCP uploads (uploads/, kept at most an hour; leftovers swept after a
 # day), and the key the Node host uses (`fling`, read and write on that bucket only). Staged
-# uploads (sites/<id>/_staged/) are swept by the host's hourly maintenance.
+# uploads (sites/<id>/_staged/) are swept by the host's maintenance (every 15 minutes).
 set -euo pipefail
 mc alias set local http://minio:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null
 mc mb --ignore-existing "local/$FLING_BUCKET"

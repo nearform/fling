@@ -14,8 +14,10 @@
  *   server (several processes share it); `LIVE_URL` is `ws(s)://<app host>/api/live`.
  * - **Mail**: `MAIL_DRIVER=smtp` through SmtpMailer, or the core's `file` and `memory`.
  * - **Site servers** (SERVERS on): Node child processes, as in dev.
- * - **Ticks**: in process, the notifications every minute and maintenance hourly; and the
- *   endpoints (host.ts) for an outside scheduler when TICK_SECRET is set. Repeated ticks are safe.
+ * - **Ticks**: the core's platform runtime (@fling/api/runtime), with the Table's purge of expired
+ *   items beside maintenance: in process, the notifications every minute and maintenance every
+ *   MAINTAIN_EVERY_MS (15 minutes); and the endpoints (host.ts) for an outside scheduler when
+ *   TICK_SECRET is set. Repeated ticks are safe.
  *
  * `PORT` (default 8080) is where it listens, `MAX_REQUEST_BYTES` (default 32 MiB) the largest
  * request body it takes; the web build (apps/web: `dist`, `dist-404`, `dist-review`,
@@ -31,15 +33,14 @@ import { PGlite } from '@electric-sql/pglite'
 import { type Config, loadBaseConfig, secretsFromEnv } from '@fling/api/config'
 import { buildDeps } from '@fling/api/deps'
 import { MemoryLiveHub } from '@fling/api/live-memory'
-import { MAINTAIN_BUDGET_MS, MAINTAIN_EVERY_MS } from '@fling/api/maintenance'
-import { MIGRATIONS, runMigrations } from '@fling/api/migrations'
+import { MAINTAIN_EVERY_MS } from '@fling/api/maintenance'
 import { TableRouteTable } from '@fling/api/route-table/table'
+import { purgeExpiredExtra, runMigrationJob, runTick, type TickExtras } from '@fling/api/runtime'
 import { MemoryServerLogs } from '@fling/api/servers/memory-logs'
 import { NodeSiteServers } from '@fling/api/servers/node'
 import { restartOptions } from '@fling/api/servers/node/restart'
 import { Records } from '@fling/api/store/records'
 import type { Deps } from '@fling/api/types'
-import { SITE_HMAC_KVS_KEY } from '@fling/shared/route-keys'
 import pg from 'pg'
 import { nodeBlobs, storageDriver } from './blobs.ts'
 import { createNodeHost, sharedSecretTicks } from './host.ts'
@@ -48,7 +49,6 @@ import { smtpMailerFor } from './mail/smtp.ts'
 import { CachedRouteTable } from './route-table/cached.ts'
 import { pgDatabase, pgliteDatabase, pgPoolConfig } from './table/database.ts'
 import { PostgresTable } from './table/postgres.ts'
-import { drain, maintain } from './ticks.ts'
 
 /** The drivers this process implements, whatever the environment names (and the store it names). */
 export const NODE_DRIVERS = {
@@ -75,15 +75,8 @@ const lite = url ? undefined : await PGlite.create(resolve(fsRoot, 'pglite'))
 const database = pool ? pgDatabase(pool) : pgliteDatabase(lite as PGlite)
 const applied = await database.migrate(schema)
 const table = new PostgresTable(database, { schema })
-const migrated = await runMigrations(table, { migrations: MIGRATIONS })
-console.log(
-  JSON.stringify({
-    level: 'info',
-    msg: 'migrations',
-    schema: `${applied} applied`,
-    data: migrated.migrations.map(m => `${m.id} ${m.status}`),
-  })
-)
+console.log(JSON.stringify({ level: 'info', msg: 'schema migrations', applied }))
+await runMigrationJob(table)
 
 // One cache for the API's writes and the sites host's reads, so this process sees its writes at once.
 const routes = new CachedRouteTable(new TableRouteTable(table))
@@ -112,7 +105,8 @@ deps = buildDeps(config, {
   ...(mailer ? { mailer } : {}),
   ...(config.servers.publish.kind === 'off' ? {} : { servers }),
 })
-await routes.put(SITE_HMAC_KVS_KEY, config.secrets.siteHmacKey)
+// Postgres keeps expired items until they are purged; maintenance purges them.
+const extras: TickExtras = { maintain: [purgeExpiredExtra(table)] }
 
 const host = createNodeHost({
   deps,
@@ -127,7 +121,7 @@ const host = createNodeHost({
   ...(uploads ? { uploads } : {}),
   ...(process.env.MAX_REQUEST_BYTES ? { maxBodyBytes: Number(process.env.MAX_REQUEST_BYTES) } : {}),
   ...(config.secrets.tickSecret
-    ? { ticks: { authorize: sharedSecretTicks(config.secrets.tickSecret) } }
+    ? { ticks: { authorize: sharedSecretTicks(config.secrets.tickSecret), extras } }
     : {}),
 })
 const listening = await host.listen(port)
@@ -144,9 +138,12 @@ console.log(
 // The ticks, in process: safe beside an outside scheduler, since every tick is safe to repeat.
 const ready = deps
 const timers = [
-  ...(ready.mailer ? [setInterval(() => void drain(ready).catch(() => {}), 60_000)] : []),
+  // The runtime logs a failed tick; the next one tries again.
+  ...(ready.mailer
+    ? [setInterval(() => void runTick(ready, 'notify').catch(() => {}), 60_000)]
+    : []),
   setInterval(
-    () => void maintain(ready, table, Date.now() + MAINTAIN_BUDGET_MS).catch(() => {}),
+    () => void runTick(ready, 'maintain', { extras: extras.maintain }).catch(() => {}),
     MAINTAIN_EVERY_MS
   ),
 ]

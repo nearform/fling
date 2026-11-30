@@ -9,12 +9,14 @@
  * API Gateway WebSocket events (the live rooms' `$connect`, `$default`, `$disconnect`, infra/live.tf)
  * go to live.ts with the same deps.
  *
- * The hourly `{"fling":"maintain"}` also sweeps site servers (`sweepServers`) when they are on.
+ * The ticks and the migrate event run the core's platform runtime (@fling/api/runtime), which owns
+ * their budgets, logs and the views flush; this entry point gives it the invocation's remaining
+ * time and, with site servers on, the maintain tick's sweep of them (`sweepServersExtra`).
  *
  * Views pages' beacons report reach the core's SITE_SEEN_PATH route through the sites
  * distribution (infra/edge.tf) and are counted in the instance's ViewCounter (@fling/api/views),
- * written after a view at most every FLUSH_INTERVAL_MS. The notify and maintain ticks write what
- * the instance that runs them still holds.
+ * written after a view at most every FLUSH_INTERVAL_MS. Each tick writes what the instance that
+ * runs it still holds.
  *
  * One non-HTTP event: `{"fling":"migrate"}` runs the pending data migrations (deploy.yml invokes it
  * after updating the code; see @fling/api/migrations) until shortly before the invocation's
@@ -23,21 +25,20 @@
  * lambda:InvokeFunction can send it: a function URL request is always an HTTP event whose body is
  * a string, so no visitor can. The same holds for `{"fling":"notify"}`, the scheduler's one-minute
  * tick (with mail), which drains the notifications outbox (@fling/api/notifications) and returns its
- * result, and for `{"fling":"maintain"}`, the hourly one (@fling/api/maintenance, which also takes
- * due revocations off the edge's revocation list).
+ * result, and for `{"fling":"maintain"}`, the one every 15 minutes (@fling/api/maintenance, which
+ * also takes due revocations off the edge's revocation list).
  *
  * Instance values (INSTANCE_NAME, ALLOWED_EMAIL_DOMAINS, BRAND_*, …) can also ship inside the zip as
  * `instance.json` (a flat object of env-style keys, written by scripts/build.mjs from
  * FLING_INSTANCE_CONFIG): the deploy supplies them without touching the function's configuration.
  * The function's own environment wins over the file.
  */
-import { readFileSync } from 'node:fs'
 import { createApp } from '@fling/api/app'
 import { type Config, loadBaseConfig, secretsFromEnv } from '@fling/api/config'
-import { MAINTAIN_BUDGET_MS, type MaintainResult, maintain } from '@fling/api/maintenance'
-import { MIGRATIONS, type RunReport, runMigrations } from '@fling/api/migrations'
-import { DRAIN_BUDGET_MS, type DrainResult, drain } from '@fling/api/notifications'
+import type { RunReport } from '@fling/api/migrations'
 import type { RouteTable } from '@fling/api/route-table'
+import { runMigrationJob, runTick, type TickExtra } from '@fling/api/runtime'
+import { instanceFileEnv } from '@fling/api/runtime/node'
 import type { Deps } from '@fling/api/types'
 import { SITE_HMAC_KVS_KEY } from '@fling/shared'
 import type { LambdaContext, LambdaEvent } from 'hono/aws-lambda'
@@ -48,25 +49,10 @@ import { loadFromSsm } from './secrets.ts'
 import type { AwsSiteServers } from './servers/site-servers.ts'
 import { DynamoTable } from './table/dynamo.ts'
 
-type Env = Record<string, string | undefined>
-
-/** `instance.json` next to the bundle, if the build wrote one. */
-export function instanceFileEnv(url = new URL('./instance.json', import.meta.url)): Env {
-  let raw: string
-  try {
-    raw = readFileSync(url, 'utf8')
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {}
-    throw err
-  }
-  const parsed: unknown = JSON.parse(raw)
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    throw new Error('instance.json must be a JSON object')
-  }
-  return Object.fromEntries(Object.entries(parsed).map(([k, v]) => [k, String(v)]))
-}
-
-const runtimeEnv = (): Env => ({ ...instanceFileEnv(), ...process.env })
+const runtimeEnv = () => ({
+  ...instanceFileEnv(new URL('./instance.json', import.meta.url)),
+  ...process.env,
+})
 
 const info = (msg: string, fields: Record<string, unknown>) =>
   console.log(JSON.stringify({ level: 'info', msg, ...fields }))
@@ -114,7 +100,7 @@ const isFlingEvent = (event: unknown, name: string) =>
 
 const isNotify = (event: unknown): event is NotifyEvent => isFlingEvent(event, 'notify')
 
-/** The scheduler's hourly tick: retention and the tidying of rendered pages (maintenance.ts). */
+/** The scheduler's tick every 15 minutes: retention, rendered pages' tidying (maintenance.ts). */
 export interface MaintainEvent {
   fling: 'maintain'
 }
@@ -122,30 +108,22 @@ export interface MaintainEvent {
 const isMaintain = (event: unknown): event is MaintainEvent => isFlingEvent(event, 'maintain')
 
 /**
- * The hourly sweep of site servers (servers/site-servers.ts `sweep`): functions whose site is
- * gone, log groups whose function is. A failure is logged and waits for the next hour.
+ * The maintain tick's sweep of site servers (servers/site-servers.ts `sweep`): functions whose site
+ * is gone, log groups whose function is. A failure is logged and waits for the next tick.
  */
-export async function sweepServers(deps: Deps, servers: Pick<AwsSiteServers, 'sweep'>) {
-  try {
-    const swept = await servers.sweep(async (siteId, name) => {
-      const site = await deps.store.findSite(name)
-      return site?.id === siteId
-    })
-    console.log(JSON.stringify({ level: 'info', msg: 'servers swept', ...swept }))
-  } catch (err) {
-    console.warn(JSON.stringify({ level: 'warn', msg: 'servers sweep failed', err: String(err) }))
+export function sweepServersExtra(deps: Deps, servers: Pick<AwsSiteServers, 'sweep'>): TickExtra {
+  return {
+    name: 'servers',
+    msg: 'servers swept',
+    failedMsg: 'servers sweep failed',
+    run: async () => ({
+      ...(await servers.sweep(async (siteId, name) => {
+        const site = await deps.store.findSite(name)
+        return site?.id === siteId
+      })),
+    }),
   }
 }
-
-/** Leave this much of the invocation when draining. */
-const NOTIFY_MARGIN_MS = 5_000
-
-/**
- * How long a tick drains: the drainer's own budget, shorter when the invocation has less left. Never
- * the whole of a long timeout, so a drain stays well inside the batch leases it takes.
- */
-export const notifyBudget = (remainingMs: number) =>
-  Math.max(0, Math.min(remainingMs - NOTIFY_MARGIN_MS, DRAIN_BUDGET_MS))
 
 const isMigrate = (event: unknown): event is MigrateEvent => isFlingEvent(event, 'migrate')
 
@@ -158,15 +136,11 @@ export async function migrate(event: MigrateEvent, context: LambdaContext): Prom
     throw new Error('Migrations need the dynamo store driver and TABLE_NAME')
   }
   const remaining = context.getRemainingTimeInMillis()
-  const report = await runMigrations(new DynamoTable(base.tableName), {
-    migrations: MIGRATIONS,
-    only: event.only,
+  return runMigrationJob(new DynamoTable(base.tableName), {
+    ...(event.only ? { only: event.only } : {}),
     dryRun: event.dryRun === true,
-    deadline: Date.now() + Math.max(remaining - MIGRATE_MARGIN_MS, remaining / 2),
-    log: line => console.log(JSON.stringify({ level: 'info', msg: 'migrate', line })),
+    budgetMs: Math.max(remaining - MIGRATE_MARGIN_MS, remaining / 2),
   })
-  console.log(JSON.stringify({ level: 'info', msg: 'migrations', ...report }))
-  return report
 }
 
 let ready: ReturnType<typeof init> | undefined
@@ -203,25 +177,16 @@ async function dispatch(
 ) {
   if (isNotify(event)) {
     await edgeKeySynced
-    const result: DrainResult = await drain(deps, {
-      deadline: Date.now() + notifyBudget(context.getRemainingTimeInMillis()),
+    const { result } = await runTick(deps, 'notify', {
+      remainingMs: context.getRemainingTimeInMillis(),
     })
-    console.log(JSON.stringify({ level: 'info', msg: 'notify drain', ...result }))
-    await deps.views?.flush()
-    return result
+    return result ?? { mail: false }
   }
   if (isMaintain(event)) {
-    const result: MaintainResult = await maintain(deps, {
-      deadline:
-        Date.now() +
-        Math.max(
-          0,
-          Math.min(MAINTAIN_BUDGET_MS, context.getRemainingTimeInMillis() - NOTIFY_MARGIN_MS)
-        ),
+    const { result } = await runTick(deps, 'maintain', {
+      remainingMs: context.getRemainingTimeInMillis(),
+      ...(servers ? { extras: [sweepServersExtra(deps, servers)] } : {}),
     })
-    console.log(JSON.stringify({ level: 'info', msg: 'maintenance', ...result }))
-    if (servers) await sweepServers(deps, servers)
-    await deps.views?.flush()
     return result
   }
   if (isLiveEvent(event)) return live ? handleLiveEvent(event, deps, live) : { statusCode: 404 }

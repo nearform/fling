@@ -8,8 +8,8 @@
  * Keys, per site, in time order:
  *   server-logs/<siteId>/<YYYYMMDDHH>/<ms of the first line, 13 digits>-<random>.ndjson   a piece
  *   server-logs/<siteId>/<YYYYMMDDHH>.ndjson                                                the hour's chunk
- * `compact`, from the hourly cron, folds each past hour's pieces into its chunk, whose first line
- * names the pieces it holds (a reader skips any it meets before they are deleted). An R2 lifecycle
+ * `compact`, from the maintenance cron (every 15 minutes), folds each past hour's pieces into its
+ * chunk, whose first line names the pieces it holds (a reader skips any it meets before they are deleted). An R2 lifecycle
  * rule on `server-logs/` (scripts/setup.mjs) deletes objects after SERVER_LOG_DAYS days, and a read
  * never reaches further back than that.
  */

@@ -35,7 +35,6 @@ import {
 } from '@fling/platform-node/host'
 import { smtpMailerFor } from '@fling/platform-node/mail/smtp'
 import { CachedRouteTable } from '@fling/platform-node/route-table/cached'
-import { SITE_HMAC_KVS_KEY } from '@fling/shared/route-keys'
 import { googleIdTokenTicks } from './ticks.ts'
 
 export interface GcpHostOptions {
@@ -78,7 +77,6 @@ export async function createGcpHost(opts: GcpHostOptions): Promise<GcpHost> {
     live,
     ...(mailer ? { mailer } : {}),
   })
-  await routes.put(SITE_HMAC_KVS_KEY, config.secrets.siteHmacKey)
 
   const authorize =
     opts.authorize ??

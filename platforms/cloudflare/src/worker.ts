@@ -10,12 +10,13 @@
  *   (sites.ts), the views pages' beacons report (counted per isolate, written after the response
  *   at most every FLUSH_INTERVAL_MS, @fling/api/views), and site servers' `/api/*` through the
  *   Worker Loader (src/servers/), whose isolates are handed the `SiteFiles` and `ServerTail` entrypoints exported from here.
- * - `scheduled` (the crons in wrangler.jsonc): every minute (`* * * * *`, with mail) drains the
- *   notifications outbox (@fling/api/notifications); hourly, deletes expired items from D1. Reads
- *   already ignore them; that reclaims the space; and runs maintenance (@fling/api/maintenance:
- *   version retention, replaced rendered pages, due revocations off the edge's revocation list),
- *   and, with site servers, folds the past hours' log
- *   pieces into hourly chunks (src/servers/logs.ts).
+ * - `scheduled` (the crons in wrangler.jsonc), each a tick of the core's platform runtime
+ *   (@fling/api/runtime) inside `ctx.waitUntil`: every minute (`* * * * *`, with mail) the
+ *   notifications outbox is drained (@fling/api/notifications); every 15 minutes maintenance runs
+ *   (@fling/api/maintenance: version retention, replaced rendered pages, due revocations off the
+ *   edge's revocation list) beside this platform's own work: deleting expired items from D1
+ *   (reads already ignore them; that reclaims the space) and, with site servers, folding the past
+ *   hours' log pieces into hourly chunks (src/servers/logs.ts).
  *
  * Data migrations are not run here: scripts/migrate.ts runs them from the deploy, through a
  * remote binding to the same D1 database, so the Worker has no admin surface (DEPLOY.md).
@@ -29,8 +30,7 @@ import type { ExecutionContext, ScheduledController } from '@cloudflare/workers-
 import { createApp } from '@fling/api/app'
 import { isApiPath, MCPB_PATH, uiHeaders } from '@fling/api/app-host'
 import { type Config, loadBaseConfig, secretsFromEnv } from '@fling/api/config'
-import { MAINTAIN_BUDGET_MS, maintain } from '@fling/api/maintenance'
-import { drain, errorName, logNotify } from '@fling/api/notifications'
+import { purgeExpiredExtra, runTick, type TickExtra } from '@fling/api/runtime'
 import type { Deps } from '@fling/api/types'
 import { DOWNLOAD_ROUTE, R2Blobs, UPLOAD_ROUTE } from './blobs/r2.ts'
 import { buildCloudflareDeps, CLOUDFLARE_DRIVERS } from './deps.ts'
@@ -50,6 +50,19 @@ export { ServerTail, SiteFiles } from './servers/entrypoints.ts'
 const NOTIFY_CRON = '* * * * *'
 /** How long server-log compaction runs on a maintenance cron; the next one carries on. */
 const COMPACT_BUDGET_MS = 20_000
+
+/** The maintain tick's folding of server log pieces into hourly chunks. */
+function compactExtra(logs: R2ServerLogs): TickExtra {
+  return {
+    name: 'serverLogs',
+    msg: 'server logs compacted',
+    failedMsg: 'server log compaction failed',
+    run: async deadline => {
+      const count = await logs.compact(Math.min(deadline, Date.now() + COMPACT_BUDGET_MS))
+      return count ? { count } : null
+    },
+  }
+}
 
 /** The web UI from Static Assets, with the headers the AWS app distribution gives it. */
 async function serveUi(request: Request, env: Env, https: boolean): Promise<Response> {
@@ -154,54 +167,17 @@ export default {
   },
 
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
-    if (controller.cron === NOTIFY_CRON) {
-      instance ??= init(env)
-      const { deps } = instance
-      ctx.waitUntil(
-        drain(deps)
-          .then(result => {
-            console.log(JSON.stringify({ level: 'info', msg: 'notify drain', ...result }))
-          })
-          .catch(err => logNotify('error', 'notify drain failed', { err: errorName(err) }))
-      )
-      return
-    }
-    ctx.waitUntil(
-      new D1Table(env.DB).purgeExpired().then(n => {
-        console.log(JSON.stringify({ level: 'info', msg: 'purged expired items', count: n }))
-      })
-    )
     instance ??= init(env)
     const { deps } = instance
-    ctx.waitUntil(
-      maintain(deps, { deadline: Date.now() + MAINTAIN_BUDGET_MS })
-        .then(result =>
-          console.log(JSON.stringify({ level: 'info', msg: 'maintenance', ...result }))
-        )
-        .catch(err =>
-          console.warn(
-            JSON.stringify({ level: 'warn', msg: 'maintenance failed', err: errorName(err) })
-          )
-        )
-    )
-    if (deps.serverLogs instanceof R2ServerLogs) {
-      ctx.waitUntil(
-        deps.serverLogs
-          .compact(Date.now() + COMPACT_BUDGET_MS)
-          .then(n => {
-            if (n)
-              console.log(JSON.stringify({ level: 'info', msg: 'server logs compacted', count: n }))
-          })
-          .catch(err =>
-            console.warn(
-              JSON.stringify({
-                level: 'warn',
-                msg: 'server log compaction failed',
-                err: errorName(err),
-              })
-            )
-          )
-      )
+    // The runtime logs a failed tick; there is no one else to tell.
+    if (controller.cron === NOTIFY_CRON) {
+      ctx.waitUntil(runTick(deps, 'notify').catch(() => {}))
+      return
     }
+    const extras = [
+      purgeExpiredExtra(new D1Table(env.DB)),
+      ...(deps.serverLogs instanceof R2ServerLogs ? [compactExtra(deps.serverLogs)] : []),
+    ]
+    ctx.waitUntil(runTick(deps, 'maintain', { extras }).catch(() => {}))
   },
 }

@@ -20,6 +20,7 @@ import {
   type InstanceMetadata,
   MCP_PUBLISH_MAX_BYTES,
   type McpToolDef,
+  type McpWording,
   mcpRemoteInstructions,
   mcpToolsFor,
   mcpWording,
@@ -254,6 +255,40 @@ function accessOf(args: {
   }
 }
 
+/** What a server's descriptions and instructions are built from: the same for every request. */
+interface Catalogue {
+  wording: McpWording
+  tools: ReturnType<typeof mcpToolsFor>
+  instructions: string
+}
+
+/** The catalogues built, by what they depend on (one per instance in practice). */
+const catalogues = new Map<string, Catalogue>()
+
+/** The tool catalogue and instructions for an instance, built once per distinct metadata. */
+function catalogueFor(deps: Deps, instance: InstanceMetadata): Catalogue {
+  const wording = mcpWording(instance)
+  const flags = {
+    comments: deps.config.comments,
+    forms: instance.capabilities.forms === true,
+    notifications: notificationChannels(deps.config).length > 0,
+    servers: instance.capabilities.servers === true,
+  }
+  const key = JSON.stringify([wording, flags])
+  let catalogue = catalogues.get(key)
+  if (!catalogue) {
+    // A test suite runs many configurations: keep the map from growing without end.
+    if (catalogues.size >= 32) catalogues.clear()
+    catalogue = {
+      wording,
+      tools: mcpToolsFor(wording),
+      instructions: mcpRemoteInstructions(wording, flags),
+    }
+    catalogues.set(key, catalogue)
+  }
+  return catalogue
+}
+
 /** The shared tools a guest gets: who they are, what is shared with them, and reviewing it. */
 const GUEST_TOOLS: ReadonlySet<SharedTool> = new Set<SharedTool>([
   'whoami',
@@ -286,13 +321,7 @@ function mayUse(principal: Principal, tool: SharedTool): boolean {
  */
 export function createRemoteMcpServer(deps: Deps, user: User, principal: Principal): McpServer {
   const instance = instanceMetadata(deps.config)
-  const tools = mcpToolsFor(mcpWording(instance))
-  const instructions = mcpRemoteInstructions(mcpWording(instance), {
-    comments: deps.config.comments,
-    forms: instance.capabilities.forms === true,
-    notifications: notificationChannels(deps.config).length > 0,
-    servers: instance.capabilities.servers === true,
-  })
+  const { tools, instructions } = catalogueFor(deps, instance)
   const server = new McpServer(
     { name: 'fling', title: deps.config.instanceName, version: SERVER_VERSION },
     { instructions }

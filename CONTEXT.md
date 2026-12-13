@@ -608,23 +608,45 @@ the header shows who else is reviewing (one circle per person, you first) and th
 their pointers on the same page. The **comments panel** sits beside the frame while the frame
 keeps most of the width, and over the site as a sheet from the bottom when it can't (a container
 query in `theme.css`); the header's toggle shows and hides it, the choice is kept per browser
-(`panelOpen`, `apps/web/src/lib/review.ts`), and a thread link or a clicked pin shows it. Its
-threads scroll as one list with the new-comment box at the top, one line until it is used. On a
-narrow header the path bar, reload, open, presence and theme fold behind one button. It needs the sites
+(`panelOpen`, `apps/web/src/lib/review.ts`), and a thread link or a clicked pin shows it. Beside
+the frame it is as wide as the reviewer drags its edge (kept per browser, between 18rem and what
+leaves the frame 55% of the width); as a sheet it snaps to a peek, half or nearly all of the
+height (`components/review/PanelResizer.tsx`). Its threads scroll as one list under the
+new-comment box, one line until it is used: the page's, or every page's under a heading per page,
+each page's **page notes** first and then its pins, numbered as their pins are. A thread is a row
+showing its first comment and its reply count until selected; only the selected thread shows its
+replies and a reply box, and a resolved one is a single line. One Filter menu picks open, resolved
+or all threads, only the reviewer's own, and the order (page order, newest, unread first). What
+others wrote since the reviewer last had the review open in this browser is marked unread. The
+pointer over a thread marks its pin and over a pin its thread, and the shell counts the pins
+scrolled out of view at the frame's edges. The keyboard shortcuts are defined once
+(`apps/web/src/lib/review-shortcuts.ts`) for the key handler, the shell (which forwards them from
+the frame) and the help (`?`). **Hand to your agent** copies a prompt (`agentPrompt`) that sends an
+AI assistant to the open comments through `fling_comments_list` or `fling comments`, whose
+results say what to do with them (`ADDRESS_COMMENTS`, `packages/shared/src/comments.ts`). On a
+narrow header the path bar, reload, open, presence, pins, help and theme fold behind one
+button. It needs the sites
 domain under the app's registrable domain: the `fling_site` cookie is on that parent, a same-site
 frame sends it (and a restricted site's pass is set within the frame), and nothing in front of the sites may forbid framing (the e2e checks).
 `COMMENTS=false` turns comments off (the `comments` capability). Publish results (CLI, both MCP
 servers) lead with the review page as the link to share for feedback (`reviewUrl`).
+
+**Page note** — a thread with no pin (`anchor: null`): about a page as a whole rather than a
+spot on it. The comments panel lists a page's notes above its pins, with a page icon in place of a
+number, and the new-comment box offers **Note on this page** beside **Pin** (`isPageNote`,
+`apps/web/src/lib/review.ts`). There are no notes on a whole site.
 
 **Review shell** — `/_fling/review.html`, a static page served on every sites host
 (`apps/web/src/review-shell-main.ts`; `routeSiteRequest` passes it through like the 404 page). It
 frames the site on the site's own origin, so it can see what the app can't: the path and hash
 route (SPA navigation included), scroll and the element under a click. It keeps the frame on the
 site (an other-origin link or form is stopped and the review page offers to open it in a new
-tab), turns a click (a spot) or a drag (a box) into an anchor while placing a pin or with Alt held (no pin mode needed), reports text the
+tab), turns a click (a spot) or a drag (a box) into an anchor in comment mode or with Alt held, reports text the
 reviewer selects as an anchor with its quote (the review page pins the new comment to it unless a
-pin was placed), and draws pins (the selected one with its area)
-and other reviewers' pointers. It talks to the review page over the **review bridge**
+pin was placed), draws pins (the selected one with its area, the hovered one raised), counts the
+pins out of view at the top and bottom edges, and draws other reviewers' pointers. It forwards
+review mode's shortcut keys pressed in the page, unless the reviewer is typing, without taking
+them from the site. It talks to the review page over the **review bridge**
 (`packages/shared/src/review-bridge.ts`), postMessage with each side accepting only the other's
 origin; the shell holds no data. In **preview mode** (`?mode=preview`, the site page's
 **Preview**) it only frames the home page and, when the page asks, draws it as a **Thumbnail**.

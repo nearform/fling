@@ -4,8 +4,8 @@ part: feedback
 order: 10
 summary: Reviewers comment on a site's pages beside the site itself; you act on them and resolve them.
 requires: [comments]
-sources: [apps/api/src/comments.ts, packages/shared/src/comments.ts, apps/api/src/policy.ts, apps/web/src/pages/Review.tsx, apps/web/src/components/SiteButtons.tsx, apps/cli/src/commands/comments.ts, packages/shared/src/mcp-tools.ts, packages/shared/src/mcp/**]
-verified: 6638a5f
+sources: [apps/api/src/comments.ts, packages/shared/src/comments.ts, apps/api/src/policy.ts, apps/web/src/pages/Review.tsx, apps/web/src/components/review/**, apps/web/src/lib/review*.ts, apps/web/src/components/SiteButtons.tsx, apps/cli/src/commands/comments.ts, packages/shared/src/mcp-tools.ts, packages/shared/src/mcp/**]
+verified: 1b7b8db
 ---
 
 Every site has a review page, `{{instance:origin}}/review/<name>`, that shows the site with its
@@ -27,7 +27,8 @@ Everyone can delete their own comments. A site's owners can delete anyone's.
 ## In your assistant
 
 - "What feedback is there on `q3-report`?"
-- "Fix what the comments on `q3-report` ask for, republish, and resolve those threads."
+- "Fix what the comments on `q3-report` ask for, republish, and resolve those threads." (the
+  review page's **Hand to your agent** button copies a prompt like this)
 - "Reply to the thread about the chart on `q3-report`: the numbers are from March."
 
 The assistant reads comments and resolves the threads it has dealt with. It only posts or deletes a
@@ -50,14 +51,30 @@ Deleting a thread deletes its replies too.
 ## In the web app
 
 Press **Review** on a site's card or its page. The review page shows the site in a frame, with
-**Comments** beside it. Use the **Comments** button in the header to show or hide them.
+**Comments** beside it. Use the **Comments** button in the header to show or hide them; on a narrow
+screen they slide up over the site, and you drag the bar at their top to make them taller or
+shorter. Beside the site, drag their edge to make them wider; your browser remembers the width.
 
-- Type in **Add a comment…** and press **Comment**. The comment is on the page you are looking at.
-- To point at something, press **Pin to a spot**, then click a spot, drag a box, or select some
-  text in the page. Hold Alt (⌥) and click as a shortcut.
-- **This page** and **All pages** choose which comments you see. Tick **Resolved** to show resolved
-  threads, and untick **Pins** to hide the pins.
-- Under a thread, **Reply…** answers it and **Resolve** closes it. **Reopen** brings it back.
+- Press **Comment** (or the C key), then click a spot, drag a box, or select some text in the page.
+  Each pinned comment gets a numbered pin. Without comment mode, hold Alt (⌥) and click or drag, or
+  just select text.
+- For a comment about the whole page, type in **Add a comment…** and choose **Note on this page**.
+  Page notes are listed at the top of their page, with a page icon instead of a number.
+- **This page** and **All pages** choose which comments you see; **All pages** groups them under
+  each page's address. **Filter** shows open, resolved or all threads, or only yours (threads you
+  started or replied in), and sorts them by where they are on the page, newest first, or unread
+  first. The eye button in the header hides the pins.
+- Click a thread to open it: its replies and a **Reply…** box appear. The check at its top right
+  resolves it, or reopens it once resolved. The **⋯** menu copies a link to the thread, or deletes
+  it.
+- Pointing at a thread raises its pin in the page, and pointing at a pin marks its thread. When
+  pins are scrolled out of view, a count at the top or bottom of the page takes you to the nearest.
+- A dot marks what others wrote since you last had the review page open in this browser.
+- **Hand to your agent** copies a prompt for your AI assistant. Paste it where Fling is connected:
+  the assistant reads the open comments, fixes the site, replies to each thread and resolves it.
+- Press **?** (or the help button in the header) for every keyboard shortcut: J and K move between
+  threads, R replies, E resolves, C starts a comment, Shift+C shows or hides the pins and Esc
+  leaves comment mode. They work whenever you aren't typing.
 
 <!-- requires: live -->
 The avatars in the header show who else is reviewing now, and their pointers show where. New

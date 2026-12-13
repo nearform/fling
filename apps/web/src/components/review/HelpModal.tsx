@@ -40,6 +40,10 @@ export function HelpModal({ open, onClose }: { open: boolean; onClose: () => voi
               top of their page, with a page icon instead of a number.
             </li>
             <li>
+              To change what you wrote, choose <strong>Edit</strong> in the comment's{' '}
+              <strong>⋯</strong> menu. An edited comment says so.
+            </li>
+            <li>
               When a thread has been dealt with, resolve it with its check (<kbd>E</kbd>). Resolved
               threads are hidden until you show them in <strong>Filter</strong>.
             </li>

@@ -1368,6 +1368,21 @@ export function mcpToolsFor(w: McpWording) {
       annotations: { destructiveHint: false, openWorldHint: true },
     }),
 
+    commentEdit: tool({
+      name: 'fling_comment_edit',
+      title: 'Edit a comment',
+      description:
+        'Change the text of a comment the user wrote (a thread or a reply; ids from fling_comments_list). Only ' +
+        'its author can edit a comment, and never a response to a form (a form answered once per page is ' +
+        'answered again instead). The comment is marked edited. Only edit one the user asked you to.',
+      inputSchema: {
+        name: siteName,
+        id: commentId.describe('The comment id'),
+        body: z.string().min(1).max(COMMENT_MAX_CHARS).describe('The new text (plain text)'),
+      },
+      annotations: { idempotentHint: true, destructiveHint: false, openWorldHint: false },
+    }),
+
     commentResolve: tool({
       name: 'fling_comment_resolve',
       title: 'Resolve a comment thread',
@@ -1698,8 +1713,8 @@ export const COMMENTS_NOTE = (w: McpWording, opts: { forms?: boolean } = {}) =>
   `People review sites at ${w.reviewPattern} and leave comments on its pages. Publishing returns this review link ` +
   '(`reviewUrl`): it is the one to share when the user wants feedback; reviewers sign in to use it. ' +
   'fling_comments_list shows the comments; ' +
-  'after acting on feedback, resolve the threads with fling_comment_resolve. Only post (fling_comment_add) or ' +
-  'delete (fling_comment_delete) comments when the user asks.' +
+  'after acting on feedback, resolve the threads with fling_comment_resolve. Only post (fling_comment_add), ' +
+  'edit (fling_comment_edit) or delete (fling_comment_delete) comments when the user asks.' +
   (opts.forms
     ? ' To collect labels, ratings, scores or eval judgements, add a form (fling_forms_template) rather than ' +
       'asking reviewers to type codes in comments: their answers are then checked and exported as data.'

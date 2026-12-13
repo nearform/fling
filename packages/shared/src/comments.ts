@@ -122,9 +122,17 @@ export const CommentSchema = z.object({
   resolvedBy: CommentAuthorSchema.nullable(),
   /** whether the caller may delete it (policy's answer, so clients don't guess) */
   canDelete: z.boolean(),
+  /**
+   * whether the caller may change its text: its author, and never a response (policy's answer;
+   * absent from servers that cannot edit comments)
+   */
+  canEdit: z.boolean().optional(),
   /** a response to a form (forms.ts); absent on a plain comment */
   response: CommentResponseSchema.optional(),
-  /** a page-kind response: when it was last changed (absent until it is) */
+  /**
+   * when its text was last edited, or a page-kind response last answered again (absent until
+   * either happens)
+   */
   updatedAt: z.string().optional(),
 })
 export type Comment = z.infer<typeof CommentSchema>
@@ -176,8 +184,16 @@ export const CreateCommentRequestSchema = z
   })
 export type CreateCommentRequest = z.infer<typeof CreateCommentRequestSchema>
 
-/** PATCH /api/sites/:name/comments/:id { resolved } → CommentSchema. Threads only. */
-export const UpdateCommentRequestSchema = z.object({ resolved: z.boolean() })
+/**
+ * PATCH /api/sites/:name/comments/:id → CommentSchema. `{ resolved }` resolves or reopens a thread
+ * (threads only); `{ body }` changes the text of a comment the caller wrote (a thread or a reply,
+ * never a response: 400) and sets its `updatedAt`.
+ */
+export const UpdateCommentRequestSchema = z.union([
+  z.object({ resolved: z.boolean() }).strict(),
+  z.object({ body: z.string().trim().min(1).max(COMMENT_MAX_CHARS) }).strict(),
+])
+export type UpdateCommentRequest = z.infer<typeof UpdateCommentRequestSchema>
 
 /**
  * A page path as comments store it: site-relative with a leading slash, without the query or

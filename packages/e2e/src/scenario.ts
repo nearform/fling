@@ -11,7 +11,7 @@
  *   version served follows → versions (who published) → rollback to v1 → open to
  *   members: anonymous redirect to sign-in, member view (with a site cookie) → share link (its answers send no Referer) → a new
  *   site with no `--access` (the instance's default; only you: the member is refused, the share
- *   link serves it; then open to members, the member sees it) → comments (owner and member; anonymous refused) → forms (a site
+ *   link serves it; then open to members, the member sees it) → comments (owner and member, each editing only their own; anonymous refused) → forms (a site
  *   deployed with fling.forms.json, which is not served; a page-kind response answered twice is one
  *   row, a bad one a 400, a comment-kind one a pinned thread; on an `own` form the member sees only
  *   their own responses and the owner everyone's; the CSV export; the config comes back with a pull
@@ -1259,6 +1259,9 @@ interface CommentJson {
   versionId: string | null
   resolvedAt: string | null
   canDelete: boolean
+  canEdit?: boolean
+  body: string
+  updatedAt?: string
   author: { kind: string; email?: string }
 }
 
@@ -1297,6 +1300,22 @@ async function commentsStep(ctx: {
   )
   step(`comment on ${name} /docs/ (on version ${v1Id})`)
 
+  const edited = (await fling(
+    'comment',
+    name,
+    'The heading is far too big',
+    '--edit',
+    thread.id
+  )) as CommentJson
+  check(
+    edited.id === thread.id &&
+      edited.body === 'The heading is far too big' &&
+      edited.updatedAt !== undefined &&
+      edited.canEdit === true,
+    `fling comment --edit: ${JSON.stringify(edited)}`
+  )
+  step('the owner edits their comment (CLI): marked edited')
+
   const anonymous = await call(null, 'GET', '')
   check(anonymous.status === 401, `anonymous comments list: ${anonymous.status}`)
 
@@ -1326,7 +1345,8 @@ async function commentsStep(ctx: {
     check(
       view.comments.length === 1 &&
         view.comments[0]?.id === thread.id &&
-        !view.comments[0]?.canDelete,
+        !view.comments[0]?.canDelete &&
+        !view.comments[0]?.canEdit,
       `member's view: ${JSON.stringify(view.comments)}`
     )
     check(
@@ -1343,7 +1363,13 @@ async function commentsStep(ctx: {
     )
     const refused = await call(opts.member, 'DELETE', `/${thread.id}`)
     check(refused.status === 403, `member deleting the owner's comment: ${refused.status}`)
-    step("member: reads, replies, may not delete the owner's comment; anonymous: 401")
+    const notTheirs = await call(opts.member, 'PATCH', `/${thread.id}`, { body: 'Mine now' })
+    check(notTheirs.status === 403, `member editing the owner's comment: ${notTheirs.status}`)
+    const ownReply = await call(opts.member, 'PATCH', `/${reply.id}`, { body: 'Agreed, too big' })
+    check(ownReply.status === 200, `member editing their reply: ${ownReply.status}`)
+    step(
+      "member: reads, replies, edits their reply, may not edit or delete the owner's comment; anonymous: 401"
+    )
 
     if (mail) {
       // A burst: the member's reply above and two threads of theirs fold into one email to the

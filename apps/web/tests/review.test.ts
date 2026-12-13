@@ -4,6 +4,7 @@ import {
   agentPrompt,
   clampPanelWidth,
   composerFormId,
+  editedAt,
   frameUrl,
   groupByPage,
   involves,
@@ -195,6 +196,14 @@ describe('the comments panel', () => {
   const thread = (c: Comment, replies: Comment[] = []): CommentThread => ({ comment: c, replies })
   const pinAt = (docY: number): CommentAnchor => ({ x: 10, y: 10, docY })
   const ids = (ts: CommentThread[]) => ts.map(t => t.comment.id)
+
+  it('a comment is edited when its text changed; a response answered again is not', () => {
+    const at = '2026-01-02T00:00:00.000Z'
+    expect(editedAt(comment('a'))).toBeNull()
+    expect(editedAt(comment('a', { updatedAt: at }))).toBe(at)
+    const response = { formId: 'decision', data: { verdict: 'pass' }, versionId: null }
+    expect(editedAt(comment('r', { updatedAt: at, response }))).toBeNull()
+  })
 
   it('numbers only pinned threads, oldest first; page notes have no number', () => {
     const numbers = pinNumbers([

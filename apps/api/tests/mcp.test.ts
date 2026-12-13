@@ -78,6 +78,7 @@ describe('/mcp tools', () => {
         'fling_check_name',
         'fling_comment_add',
         'fling_comment_delete',
+        'fling_comment_edit',
         'fling_comment_resolve',
         'fling_comments_list',
         'fling_delete',
@@ -615,18 +616,33 @@ describe('/mcp comment tools', () => {
       access: 'members',
     })
 
-  it('a member comments, the owner lists, replies, resolves and deletes', async () => {
+  it('a member comments, edits it, the owner lists, replies, resolves and deletes', async () => {
     await publish(bearer, 'deck')
     const bob = (await connect(env, 'bob@example.test')).accessToken
     const added = await callTool(env, bob, 'fling_comment_add', {
       name: 'deck',
-      body: 'Slide 2 has a typo',
+      body: 'Slide 2 has a tpyo',
       path: '/slides/index.html',
     })
     expect(added.isError).toBeFalsy()
     const id = added.structuredContent.id
     expect(added.structuredContent).toMatchObject({ path: '/slides/', parentId: null })
     expect(added.content[0]?.text).toContain('https://fling.test/review/deck')
+    const edited = await callTool(env, bob, 'fling_comment_edit', {
+      name: 'deck',
+      id,
+      body: 'Slide 2 has a typo',
+    })
+    expect(edited.isError).toBeFalsy()
+    expect(edited.structuredContent).toMatchObject({ id, canEdit: true })
+    expect(edited.structuredContent.updatedAt).toBeDefined()
+    const notYours = await callTool(env, bearer, 'fling_comment_edit', {
+      name: 'deck',
+      id,
+      body: 'x',
+    })
+    expect(notYours.isError).toBe(true)
+    expect(notYours.content[0]?.text).toMatch(/Only its author/)
 
     const reply = await callTool(env, bearer, 'fling_comment_add', {
       name: 'deck',

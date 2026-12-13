@@ -358,6 +358,12 @@ export const api = {
     request(`${site(name)}/comments`, CommentListSchema),
   addComment: (name: string, body: CreateCommentRequest): Promise<Comment> =>
     request(`${site(name)}/comments`, CommentSchema, { method: 'POST', body }),
+  /** Change the text of a comment the caller wrote. */
+  editComment: (name: string, id: string, body: string): Promise<Comment> =>
+    request(`${site(name)}/comments/${encodeURIComponent(id)}`, CommentSchema, {
+      method: 'PATCH',
+      body: { body },
+    }),
   resolveComment: (name: string, id: string, resolved: boolean): Promise<Comment> =>
     request(`${site(name)}/comments/${encodeURIComponent(id)}`, CommentSchema, {
       method: 'PATCH',

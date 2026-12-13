@@ -19,6 +19,7 @@ import {
   byAdminOnly,
   can,
   canDeleteComment,
+  canEditComment,
   canGroup,
   canInstance,
   GROUP_ACTIONS,
@@ -126,6 +127,7 @@ const EXPECTED: Record<Action, Record<Access, string>> = {
   'comment.read': takesPart,
   'comment.create': takesPart,
   'comment.resolve': takesPart,
+  'comment.edit.own': takesPart,
   'comment.delete': changes,
   'comment.delete.own': takesPart,
   // Everyone's responses to an `own` form; the rest see only their own (canSeeResponse).
@@ -405,6 +407,34 @@ describe('canDeleteComment', () => {
     for (const role of ROLES) {
       const got = [by(OWNER), by(memberEmail), guest].map(c =>
         canDeleteComment(actorFor[role], site, c)
+      )
+      expect({ role, got }).toEqual({ role, got: expected[role] })
+    }
+  })
+})
+
+describe('canEditComment', () => {
+  const site = siteWith('private')
+  const by = (email: string) => ({ author: { kind: 'user' as const, email } })
+  const guest = { author: { kind: 'guest' as const, name: 'Pat' } }
+
+  it('only the author edits, the owner and admins included; share and anonymous nothing', () => {
+    const memberEmail = 'member@example.test'
+    const expected: Record<Role, [boolean, boolean, boolean]> = {
+      // [the owner's comment, the member's comment, a guest's comment]
+      owner: [true, false, false],
+      publisher: [false, false, false],
+      admin: [false, false, false],
+      'admin-token': [false, false, false],
+      viewer: [false, false, false],
+      member: [false, true, false],
+      guest: [false, false, false],
+      share: [false, false, false],
+      anonymous: [false, false, false],
+    }
+    for (const role of ROLES) {
+      const got = [by(OWNER), by(memberEmail), guest].map(c =>
+        canEditComment(actorFor[role], site, c)
       )
       expect({ role, got }).toEqual({ role, got: expected[role] })
     }

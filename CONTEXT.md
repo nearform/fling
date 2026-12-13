@@ -596,7 +596,9 @@ are not secret).
 time): a **thread** or a one-level **reply** to one. It records the page **path** and the version
 being served when it was written, so it outlives new versions; an optional **pin** marks the spot
 it is about, recorded as an anchor. Owners, publishers and members read, write and
-resolve; authors delete their own, owners any. The author is a user (`{ kind: 'user', email }`) or,
+resolve; authors **edit** their own (nobody else's: `comment.edit.own`, `editComment` in
+`apps/api/src/comments.ts`, which sets `updatedAt` and marks it edited) and delete their own,
+owners any. A response to a form is never edited: it is answered again. The author is a user (`{ kind: 'user', email }`) or,
 later, a share-link visitor (`{ kind: 'guest', name }`, with a signed per-site cookie; not a
 **Guest**, who signs in as a user).
 

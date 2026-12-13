@@ -704,6 +704,18 @@ export const mcpHandlers: { [K in SharedTool]: McpHandler<ToolInput<K>> } = {
     },
   },
 
+  commentEdit: {
+    gate: GATES.comments,
+    async run(args, ops, ctx) {
+      const comment = await ops.editComment(args.name, args.id, args.body)
+      const review = reviewUrl(appOf(ctx), args.name)
+      return {
+        summary: `Comment ${comment.id} on ${args.name} edited. Review page: ${review}`,
+        data: { ...comment, reviewUrl: review },
+      }
+    },
+  },
+
   commentResolve: {
     gate: GATES.comments,
     async run(args, ops) {

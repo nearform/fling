@@ -137,6 +137,7 @@ export interface McpOperations {
   deleteGroup(slug: string): Promise<void>
   listComments(name: string, opts: { path?: string }): Promise<CommentList>
   addComment(name: string, input: CreateCommentRequest): Promise<Comment>
+  editComment(name: string, id: string, body: string): Promise<Comment>
   resolveComment(name: string, id: string, resolved: boolean): Promise<Comment>
   deleteComment(name: string, id: string): Promise<void>
   siteForms(name: string, path?: string): Promise<SiteForms>

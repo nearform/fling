@@ -8,11 +8,15 @@ import {
   frameUrl,
   groupByPage,
   insertMention,
+  insertPerson,
   involves,
   linkHost,
   listedIds,
   mentionAt,
+  mentionName,
   mentions,
+  mentionsToEmails,
+  mentionsToNames,
   nearestSnap,
   openCountsByPath,
   openThreadCount,
@@ -263,6 +267,79 @@ describe('the comments panel', () => {
     expect(insertMention('Hi @anx please', 3, 6, 'ana@example.test')).toEqual({
       text: 'Hi @ana@example.test please',
       caret: 21,
+    })
+  })
+
+  it('shows a mention by profile name, else the address before the @', () => {
+    expect(mentionName('ana@example.test', 'Ana Silva')).toBe('Ana Silva')
+    expect(mentionName('ana@example.test', null)).toBe('ana')
+    expect(mentionName('ana@example.test', '  Ana\n Silva ')).toBe('Ana Silva')
+    expect(mentionName('ana@example.test', 'ana@elsewhere.test')).toBe('ana')
+  })
+
+  describe('mentions shown as names in a field', () => {
+    const ANA = 'ana@example.test'
+    const ANA2 = 'ana@elsewhere.test'
+    const BEN = 'ben@example.test'
+
+    it('puts a picked person in by name and sends their address', () => {
+      const picked = insertPerson('Hi @an', 3, 6, { email: ANA, name: 'Ana Silva' }, new Map())
+      expect(picked).toEqual({
+        text: 'Hi @Ana Silva ',
+        caret: 14,
+        names: new Map([['Ana Silva', ANA]]),
+      })
+      expect(mentionsToEmails(`${picked.text}look.`, picked.names)).toBe(`Hi @${ANA} look.`)
+    })
+
+    it('round-trips a stored text through the field', () => {
+      const body = `@${ANA} and @${BEN}: see this, @${ANA}.`
+      const shown = mentionsToNames(body, { [ANA]: 'Ana Silva' })
+      expect(shown.text).toBe('@Ana Silva and @ben: see this, @Ana Silva.')
+      expect(mentionsToEmails(shown.text, shown.names)).toBe(body)
+    })
+
+    it('leaves a text with no mentions as it is', () => {
+      const shown = mentionsToNames('Looks good, mail me at ana@example.test')
+      expect(shown).toEqual({ text: 'Looks good, mail me at ana@example.test', names: new Map() })
+      expect(mentionsToEmails(shown.text, new Map([['Ana', ANA]]))).toBe(shown.text)
+    })
+
+    it('keeps the address for a second person with the same name', () => {
+      const shown = mentionsToNames(`@${ANA} @${ANA2}`)
+      expect(shown.text).toBe(`@ana @${ANA2}`)
+      expect(mentionsToEmails(shown.text, shown.names)).toBe(`@${ANA} @${ANA2}`)
+      const again = insertPerson('@ana @', 5, 6, { email: ANA2, name: null }, shown.names)
+      expect(again.text).toBe(`@ana @${ANA2} `)
+      // Once the first is edited away, the name is free again.
+      const freed = insertPerson('@', 0, 1, { email: ANA2, name: null }, shown.names)
+      expect(freed.text).toBe('@ana ')
+      expect(mentionsToEmails(freed.text, freed.names)).toBe(`@${ANA2} `)
+    })
+
+    it('tells a name from a longer one that starts with it', () => {
+      const names = new Map([
+        ['Ana', ANA],
+        ['Ana Silva', ANA2],
+      ])
+      expect(mentionsToEmails('@Ana Silva, @Ana and @Anabel', names)).toBe(
+        `@${ANA2}, @${ANA} and @Anabel`
+      )
+      expect(mentionsToEmails('@Ana.smith@x.test or ana@Ana', names)).toBe(
+        '@Ana.smith@x.test or ana@Ana'
+      )
+    })
+
+    it('sends an edited-away name as typed, and a typed address as it is', () => {
+      const names = new Map([['Ana Silva', ANA]])
+      expect(mentionsToEmails('@Ana Silv, thoughts?', names)).toBe('@Ana Silv, thoughts?')
+      expect(mentionsToEmails(`@${BEN} too`, names)).toBe(`@${BEN} too`)
+    })
+
+    it('keeps the address when the text already reads that name', () => {
+      const shown = mentionsToNames(`@ana is not @${ANA}`)
+      expect(shown.text).toBe(`@ana is not @${ANA}`)
+      expect(mentionsToEmails(shown.text, shown.names)).toBe(`@ana is not @${ANA}`)
     })
   })
 

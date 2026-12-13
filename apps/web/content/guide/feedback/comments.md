@@ -32,15 +32,19 @@ A response to a form can't be edited; a form answered once per page is answered 
 
 Type **@** in a comment, a reply or an edit, and pick someone from the list: the site's owners and
 publishers, the people and teams it is shared with, and whoever has commented on it, as long as
-they can open the site now. Their address goes into the text, and they get an email. To mention
-someone not in the list, type @ and their full address.
+they can open the site now. The list shows each person's name with their address under it; the
+box shows the one you pick by name, and they get an email. If two people in one comment would
+show the same name, the second keeps their address so you can tell them apart. To mention someone
+not in the list, type @ and their full address.
 
 Only people who can open the site can be mentioned. A mention of anyone else stays plain text and
 tells them nothing; the box says so before you post (**can't see this site**), and so does the
 result afterwards. Editing a comment emails only the people it newly mentions. A comment mentions
 up to {{fact:mentions-max}} people.
 
-Mentions show as chips, and the ones of you stand out. **Filter** can show only the threads that
+Mentions show as chips with the person's name (their address is the tooltip), and the ones of you
+stand out. The comment itself holds the address, so `fling comment`, your assistant and the
+emails show `@` and the address. **Filter** can show only the threads that
 mention you.
 
 ## In your assistant

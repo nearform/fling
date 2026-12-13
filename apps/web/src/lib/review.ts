@@ -7,8 +7,10 @@ import {
   type BridgePin,
   type Comment,
   type CommentThread,
+  mentionParts,
   mentionsIn,
   normalizeCommentPath,
+  peerName,
   type SitePerson,
 } from '@fling/shared'
 
@@ -108,22 +110,115 @@ export function mentionAt(text: string, caret: number): { start: number; query: 
 
 /**
  * The text with the mention being typed (from `start`, through the rest of its word) replaced by
- * `@<email> `, and where the caret goes after it.
+ * `@<label> ` (an address, or a name the field shows), and where the caret goes after it.
  */
 export function insertMention(
   text: string,
   start: number,
   caret: number,
-  email: string
+  label: string
 ): { text: string; caret: number } {
   const rest = text.slice(caret)
   const tail = /^\S*/.exec(rest)?.[0].length ?? 0
   const after = rest.slice(tail)
-  const inserted = `@${email}${after.startsWith(' ') ? '' : ' '}`
+  const inserted = `@${label}${after.startsWith(' ') ? '' : ' '}`
   return {
     text: `${text.slice(0, start)}${inserted}${after}`,
     caret: start + inserted.length + (after.startsWith(' ') ? 1 : 0),
   }
+}
+
+/**
+ * A comment field shows a mention as `@<name>` while the text it sends, and the comment stores,
+ * keeps `@<email>` (`mentionsIn`). `MentionNames` is what the field remembers: which address each
+ * name it put in stands for. A name is put in only when nothing else in the field already reads
+ * `@<that name>`, so two people with one name never share it: the second keeps the address.
+ */
+export type MentionNames = ReadonlyMap<string, string>
+
+/** The name a mention of `email` shows: the profile name, else the address's local part. */
+export function mentionName(email: string, name?: string | null): string {
+  const shown = peerName(email, name).replace(/\s+/g, ' ').trim()
+  return shown && !shown.includes('@') ? shown : peerName(email)
+}
+
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/**
+ * `@<name>` for any of `names`, the longest first (so "Ana Silva" wins over "Ana"), standing alone as
+ * a mention does: not inside a word or an address, and not running on into one.
+ */
+function namesPattern(names: Iterable<string>): RegExp | null {
+  const list = [...names].sort((a, b) => b.length - a.length).map(escapeRegExp)
+  if (list.length === 0) return null
+  return new RegExp(
+    `(?<![\\p{L}\\p{N}_.+%@-])@(${list.join('|')})(?![\\p{L}\\p{N}_@-]|[.+%][\\p{L}\\p{N}])`,
+    'gu'
+  )
+}
+
+/** Whether `text` reads `@<name>` anywhere. */
+const reads = (text: string, name: string) => namesPattern([name])?.test(text) ?? false
+
+/** The names of `names` that `text` still reads, with their addresses. */
+function namesIn(text: string, names: MentionNames): Map<string, string> {
+  return new Map([...names].filter(([name]) => reads(text, name)))
+}
+
+/** The text a field sends: each `@<name>` it put in turned back into `@<email>`. */
+export function mentionsToEmails(text: string, names: MentionNames): string {
+  const pattern = namesPattern(names.keys())
+  if (!pattern) return text
+  return text.replace(pattern, (whole, name: string) => {
+    const email = names.get(name)
+    return email ? `@${email}` : whole
+  })
+}
+
+/**
+ * A stored comment's text as a field shows it: each mention `@<email>` as `@<name>` (from `names`,
+ * the comments list's, else the local part), with what each name stands for. A mention keeps its
+ * address when another address already shows that name, or when the text already reads
+ * `@<name>` without it being a mention.
+ */
+export function mentionsToNames(
+  body: string,
+  names: Readonly<Record<string, string>> = {}
+): { text: string; names: Map<string, string> } {
+  const used = new Map<string, string>()
+  const text = mentionParts(body)
+    .map(part => {
+      if (!('mention' in part)) return part.text
+      const name = mentionName(part.mention, names[part.mention])
+      const taken = used.get(name)
+      if (taken === part.mention) return `@${name}`
+      if (taken !== undefined || reads(body, name)) return part.text
+      used.set(name, part.mention)
+      return `@${name}`
+    })
+    .join('')
+  return { text, names: used }
+}
+
+/**
+ * `insertMention` for a person picked from the suggestions: `@<name>` (`mentionName`) when no
+ * other `@<that name>` is in the field, else `@<email>`; and the names the field now remembers.
+ */
+export function insertPerson(
+  text: string,
+  start: number,
+  caret: number,
+  person: SitePerson,
+  names: MentionNames
+): { text: string; caret: number; names: Map<string, string> } {
+  const name = mentionName(person.email, person.name)
+  const others = `${text.slice(0, start)}${text.slice(caret)}`
+  const live = namesIn(others, names)
+  const taken = live.get(name)
+  const usable = taken === person.email || (taken === undefined && !reads(others, name))
+  const next = insertMention(text, start, caret, usable ? name : person.email)
+  if (usable) live.set(name, person.email)
+  return { ...next, names: live }
 }
 
 /** Suggestions shown at most. */

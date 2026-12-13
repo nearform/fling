@@ -643,8 +643,11 @@ nobody. An edit tells only the people it newly mentions. Review mode suggests th
 **people** as `@` is typed (`GET /api/sites/<name>/people`, `sitePeople` in
 `apps/api/src/comments.ts`): its owners and publishers (its live Paths' too), its audience, the
 members of the groups those name and its commenters, each kept only if they can see it, so the
-list never names anyone the site doesn't. Mentions show as chips, the reviewer's own
-highlighted, and the Filter menu has **Mentions me**.
+list never names anyone the site doesn't. The review page shows a mention as `@<name>`: a chip
+with the profile name (the comments list's `names`, only for the addresses its comments mention;
+else the address before the @), the reviewer's own highlighted; its fields show a picked or loaded
+mention by name and send `@<email>` (`mentionsToEmails`, `apps/web/src/lib/review.ts`). The
+Filter menu has **Mentions me**.
 
 **Page note** — a thread with no pin (`anchor: null`): about a page as a whole rather than a
 spot on it. The comments panel lists a page's notes above its pins, with a page icon in place of a

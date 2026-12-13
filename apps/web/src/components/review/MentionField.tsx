@@ -7,7 +7,7 @@
  *
  * Mentions are `@<email>` in the text (`mentionsIn`), so the field holds plain text throughout.
  */
-import { mentionsIn } from '@fling/shared'
+import { mentionsIn, type SitePerson } from '@fling/shared'
 import { ExclamationTriangleIcon } from '@heroicons/react/24/outline'
 import {
   forwardRef,
@@ -21,19 +21,38 @@ import {
   useState,
 } from 'react'
 import { useMentionCheck, useSitePeople } from '../../hooks/queries'
-import { insertMention, mentionAt, suggestPeople } from '../../lib/review'
+import {
+  insertPerson,
+  type MentionNames,
+  mentionAt,
+  mentionName,
+  mentionsToEmails,
+  mentionsToNames,
+  suggestPeople,
+} from '../../lib/review'
 
 type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'value' | 'onChange'> & {
   /** the site */
   site: string
+  /** the text as stored, mentions as `@<email>` */
   value: string
   onValue: (value: string) => void
   /** the reviewer, never suggested */
   me?: string | null
+  /** the profile names of people `value` mentions (`CommentList.names`), to show them by name */
+  names?: Readonly<Record<string, string>>
 }
 
+/** The field's text with mentions as names, the names it stands by, and the value it last sent. */
+type Shown = { text: string; names: MentionNames; value: string }
+
+const show = (value: string, names?: Readonly<Record<string, string>>): Shown => ({
+  ...mentionsToNames(value, names),
+  value,
+})
+
 export const MentionField = forwardRef<HTMLTextAreaElement, Props>(function MentionField(
-  { site, value, onValue, me, onKeyDown, onFocus, onBlur, onSelect, ...rest },
+  { site, value, onValue, me, names, onKeyDown, onFocus, onBlur, onSelect, ...rest },
   ref
 ) {
   const field = useRef<HTMLTextAreaElement>(null)
@@ -46,8 +65,19 @@ export const MentionField = forwardRef<HTMLTextAreaElement, Props>(function Ment
   const [dismissed, setDismissed] = useState<number | null>(null)
   const pendingCaret = useRef<number | null>(null)
   const people = useSitePeople(site, used || value.includes('@'))
+  const [state, setState] = useState(() => show(value, names))
+  // A value from outside (cleared after posting, a draft restored) is shown afresh.
+  const shown = state.value === value ? state : show(value, names)
+  if (shown !== state) setState(shown)
+  const text = shown.text
 
-  const typing = focused && caret !== null ? mentionAt(value, caret) : null
+  const change = (nextText: string, nextNames: MentionNames) => {
+    const next = mentionsToEmails(nextText, nextNames)
+    setState({ text: nextText, names: nextNames, value: next })
+    if (next !== value) onValue(next)
+  }
+
+  const typing = focused && caret !== null ? mentionAt(text, caret) : null
   const suggestions = useMemo(
     () => (typing && people.data ? suggestPeople(people.data.people, typing.query, me) : []),
     [typing?.query, typing, people.data, me]
@@ -77,11 +107,11 @@ export const MentionField = forwardRef<HTMLTextAreaElement, Props>(function Ment
 
   const trackCaret = () => setCaret(field.current?.selectionStart ?? null)
 
-  const choose = (email: string) => {
+  const choose = (person: SitePerson) => {
     if (!typing || caret === null) return
-    const next = insertMention(value, typing.start, caret, email)
+    const next = insertPerson(text, typing.start, caret, person, shown.names)
     pendingCaret.current = next.caret
-    onValue(next.text)
+    change(next.text, next.names)
   }
 
   const keyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -96,7 +126,7 @@ export const MentionField = forwardRef<HTMLTextAreaElement, Props>(function Ment
         const person = suggestions[active]
         if (person) {
           e.preventDefault()
-          choose(person.email)
+          choose(person)
           return
         }
       }
@@ -115,14 +145,14 @@ export const MentionField = forwardRef<HTMLTextAreaElement, Props>(function Ment
       <textarea
         {...rest}
         ref={field}
-        value={value}
+        value={text}
         role="combobox"
         aria-autocomplete="list"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
         aria-activedescendant={open ? `${listId}-${active}` : undefined}
         onChange={e => {
-          onValue(e.target.value)
+          change(e.target.value, shown.names)
           setCaret(e.target.selectionStart)
         }}
         onKeyDown={keyDown}
@@ -160,10 +190,10 @@ export const MentionField = forwardRef<HTMLTextAreaElement, Props>(function Ment
               className="review-mention-option"
               // Keep focus in the field, so the pick lands where the reviewer is typing.
               onMouseDown={e => e.preventDefault()}
-              onClick={() => choose(p.email)}
+              onClick={() => choose(p)}
               onMouseEnter={() => setActive(i)}
             >
-              {p.name && <span className="truncate font-medium">{p.name}</span>}
+              <span className="truncate font-medium">{mentionName(p.email, p.name)}</span>
               <span className="truncate text-xs text-secondary">{p.email}</span>
             </div>
           ))}

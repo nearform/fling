@@ -13,7 +13,9 @@
  *
  * A comment's text may mention people (`@<email>`, mentions.ts): adding it, or editing in a new
  * mention, tells each one who can see the site now (`comment.mention`), and the answer lists the
- * rest as `mentionsIgnored`. `sitePeople` is who the review page suggests.
+ * rest as `mentionsIgnored`. `sitePeople` is who the review page suggests. The list carries the
+ * display names of the people its comments mention (`mentionNames`), so the review page shows a
+ * mention as a name.
  *
  * A comment may be a **response** to one of the live version's forms (forms.ts): `addComment` with
  * `response` checks that the form applies to the page and that the comment fits its kind, then
@@ -146,12 +148,40 @@ export async function listComments(
       ...(serversOn(deps) && site.server?.live ? { hasServer: true } : {}),
     },
     comments: comments.map(c => toComment(who, site, c)),
+    names: await mentionNames(deps, comments),
     can: {
       create: can(who, 'comment.create', site),
       resolve: can(who, 'comment.resolve', site),
       deleteAny: can(who, 'comment.delete', site),
     },
   }
+}
+
+/** Addresses `mentionNames` looks up at most, for one list. */
+const MENTION_NAMES_MAX = 200
+
+/**
+ * The profile names of the people `comments` mention (none for responses, whose text the server
+ * writes), each address looked up once; an address with no name of its own (none, or the address
+ * itself, as `sitePeople` treats it) is left out, and clients show its local part.
+ *
+ * Privacy: it names only addresses already written in comments the reader may read, so it adds a
+ * name to an address they can see anyway and reveals no one new; whether that person can see the
+ * site is not told.
+ */
+async function mentionNames(
+  deps: Deps,
+  comments: readonly CommentRecord[]
+): Promise<Record<string, string>> {
+  const emails = [
+    ...new Set(comments.filter(c => !c.response).flatMap(c => mentionsIn(c.body))),
+  ].slice(0, MENTION_NAMES_MAX)
+  const found = await Promise.all(
+    emails.map(async email => [email, (await deps.store.getUser(email))?.name?.trim()] as const)
+  )
+  const names: Record<string, string> = {}
+  for (const [email, name] of found) if (name && name !== email) names[email] = name
+  return names
 }
 
 /** 400 `invalid_response`, with each field's error when the data was at fault. */

@@ -11,8 +11,9 @@
 //
 // A comment may mention people by writing `@<email>` in its text (`mentionsIn`). Only people who
 // can see the site, as its access stands, are mentioned (the API checks each through policy and
-// returns the rest as `mentionsIgnored`); a mention is plain text, so every client shows it as
-// written.
+// returns the rest as `mentionsIgnored`); a mention is plain text, so every client can show it as
+// written. The list carries the mentioned people's names (`CommentList.names`), so a client may show
+// `@<name>` instead; the stored text keeps the address.
 
 import { z } from 'zod'
 import { isMarkdownPath } from './markdown-path.ts'
@@ -207,6 +208,11 @@ export const CommentListSchema = z.object({
     hasServer: z.boolean().optional(),
   }),
   comments: z.array(CommentSchema),
+  /**
+   * The profile names of the people the comments mention, by address (lower case); an address
+   * without one is not in it. Absent from older servers.
+   */
+  names: z.record(z.string(), z.string()).optional(),
   can: z.object({
     create: z.boolean(),
     resolve: z.boolean(),

@@ -100,19 +100,20 @@ shorter. Beside the site, drag their edge to make them wider; your browser remem
 - Press **Comment** (or the C key), then click a spot, drag a box, or select some text in the page.
   Each pinned comment gets a numbered pin. Without comment mode, hold Alt (⌥) and click or drag, or
   just select text.
-- For a comment about the whole page, type in **Add a comment…** and choose **Note on this page**.
+- For a comment about the whole page, type in **Add a comment…** and choose **Note**. Post it with
+  the round send button beside it, or Enter; Shift+Enter starts a new line, and ✕ or Esc cancels.
   Page notes are listed at the top of their page, with a page icon instead of a number.
 - **This page** and **All pages** choose which comments you see; **All pages** groups them under
   each page's address. **Filter** shows open, resolved or all threads, only yours (threads you
   started or replied in) or only those that mention you, and sorts them by where they are on the page, newest first, or unread
   first. The eye button in the header hides the pins.
-- Each thread shows its author's avatar with the pin's number on it, and how long ago it was
-  written (point at the time for the date). Click a thread to open it: its replies and a
+- Each thread starts with its pin's number, then who wrote it and how long ago (point at the time
+  for the date). Click a thread to open it: its replies and a
   **Reply…** box appear. The check at its top right resolves it, or reopens it once resolved. The
   **⋯** menu copies a link to the thread, or deletes it. The check and **⋯** show when you point
   at the thread, open it or move to it with the keyboard.
 - To change what you wrote, choose **Edit** in its **⋯** menu, change the text, and press
-  **Save** (or Enter); Esc leaves it as it was. An edited comment says **edited**; point
+  the check button (or Enter); ✕ or Esc leaves it as it was. An edited comment says **edited**; point
   at it for when.
 - The smiley offers the reactions: beside the check and **⋯** on a comment with none, after its
   reactions on one with some. Click a reaction under a comment to add yours, or click it again to

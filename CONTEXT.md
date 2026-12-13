@@ -662,7 +662,7 @@ whether one is the caller's, who). Review mode shows them as pills under each co
 
 **Page note** — a thread with no pin (`anchor: null`): about a page as a whole rather than a
 spot on it. The comments panel lists a page's notes above its pins, with a page icon in place of a
-number, and the new-comment box offers **Note on this page** beside **Pin** (`isPageNote`,
+number, and the new-comment box offers **Note** beside **Pin** (`isPageNote`,
 `apps/web/src/lib/review.ts`). There are no notes on a whole site.
 
 **Review shell** — `/_fling/review.html`, a static page served on every sites host

@@ -169,7 +169,10 @@ describe('comments', () => {
     expect(after).toMatchObject({ id: thread.id, body: 'This box', anchor: moved })
     // A pin move is no edit of the text: the comment is not marked edited.
     expect(after).not.toHaveProperty('updatedAt')
-    expect((await list(env, bob.key)).comments[0].anchor).toEqual(moved)
+    const listed = (await list(env, bob.key)).comments.find(
+      (c: { id: string }) => c.id === thread.id
+    )
+    expect(listed.anchor).toEqual(moved)
 
     // The owner may delete Bob's thread, but not move his pin.
     const refused = await move(alice.key, thread.id, box)

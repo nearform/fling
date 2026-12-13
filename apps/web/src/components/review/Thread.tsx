@@ -7,7 +7,8 @@
  * Not selected, it shows its first comment and "N replies · last by X"; selected, every reply and
  * the reply box (only the selected thread has one). A resolved thread is one line until selected.
  * Clicking anywhere on it that isn't a control selects it. Edit turns a comment's text into a
- * field in place, until it is saved or cancelled.
+ * field in place, until it is saved or cancelled. Mentions (`@<email>`) show as chips, the
+ * reviewer's own highlighted; typing `@` in a reply or an edit suggests people (MentionField).
  */
 import {
   authorLabel,
@@ -18,6 +19,7 @@ import {
   type CommentThread,
   type FormDefinition,
   type FormsConfig,
+  mentionParts,
   peerColour,
   peerName,
 } from '@fling/shared'
@@ -40,6 +42,7 @@ import { isSendKey } from '../../lib/review-shortcuts'
 import { showToast } from '../../lib/toast'
 import { ConfirmModal } from '../ConfirmModal'
 import { ResponseView } from './Forms'
+import { MentionField } from './MentionField'
 import { Menu, MenuItem } from './Menu'
 
 /** The id of a thread's reply field, for the R shortcut. */
@@ -60,6 +63,7 @@ export function Thread({
   onSelect,
   onHover,
   config,
+  me,
 }: {
   name: string
   thread: CommentThread
@@ -75,6 +79,8 @@ export function Thread({
   onSelect: () => void
   onHover: (on: boolean) => void
   config: FormsConfig | null
+  /** the reviewer's address: mentions of them stand out */
+  me?: string | null
 }) {
   const { comment, replies } = thread
   const form = comment.response
@@ -90,7 +96,7 @@ export function Thread({
   }
   const editor = (c: Comment) =>
     editing === c.id ? (
-      <EditBox name={name} comment={c} onDone={() => setEditing(null)} />
+      <EditBox name={name} comment={c} me={me} onDone={() => setEditing(null)} />
     ) : undefined
   const resolved = comment.resolvedAt !== null
   const current = list.site.currentVersionId
@@ -222,6 +228,7 @@ export function Thread({
             clamp={!selected}
             quote={comment.anchor?.quote}
             editor={editor(comment)}
+            me={me}
           />
           {!selected && replies.length > 0 && lastReply && (
             <button type="button" className="review-replies-summary" onClick={onSelect}>
@@ -241,6 +248,7 @@ export function Thread({
                     current={current}
                     unread={unread.has(r.id)}
                     editor={editor(r)}
+                    me={me}
                     actions={
                       (r.canEdit || r.canDelete) && (
                         <Menu
@@ -283,7 +291,9 @@ export function Thread({
               ))}
             </ol>
           )}
-          {selected && list.can.create && <ReplyBox name={name} thread={comment} label={label} />}
+          {selected && list.can.create && (
+            <ReplyBox name={name} thread={comment} label={label} me={me} />
+          )}
         </>
       )}
       <ConfirmModal
@@ -307,7 +317,17 @@ export function Thread({
 }
 
 /** The selected thread's reply box: one line until it is focused or holds text. */
-function ReplyBox({ name, thread, label }: { name: string; thread: Comment; label: string }) {
+function ReplyBox({
+  name,
+  thread,
+  label,
+  me,
+}: {
+  name: string
+  thread: Comment
+  label: string
+  me?: string | null
+}) {
   const actions = useCommentActions(name)
   const [focused, setFocused] = useState(false)
   const [reply, setReply] = useState('')
@@ -332,12 +352,14 @@ function ReplyBox({ name, thread, label }: { name: string; thread: Comment; labe
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false)
       }}
     >
-      <textarea
+      <MentionField
+        site={name}
+        me={me}
         id={replyFieldId(thread.id)}
         rows={1}
         className="textarea textarea-sm review-textarea w-full"
         value={reply}
-        onChange={e => setReply(e.target.value)}
+        onValue={setReply}
         onKeyDown={e => {
           if (isSendKey({ ...e, isComposing: e.nativeEvent.isComposing })) {
             e.preventDefault()
@@ -378,10 +400,12 @@ function EditBox({
   name,
   comment,
   onDone,
+  me,
 }: {
   name: string
   comment: Comment
   onDone: () => void
+  me?: string | null
 }) {
   const actions = useCommentActions(name)
   const [text, setText] = useState(comment.body)
@@ -394,11 +418,13 @@ function EditBox({
   }
   return (
     <form className="review-reply review-edit" data-expanded onSubmit={save}>
-      <textarea
+      <MentionField
+        site={name}
+        me={me}
         rows={3}
         className="textarea textarea-sm review-textarea w-full"
         value={text}
-        onChange={e => setText(e.target.value)}
+        onValue={setText}
         onKeyDown={e => {
           if (isSendKey({ ...e, isComposing: e.nativeEvent.isComposing })) {
             e.preventDefault()
@@ -431,6 +457,30 @@ function EditBox({
         </button>
       </div>
     </form>
+  )
+}
+
+/** A comment's text, its mentions as chips; the reviewer's own stands out. */
+export function CommentText({ body, me }: { body: string; me?: string | null }) {
+  const own = me?.toLowerCase()
+  return (
+    <>
+      {mentionParts(body).map((part, i) =>
+        'mention' in part ? (
+          <span
+            // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one text, in order
+            key={i}
+            className="review-mention"
+            data-me={part.mention === own || undefined}
+            title={part.mention === own ? 'Mentions you' : part.mention}
+          >
+            @{peerName(part.mention)}
+          </span>
+        ) : (
+          part.text
+        )
+      )}
+    </>
   )
 }
 
@@ -471,6 +521,7 @@ export function CommentBody({
   clamp = false,
   quote,
   editor,
+  me,
 }: {
   comment: Comment
   /** the site's live version */
@@ -482,6 +533,8 @@ export function CommentBody({
   clamp?: boolean
   quote?: string
   editor?: ReactNode
+  /** the reviewer's address: a mention of them is highlighted */
+  me?: string | null
 }) {
   const outdated = comment.versionId !== null && comment.versionId !== current
   const edited = editedAt(comment)
@@ -521,7 +574,9 @@ export function CommentBody({
         (form && comment.response ? (
           <ResponseView form={form} data={comment.response.data} showTitle />
         ) : (
-          <p className={`review-text text-sm ${clamp ? 'is-clamped' : ''}`}>{comment.body}</p>
+          <p className={`review-text text-sm ${clamp ? 'is-clamped' : ''}`}>
+            <CommentText body={comment.body} me={me} />
+          </p>
         ))}
     </div>
   )

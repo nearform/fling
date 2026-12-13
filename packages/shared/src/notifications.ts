@@ -24,6 +24,7 @@ export const EVENT_KEYS = [
   'group.member_added',
   'comment.created',
   'comment.reply',
+  'comment.mention',
   'site.archive_due',
   'site.delete_due',
 ] as const
@@ -104,6 +105,15 @@ export const EVENT_CATALOGUE: readonly EventDefinition[] = [
     key: 'comment.reply',
     title: 'Someone replies in your thread',
     description: 'A reply is added to a thread you started or replied in.',
+    section: 'comments',
+    defaults: { email: 'on' },
+    coolDown: true,
+    capability: 'comments',
+  },
+  {
+    key: 'comment.mention',
+    title: 'Someone mentions you in a comment',
+    description: 'A comment or reply on a site you can see mentions you (@ and your address).',
     section: 'comments',
     defaults: { email: 'on' },
     coolDown: true,

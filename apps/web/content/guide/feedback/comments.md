@@ -28,6 +28,21 @@ can edit someone else's.
 A response to a form can't be edited; a form answered once per page is answered again instead.
 <!-- /requires -->
 
+## Mentioning someone
+
+Type **@** in a comment, a reply or an edit, and pick someone from the list: the site's owners and
+publishers, the people and teams it is shared with, and whoever has commented on it, as long as
+they can open the site now. Their address goes into the text, and they get an email. To mention
+someone not in the list, type @ and their full address.
+
+Only people who can open the site can be mentioned. A mention of anyone else stays plain text and
+tells them nothing; the box says so before you post (**can't see this site**), and so does the
+result afterwards. Editing a comment emails only the people it newly mentions. A comment mentions
+up to {{fact:mentions-max}} people.
+
+Mentions show as chips, and the ones of you stand out. **Filter** can show only the threads that
+mention you.
+
 ## In your assistant
 
 - "What feedback is there on `q3-report`?"
@@ -36,6 +51,8 @@ A response to a form can't be edited; a form answered once per page is answered 
 - "Reply to the thread about the chart on `q3-report`: the numbers are from March."
 
 - "Fix the typo in my comment on `q3-report`."
+- "Ask ana@example.com on `q3-report` whether the chart is right." (the assistant writes
+  `@ana@example.com` in the comment)
 
 The assistant reads comments and resolves the threads it has dealt with. It only posts, edits or
 deletes a comment when you ask, because comments are signed with your name.
@@ -48,6 +65,7 @@ fling comments q3-report --all               # with resolved ones too
 fling comments q3-report --path /docs/       # only one page
 fling comment q3-report "Typo in the title" --path /docs/
 fling comment q3-report "Fixed now" --reply <id>
+fling comment q3-report "@ana@example.com is this right?"   # mention someone
 fling comment q3-report "Typo in the subtitle" --edit <id>   # change your own comment
 fling resolve q3-report <id>                 # --reopen to open it again
 fling uncomment q3-report <id>               # delete a comment (asks first unless --yes)
@@ -68,8 +86,8 @@ shorter. Beside the site, drag their edge to make them wider; your browser remem
 - For a comment about the whole page, type in **Add a comment…** and choose **Note on this page**.
   Page notes are listed at the top of their page, with a page icon instead of a number.
 - **This page** and **All pages** choose which comments you see; **All pages** groups them under
-  each page's address. **Filter** shows open, resolved or all threads, or only yours (threads you
-  started or replied in), and sorts them by where they are on the page, newest first, or unread
+  each page's address. **Filter** shows open, resolved or all threads, only yours (threads you
+  started or replied in) or only those that mention you, and sorts them by where they are on the page, newest first, or unread
   first. The eye button in the header hides the pins.
 - Click a thread to open it: its replies and a **Reply…** box appear. The check at its top right
   resolves it, or reopens it once resolved. The **⋯** menu copies a link to the thread, or deletes
@@ -99,6 +117,8 @@ comments appear without reloading.
   owner to let you in.
 - **"the most a site can have"**: a site holds up to {{fact:comments-max}} comments. Delete some
   resolved ones first.
+- **"Not mentioned … can't see this site"**: that person can't open the site, so they weren't
+  told. Share the site with them first, then mention them again in a new comment or an edit.
 
 ## Good to know
 
@@ -106,8 +126,8 @@ comments appear without reloading.
   after you publish again.
 - A comment holds up to {{fact:comment-max-chars}} characters.
 <!-- requires: notifications -->
-- A site's owners hear about new threads, and everyone in a thread hears about replies. See
-  [Notifications](/guide/feedback/notifications).
+- A site's owners hear about new threads, everyone in a thread hears about replies, and the people
+  a comment mentions hear about it. See [Notifications](/guide/feedback/notifications).
 <!-- /requires -->
 <!-- requires: servers -->
 - On a site with a [site server](/guide/servers/visitors-and-limits#reviews), the review page says

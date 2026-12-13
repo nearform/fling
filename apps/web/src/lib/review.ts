@@ -7,7 +7,9 @@ import {
   type BridgePin,
   type Comment,
   type CommentThread,
+  mentionsIn,
   normalizeCommentPath,
+  type SitePerson,
 } from '@fling/shared'
 
 /** The app route of a site's review page. */
@@ -52,10 +54,14 @@ export type ThreadStatus = 'open' | 'resolved' | 'all'
 /** How the panel orders threads: as they sit on the page, newest first, or unread first. */
 export type ThreadSort = 'page' | 'newest' | 'unread'
 
-/** The Filter menu's choices. `mine` is the reviewer's email when only their threads show. */
+/**
+ * The Filter menu's choices. `mine` is the reviewer's email when only their threads show;
+ * `mentions` is it when only threads that mention them show.
+ */
 export interface ThreadFilter {
   status: ThreadStatus
   mine: string | null
+  mentions?: string | null
 }
 
 /**
@@ -73,12 +79,81 @@ export function involves(t: CommentThread, email: string): boolean {
   return by(t.comment) || t.replies.some(by)
 }
 
-/** Whether a thread passes the Filter menu's status and "Only mine". */
+/** Whether the thread's first comment or a reply mentions `email`. */
+export function mentions(t: CommentThread, email: string): boolean {
+  const target = email.toLowerCase()
+  return [t.comment, ...t.replies].some(c => !c.response && mentionsIn(c.body).includes(target))
+}
+
+/** Whether a thread passes the Filter menu's status, "Only mine" and "Mentions me". */
 export function threadMatches(t: CommentThread, filter: ThreadFilter): boolean {
   const resolved = t.comment.resolvedAt !== null
   if (filter.status === 'open' && resolved) return false
   if (filter.status === 'resolved' && !resolved) return false
+  if (filter.mentions && !mentions(t, filter.mentions)) return false
   return filter.mine === null || involves(t, filter.mine)
+}
+
+/**
+ * The mention being typed at the caret: an `@` at the start or after a space or bracket, and what
+ * follows it up to the caret (no space). `start` is where the `@` is. Null when there is none.
+ */
+export function mentionAt(text: string, caret: number): { start: number; query: string } | null {
+  const before = text.slice(0, caret)
+  const m = /(^|[\s(["'])@([^\s@]*(?:@[^\s@]*)?)$/.exec(before)
+  if (!m) return null
+  const start = caret - (m[2] as string).length - 1
+  return { start, query: m[2] as string }
+}
+
+/**
+ * The text with the mention being typed (from `start`, through the rest of its word) replaced by
+ * `@<email> `, and where the caret goes after it.
+ */
+export function insertMention(
+  text: string,
+  start: number,
+  caret: number,
+  email: string
+): { text: string; caret: number } {
+  const rest = text.slice(caret)
+  const tail = /^\S*/.exec(rest)?.[0].length ?? 0
+  const after = rest.slice(tail)
+  const inserted = `@${email}${after.startsWith(' ') ? '' : ' '}`
+  return {
+    text: `${text.slice(0, start)}${inserted}${after}`,
+    caret: start + inserted.length + (after.startsWith(' ') ? 1 : 0),
+  }
+}
+
+/** Suggestions shown at most. */
+export const MENTION_SUGGESTIONS_MAX = 6
+
+/**
+ * The people to suggest for what was typed after the `@`: those whose address or name starts with
+ * it (or has a word that does) first, then those that contain it; never `me`.
+ */
+export function suggestPeople(
+  people: readonly SitePerson[],
+  query: string,
+  me?: string | null
+): SitePerson[] {
+  const q = query.toLowerCase()
+  const rank = (p: SitePerson) => {
+    const email = p.email.toLowerCase()
+    const name = (p.name ?? '').toLowerCase()
+    if (email.startsWith(q) || name.startsWith(q) || name.split(/\s+/).some(w => w.startsWith(q))) {
+      return 0
+    }
+    return email.includes(q) || name.includes(q) ? 1 : 2
+  }
+  return people
+    .filter(p => p.email !== me)
+    .map(p => ({ p, r: rank(p) }))
+    .filter(x => x.r < 2)
+    .sort((a, b) => a.r - b.r)
+    .slice(0, MENTION_SUGGESTIONS_MAX)
+    .map(x => x.p)
 }
 
 /**

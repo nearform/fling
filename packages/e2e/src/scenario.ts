@@ -11,7 +11,7 @@
  *   version served follows → versions (who published) → rollback to v1 → open to
  *   members: anonymous redirect to sign-in, member view (with a site cookie) → share link (its answers send no Referer) → a new
  *   site with no `--access` (the instance's default; only you: the member is refused, the share
- *   link serves it; then open to members, the member sees it) → comments (owner and member, each editing only their own; anonymous refused) → forms (a site
+ *   link serves it; then open to members, the member sees it) → comments (owner and member, each editing only their own; the owner mentions the member, not an outsider; anonymous refused) → forms (a site
  *   deployed with fling.forms.json, which is not served; a page-kind response answered twice is one
  *   row, a bad one a 400, a comment-kind one a pinned thread; on an `own` form the member sees only
  *   their own responses and the owner everyone's; the CSV export; the config comes back with a pull
@@ -1401,6 +1401,41 @@ async function commentsStep(ctx: {
         "mail: a reply and two new threads → one email to the owner; a reply in the member's thread → one to the member; none to the actors"
       )
     }
+
+    // Mentions: the member is one of the site's people (they replied) and can see it, so the
+    // owner's mention reaches them; an address outside the email policy stays plain text.
+    const outsider = 'outsider@fling-e2e.invalid'
+    const people = await fetch(`${appOrigin}/api/sites/${name}/people`, {
+      headers: { accept: 'application/json', authorization: `Bearer ${opts.member.apiKey}` },
+    })
+    check(people.status === 200, `member lists who to mention: ${people.status}`)
+    const suggested = ((await people.json()) as { people: { email: string }[] }).people.map(
+      p => p.email
+    )
+    check(
+      suggested.includes(opts.member.email) &&
+        suggested.includes(opts.session.email) &&
+        !suggested.includes(outsider),
+      `people to mention: ${JSON.stringify(suggested)}`
+    )
+    const mentioning = await call(opts.session, 'POST', '', {
+      body: `@${opts.member.email} can you check the footer? (cc @${outsider})`,
+      path: '/docs/',
+    })
+    check(mentioning.status === 201, `owner mentions the member: ${mentioning.status}`)
+    const mention = (await mentioning.json()) as CommentJson & { mentionsIgnored?: string[] }
+    check(
+      JSON.stringify(mention.mentionsIgnored) === JSON.stringify([outsider]),
+      `mentionsIgnored: ${JSON.stringify(mention.mentionsIgnored)}`
+    )
+    if (mail) {
+      oneEmail(await mail.take(opts.member), ['comment.mention'], ctx.instance, 'mentioned member')
+    }
+    const unmentioned = await call(opts.session, 'DELETE', `/${mention.id}`)
+    check(unmentioned.status === 204, `deleting the mention: ${unmentioned.status}`)
+    step(
+      `mentions: the member is suggested and${mail ? ' emailed' : ''} when mentioned; an outsider is ignored`
+    )
   } else {
     step('anonymous: 401 (no second user, so no member checks)')
   }

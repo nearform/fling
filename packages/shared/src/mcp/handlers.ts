@@ -44,6 +44,7 @@ import {
   instanceSitesPattern,
   instanceSiteUrl,
   type McpTools,
+  mentionsIgnoredNote,
   NOT_READY_NOTE,
   needsAudience,
   normalizePathFolder,
@@ -698,7 +699,7 @@ export const mcpHandlers: { [K in SharedTool]: McpHandler<ToolInput<K>> } = {
       const review = reviewUrl(appOf(ctx), args.name)
       const what = comment.parentId ? `Replied to thread ${comment.parentId}` : 'Comment added'
       return {
-        summary: `${what} on ${args.name} (${comment.path}, id ${comment.id}). Review page: ${review}`,
+        summary: `${what} on ${args.name} (${comment.path}, id ${comment.id}).${mentionsIgnoredNote(comment)} Review page: ${review}`,
         data: { ...comment, reviewUrl: review },
       }
     },
@@ -710,7 +711,7 @@ export const mcpHandlers: { [K in SharedTool]: McpHandler<ToolInput<K>> } = {
       const comment = await ops.editComment(args.name, args.id, args.body)
       const review = reviewUrl(appOf(ctx), args.name)
       return {
-        summary: `Comment ${comment.id} on ${args.name} edited. Review page: ${review}`,
+        summary: `Comment ${comment.id} on ${args.name} edited.${mentionsIgnoredNote(comment)} Review page: ${review}`,
         data: { ...comment, reviewUrl: review },
       }
     },

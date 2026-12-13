@@ -6,7 +6,12 @@
  */
 import { ARCHIVE_PREVIEW_DAYS } from './archive-policy.ts'
 import { AUDIENCE_EMAILS_MAX, AUDIENCE_GROUPS_MAX } from './audience.ts'
-import { COMMENT_MAX_CHARS, COMMENTS_PER_SITE_MAX, RESPONSES_PER_SITE_MAX } from './comments.ts'
+import {
+  COMMENT_MAX_CHARS,
+  COMMENTS_PER_SITE_MAX,
+  MENTIONS_MAX,
+  RESPONSES_PER_SITE_MAX,
+} from './comments.ts'
 import { CLI_PACKAGE, REPO_SLUG, REPO_URL, WHY_SITE_NAME } from './distribution.ts'
 import { FORMS_MAX } from './forms.ts'
 import { GROUP_MEMBERS_MAX } from './groups.ts'
@@ -94,6 +99,7 @@ export const GUIDE_FACTS: Readonly<Record<string, string>> = {
   'publisher-emails-max': count(PUBLISHER_EMAILS_MAX),
   'comments-max': count(COMMENTS_PER_SITE_MAX),
   'comment-max-chars': count(COMMENT_MAX_CHARS),
+  'mentions-max': count(MENTIONS_MAX),
   'forms-max': count(FORMS_MAX),
   'responses-max': count(RESPONSES_PER_SITE_MAX),
   'cli-package': CLI_PACKAGE,

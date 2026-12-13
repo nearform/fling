@@ -7,9 +7,12 @@ import {
   editedAt,
   frameUrl,
   groupByPage,
+  insertMention,
   involves,
   linkHost,
   listedIds,
+  mentionAt,
+  mentions,
   nearestSnap,
   openCountsByPath,
   openThreadCount,
@@ -24,6 +27,7 @@ import {
   sortThreads,
   stepSnap,
   stepThread,
+  suggestPeople,
   type ThreadStatus,
   targetString,
   threadLink,
@@ -227,6 +231,53 @@ describe('the comments panel', () => {
     expect(
       [mine, repliedIn, others].filter(t => threadMatches(t, filter)).map(t => t.comment.id)
     ).toEqual(['a', 'b'])
+  })
+
+  it('keeps "Mentions me" to threads whose comment or a reply mentions the reviewer', () => {
+    const named = thread(comment('a', { body: 'Ask @Me@Example.test' }))
+    const inReply = thread(comment('b'), [
+      comment('r', { parentId: 'b', body: '@me@example.test thoughts?' }),
+    ])
+    const bare = thread(comment('c', { body: 'me@example.test wrote this' }))
+    expect(mentions(inReply, 'me@example.test')).toBe(true)
+    const filter = { status: 'all' as const, mine: null, mentions: 'me@example.test' }
+    expect(
+      [named, inReply, bare].filter(t => threadMatches(t, filter)).map(t => t.comment.id)
+    ).toEqual(['a', 'b'])
+  })
+
+  it('finds the mention being typed at the caret', () => {
+    expect(mentionAt('Hi @an', 6)).toEqual({ start: 3, query: 'an' })
+    expect(mentionAt('@', 1)).toEqual({ start: 0, query: '' })
+    expect(mentionAt('(@ana@exa', 9)).toEqual({ start: 1, query: 'ana@exa' })
+    expect(mentionAt('mail ana@x', 10)).toBeNull()
+    expect(mentionAt('@ana now', 8)).toBeNull()
+  })
+
+  it('puts the chosen address in place of what was typed, with a space after', () => {
+    expect(insertMention('Hi @an', 3, 6, 'ana@example.test')).toEqual({
+      text: 'Hi @ana@example.test ',
+      caret: 21,
+    })
+    // The rest of the word goes; the text after it stays.
+    expect(insertMention('Hi @anx please', 3, 6, 'ana@example.test')).toEqual({
+      text: 'Hi @ana@example.test please',
+      caret: 21,
+    })
+  })
+
+  it('suggests people by the start of their address or name, then anywhere, never me', () => {
+    const people = [
+      { email: 'bob@example.test', name: 'Bob Anders' },
+      { email: 'ana@example.test', name: null },
+      { email: 'me@example.test', name: 'Me' },
+      { email: 'zoe@example.test', name: 'Zoe' },
+      { email: 'jo.ana@example.test', name: null },
+    ]
+    const emails = (q: string) => suggestPeople(people, q, 'me@example.test').map(p => p.email)
+    expect(emails('an')).toEqual(['bob@example.test', 'ana@example.test', 'jo.ana@example.test'])
+    expect(emails('')).toHaveLength(4)
+    expect(emails('nobody')).toEqual([])
   })
 
   it('sorts by page order (notes first, then down the page), newest, or unread first', () => {

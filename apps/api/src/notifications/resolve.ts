@@ -6,7 +6,8 @@
  *   this channel (`effectivePreference`);
  * - policy still lets the recipient, as a user with their memberships loaded (a guest as one), see what the email
  *   is about: `site.view` for shares, the role itself for a new owner or publisher (owners change
- *   the owners, publishers deploy and are no owner), `comment.read` for comments, and the group still holds them
+ *   the owners, publishers deploy and are no owner), `comment.read` for comments (and, for a
+ *   mention, that the comment still mentions them), and the group still holds them
  *   for group events; for the archive policy's warnings, that they still own the site and the
  *   warning still holds (the site's `policyWarning`: nothing has happened since, and nobody kept
  *   it). A site that is gone or archived (but for a warning of its delete), a narrowed audience, a
@@ -20,6 +21,7 @@ import {
   type ChannelId,
   effectivePreference,
   eventDefinition,
+  mentionsIn,
   type NotificationPreferences,
   reviewUrl,
 } from '@fling/shared'
@@ -186,19 +188,22 @@ export class Resolver {
         return { ...base, key: item.key, details } as AnyDeliveryItem
       }
       case 'comment.created':
-      case 'comment.reply': {
+      case 'comment.reply':
+      case 'comment.mention': {
         const site = await this.site(item.siteId, data.siteName)
         if (!site || !can(this.recipient, 'comment.read', site)) return null
-        const comment = await this.comment(site, data)
+        const comment = await this.comment(site, data, item.key === 'comment.mention')
         if (!comment) return null
         return { ...base, key: item.key, details: { site: this.siteView(site), comment } }
       }
     }
   }
 
+  /** The comment the item is about; null when it is gone, or (`mention`) no longer mentions them. */
   private async comment(
     site: SiteRecord,
-    data: Record<string, unknown>
+    data: Record<string, unknown>,
+    mention = false
   ): Promise<CommentView | null> {
     const { commentId, threadId } = data
     if (typeof commentId !== 'string' || typeof threadId !== 'string') return null
@@ -207,6 +212,7 @@ export class Resolver {
       threadId === commentId ? null : this.deps.store.getComment(site.id, threadId),
     ])
     if (!comment || (threadId !== commentId && !thread)) return null
+    if (mention && !mentionsIn(comment.body).includes(this.email)) return null
     const guest = comment.author.kind !== 'user'
     const url = `${reviewUrl(this.deps.config.appOrigin, site.name, comment.path)}${comment.path === '/' ? '?' : '&'}thread=${encodeURIComponent(threadId)}`
     return {

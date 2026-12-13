@@ -23,6 +23,7 @@ import {
   type CommentList,
   type CommentThread,
   commentThreads,
+  MENTIONS_MAX,
   reviewUrl,
 } from './comments.ts'
 import {
@@ -1356,10 +1357,16 @@ export function mcpToolsFor(w: McpWording) {
       description:
         `Comment on a page of a site (shown on its review page, ${w.reviewPattern}), or reply to a thread ` +
         "(`replyTo`: a thread id from fling_comments_list). Comments are signed with the user's name, so only " +
-        'write one the user asked for.',
+        'write one the user asked for. To mention someone, write @ and their email in the text ' +
+        `(\`@ana@example.com\`, at most ${MENTIONS_MAX}): they are emailed if they can see the site; the result ` +
+        "names any who can't, and those stay plain text.",
       inputSchema: {
         name: siteName,
-        body: z.string().min(1).max(COMMENT_MAX_CHARS).describe('The comment (plain text)'),
+        body: z
+          .string()
+          .min(1)
+          .max(COMMENT_MAX_CHARS)
+          .describe('The comment (plain text; @ and an email mentions that person)'),
         path: commentPath
           .optional()
           .describe('The page it is about (default "/"); ignored for a reply'),
@@ -1374,7 +1381,8 @@ export function mcpToolsFor(w: McpWording) {
       description:
         'Change the text of a comment the user wrote (a thread or a reply; ids from fling_comments_list). Only ' +
         'its author can edit a comment, and never a response to a form (a form answered once per page is ' +
-        'answered again instead). The comment is marked edited. Only edit one the user asked you to.',
+        'answered again instead). The comment is marked edited. Only edit one the user asked you to. ' +
+        'People it newly mentions (@ and their email) who can see the site are emailed.',
       inputSchema: {
         name: siteName,
         id: commentId.describe('The comment id'),

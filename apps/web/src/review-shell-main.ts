@@ -463,7 +463,9 @@ function scheduleDraw() {
 function place(el: HTMLElement, x: number, y: number, view: Viewport) {
   const off = x < -32 || y < -32 || x > view.width + 32 || y > view.height + 32
   el.hidden = off
-  el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`
+  // Left and top, not a transform: a hovered pin's `scale` would multiply a transform's offset.
+  el.style.left = `${Math.round(x)}px`
+  el.style.top = `${Math.round(y)}px`
 }
 
 /** Outline a pin's area (a drawn box, or one box per line of quoted text); none: remove it. */

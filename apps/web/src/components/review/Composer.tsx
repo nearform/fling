@@ -17,6 +17,7 @@ import { useCommentActions } from '../../hooks/queries'
 import { useLocalStoragePreference } from '../../hooks/useLocalStoragePreference'
 import { ApiError } from '../../lib/api'
 import { commentTypeKey, composerFormId } from '../../lib/review'
+import { isSendKey } from '../../lib/review-shortcuts'
 import { LazyResponseForm } from './Forms'
 
 export function Composer({
@@ -228,7 +229,10 @@ export function Composer({
             value={body}
             onChange={e => setBody(e.target.value)}
             onKeyDown={e => {
-              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit(e)
+              if (isSendKey({ ...e, isComposing: e.nativeEvent.isComposing })) {
+                e.preventDefault()
+                submit(e)
+              }
               if (e.key === 'Escape' && !body.trim()) {
                 e.stopPropagation()
                 cancel()

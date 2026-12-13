@@ -32,6 +32,7 @@ import { useCommentActions } from '../../hooks/queries'
 import { copyText } from '../../lib/clipboard'
 import { fullDate, shortVersion, timeAgo } from '../../lib/format'
 import { initials } from '../../lib/live'
+import { isSendKey } from '../../lib/review-shortcuts'
 import { showToast } from '../../lib/toast'
 import { ConfirmModal } from '../ConfirmModal'
 import { ResponseView } from './Forms'
@@ -296,7 +297,10 @@ function ReplyBox({ name, thread, label }: { name: string; thread: Comment; labe
         value={reply}
         onChange={e => setReply(e.target.value)}
         onKeyDown={e => {
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send(e)
+          if (isSendKey({ ...e, isComposing: e.nativeEvent.isComposing })) {
+            e.preventDefault()
+            send(e)
+          }
           if (e.key === 'Escape' && !reply.trim()) {
             e.stopPropagation()
             cancel(e.currentTarget)

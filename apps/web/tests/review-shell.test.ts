@@ -8,6 +8,7 @@ import {
   framedPath,
   leavesSite,
   locateQuote,
+  offscreenPins,
   resolveAnchor,
   type SelectorNode,
 } from '../src/lib/review-shell'
@@ -263,5 +264,29 @@ describe('countsView', () => {
   it('counts nothing for a page without the beacon (uncounted version, 404 page, a file)', () => {
     expect(countsView(false, [])).toBe(false)
     expect(countsView(false, [{ textContent: 'console.log(1)' }])).toBe(false)
+  })
+})
+
+describe('offscreenPins', () => {
+  it('counts the pins above and below the viewport, and finds the nearest each way', () => {
+    const off = offscreenPins(
+      [
+        { id: 'far-up', y: -900, inDocument: true },
+        { id: 'up', y: -20, inDocument: true },
+        { id: 'here', y: 300, inDocument: true },
+        { id: 'down', y: 820, inDocument: true },
+        { id: 'far-down', y: 2000, inDocument: true },
+        { id: 'viewport', y: -50, inDocument: false },
+      ],
+      800
+    )
+    expect(off).toEqual({
+      above: { count: 2, nearest: 'up' },
+      below: { count: 2, nearest: 'down' },
+    })
+    expect(offscreenPins([], 800)).toEqual({
+      above: { count: 0, nearest: null },
+      below: { count: 0, nearest: null },
+    })
   })
 })

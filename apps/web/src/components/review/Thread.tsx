@@ -1,0 +1,408 @@
+/**
+ * A thread in the comments panel, as a row between dividers. Its head row carries the pin's
+ * number (a page icon for a page note), the author's avatar, name and time, "Outdated" when it was
+ * written on another version than the live one, a dot while something in it is unread, the
+ * resolve check and a ⋯ menu.
+ *
+ * Not selected, it shows its first comment and "N replies · last by X"; selected, every reply and
+ * the reply box (only the selected thread has one). A resolved thread is one line until selected.
+ * Clicking anywhere on it that isn't a control selects it.
+ */
+import {
+  authorLabel,
+  type Comment,
+  type CommentAuthor,
+  type CommentList,
+  type CommentThread,
+  type FormDefinition,
+  type FormsConfig,
+  peerColour,
+  peerName,
+} from '@fling/shared'
+import {
+  CheckIcon,
+  DocumentTextIcon,
+  EllipsisHorizontalIcon,
+  LinkIcon,
+  TrashIcon,
+} from '@heroicons/react/24/outline'
+import { CheckCircleIcon } from '@heroicons/react/24/solid'
+import { type ReactNode, useState } from 'react'
+import { useCommentActions } from '../../hooks/queries'
+import { copyText } from '../../lib/clipboard'
+import { fullDate, shortVersion, timeAgo } from '../../lib/format'
+import { initials } from '../../lib/live'
+import { showToast } from '../../lib/toast'
+import { ConfirmModal } from '../ConfirmModal'
+import { ResponseView } from './Forms'
+import { Menu, MenuItem } from './Menu'
+
+/** The id of a thread's reply field, for the R shortcut. */
+export const replyFieldId = (threadId: string) => `reply-${threadId}`
+
+/** Clicks on these act for themselves, not to select the thread. */
+const CONTROLS = 'a, button, input, textarea, select, label, form, [role="dialog"], .review-menu'
+
+export function Thread({
+  name,
+  thread,
+  number,
+  list,
+  selected,
+  hovered,
+  unread,
+  link,
+  onSelect,
+  onHover,
+  config,
+}: {
+  name: string
+  thread: CommentThread
+  /** the pin's number; null for a page note */
+  number: number | null
+  list: CommentList
+  selected: boolean
+  hovered: boolean
+  /** the unread comments' ids */
+  unread: ReadonlySet<string>
+  /** a link to this thread on the review page */
+  link: string
+  onSelect: () => void
+  onHover: (on: boolean) => void
+  config: FormsConfig | null
+}) {
+  const { comment, replies } = thread
+  const form = comment.response
+    ? (config?.forms.find(f => f.id === comment.response?.formId) ?? null)
+    : null
+  const actions = useCommentActions(name)
+  const [deleting, setDeleting] = useState<Comment | null>(null)
+  const resolved = comment.resolvedAt !== null
+  const current = list.site.currentVersionId
+  const label = number === null ? 'page note' : `thread ${number}`
+
+  const lead = (
+    <button
+      type="button"
+      className={number === null ? 'review-number review-note-icon' : 'review-number'}
+      aria-pressed={selected}
+      title={number === null ? 'A note on this page: select it' : 'Show its pin'}
+      onClick={onSelect}
+    >
+      {number === null ? (
+        <>
+          <DocumentTextIcon className="h-3.5 w-3.5" aria-hidden />
+          <span className="sr-only">Page note</span>
+        </>
+      ) : (
+        <>
+          <span className="sr-only">Thread </span>
+          {number}
+        </>
+      )}
+    </button>
+  )
+  const threadActions = (
+    <>
+      {list.can.resolve && (
+        <button
+          type="button"
+          className={`btn btn-ghost btn-xs btn-square review-resolve ${resolved ? 'is-resolved' : ''}`}
+          aria-label={resolved ? `Reopen ${label}` : `Resolve ${label}`}
+          title={resolved ? 'Reopen (E)' : 'Resolve (E)'}
+          disabled={actions.resolve.isPending}
+          onClick={() => actions.resolve.mutate({ id: comment.id, resolved: !resolved })}
+        >
+          {resolved ? (
+            <CheckCircleIcon className="h-4 w-4" aria-hidden />
+          ) : (
+            <CheckIcon className="h-4 w-4" aria-hidden />
+          )}
+        </button>
+      )}
+      <Menu
+        label={`More for ${label}`}
+        buttonClassName="btn btn-ghost btn-xs btn-square"
+        button={<EllipsisHorizontalIcon className="h-4 w-4" aria-hidden />}
+      >
+        {close => (
+          <>
+            <MenuItem
+              icon={<LinkIcon className="h-4 w-4" aria-hidden />}
+              onClick={() => {
+                close()
+                copyText(link).then(
+                  () => showToast('Link to the thread copied'),
+                  () => showToast('Could not copy the link', 'error')
+                )
+              }}
+            >
+              Copy link to thread
+            </MenuItem>
+            {comment.canDelete && (
+              <MenuItem
+                danger
+                icon={<TrashIcon className="h-4 w-4" aria-hidden />}
+                onClick={() => {
+                  close()
+                  setDeleting(comment)
+                }}
+              >
+                Delete thread
+              </MenuItem>
+            )}
+          </>
+        )}
+      </Menu>
+    </>
+  )
+
+  const lastReply = replies[replies.length - 1]
+  const collapsedResolved = resolved && !selected
+
+  return (
+    <li
+      id={`thread-${comment.id}`}
+      className="review-thread"
+      data-selected={selected || undefined}
+      data-hovered={hovered || undefined}
+      data-resolved={resolved || undefined}
+      onMouseEnter={() => onHover(true)}
+      onMouseLeave={() => onHover(false)}
+      onClick={e => {
+        if (!selected && !(e.target as Element).closest(CONTROLS)) onSelect()
+      }}
+    >
+      {collapsedResolved ? (
+        <div className="review-comment-head">
+          {lead}
+          <AuthorAvatar author={comment.author} />
+          <span className="min-w-0 flex-1 truncate text-sm text-secondary">
+            <span className="sr-only">Resolved: </span>
+            {comment.anchor?.quote ? `“${comment.anchor.quote}” ` : ''}
+            {comment.body}
+          </span>
+          <span className="review-comment-actions">{threadActions}</span>
+        </div>
+      ) : (
+        <>
+          <CommentBody
+            comment={comment}
+            current={current}
+            unread={unread.has(comment.id)}
+            form={form}
+            lead={lead}
+            actions={threadActions}
+            clamp={!selected}
+            quote={comment.anchor?.quote}
+          />
+          {!selected && replies.length > 0 && lastReply && (
+            <button type="button" className="review-replies-summary" onClick={onSelect}>
+              {replies.length} {replies.length === 1 ? 'reply' : 'replies'} · last by{' '}
+              {authorName(lastReply.author)}
+              {replies.some(r => unread.has(r.id)) && (
+                <span className="review-unread-dot" role="img" aria-label="unread" />
+              )}
+            </button>
+          )}
+          {selected && replies.length > 0 && (
+            <ol className="review-replies">
+              {replies.map(r => (
+                <li key={r.id}>
+                  <CommentBody
+                    comment={r}
+                    current={current}
+                    unread={unread.has(r.id)}
+                    actions={
+                      r.canDelete && (
+                        <Menu
+                          label="More for this reply"
+                          buttonClassName="btn btn-ghost btn-xs btn-square"
+                          button={<EllipsisHorizontalIcon className="h-4 w-4" aria-hidden />}
+                        >
+                          {close => (
+                            <MenuItem
+                              danger
+                              icon={<TrashIcon className="h-4 w-4" aria-hidden />}
+                              onClick={() => {
+                                close()
+                                setDeleting(r)
+                              }}
+                            >
+                              Delete reply
+                            </MenuItem>
+                          )}
+                        </Menu>
+                      )
+                    }
+                  />
+                </li>
+              ))}
+            </ol>
+          )}
+          {selected && list.can.create && <ReplyBox name={name} thread={comment} label={label} />}
+        </>
+      )}
+      <ConfirmModal
+        isOpen={deleting !== null}
+        title={deleting?.parentId === null ? 'Delete this thread?' : 'Delete this reply?'}
+        message={
+          deleting?.parentId === null && replies.length > 0
+            ? `Its ${replies.length} ${replies.length === 1 ? 'reply goes' : 'replies go'} too. This cannot be undone.`
+            : 'This cannot be undone.'
+        }
+        confirmText="Delete"
+        confirmButtonClass="btn-error"
+        isLoading={actions.remove.isPending}
+        onCancel={() => setDeleting(null)}
+        onConfirm={() =>
+          deleting && actions.remove.mutate(deleting.id, { onSettled: () => setDeleting(null) })
+        }
+      />
+    </li>
+  )
+}
+
+/** The selected thread's reply box: one line until it is focused or holds text. */
+function ReplyBox({ name, thread, label }: { name: string; thread: Comment; label: string }) {
+  const actions = useCommentActions(name)
+  const [focused, setFocused] = useState(false)
+  const [reply, setReply] = useState('')
+  const open = focused || reply.trim() !== ''
+  const cancel = (field?: HTMLTextAreaElement | null) => {
+    setReply('')
+    setFocused(false)
+    field?.blur()
+  }
+  const send = (e: { preventDefault(): void }) => {
+    e.preventDefault()
+    if (!reply.trim()) return
+    actions.add.mutate({ body: reply, parentId: thread.id }, { onSuccess: () => setReply('') })
+  }
+  return (
+    <form
+      className="review-reply"
+      data-expanded={open || undefined}
+      onSubmit={send}
+      onFocus={() => setFocused(true)}
+      onBlur={e => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false)
+      }}
+    >
+      <textarea
+        id={replyFieldId(thread.id)}
+        rows={1}
+        className="textarea textarea-sm review-textarea w-full"
+        value={reply}
+        onChange={e => setReply(e.target.value)}
+        onKeyDown={e => {
+          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send(e)
+          if (e.key === 'Escape' && !reply.trim()) {
+            e.stopPropagation()
+            cancel(e.currentTarget)
+          }
+        }}
+        aria-label={`Reply to ${label}`}
+        placeholder="Reply…"
+        maxLength={4000}
+      />
+      {open && (
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn btn-ghost btn-xs" onClick={() => cancel()}>
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className="btn btn-primary btn-xs"
+            disabled={!reply.trim() || actions.add.isPending}
+          >
+            Reply
+          </button>
+        </div>
+      )}
+    </form>
+  )
+}
+
+/** How an author is named in the panel: their profile-style name, or a guest's name. */
+const authorName = (author: CommentAuthor) =>
+  author.kind === 'user' ? peerName(author.email) : `${author.name} (guest)`
+
+/** A comment's author as a circle: their initials in their presence colour. */
+export function AuthorAvatar({ author }: { author: CommentAuthor }) {
+  const key = author.kind === 'user' ? author.email : author.name
+  const label = authorLabel(author)
+  return (
+    <span
+      role="img"
+      aria-label={label}
+      title={label}
+      className="review-avatar review-avatar-sm"
+      style={{ backgroundColor: peerColour(key) }}
+    >
+      {initials(author.kind === 'user' ? peerName(author.email) : author.name)}
+    </span>
+  )
+}
+
+/**
+ * A comment: its head row (an optional lead, the avatar, the author, the time, "Outdated", the
+ * unread dot and its actions) over its text, or its answers when it is a response to a known form
+ * (`form`). `clamp` cuts long text to a few lines.
+ */
+export function CommentBody({
+  comment,
+  current,
+  unread,
+  form = null,
+  lead,
+  actions,
+  clamp = false,
+  quote,
+}: {
+  comment: Comment
+  /** the site's live version */
+  current: string | null
+  unread: boolean
+  form?: FormDefinition | null
+  lead?: ReactNode
+  actions?: ReactNode
+  clamp?: boolean
+  quote?: string
+}) {
+  const outdated = comment.versionId !== null && comment.versionId !== current
+  return (
+    <div className="review-comment">
+      <div className="review-comment-head">
+        {lead}
+        <AuthorAvatar author={comment.author} />
+        <span className="review-author" title={authorLabel(comment.author)}>
+          {authorName(comment.author)}
+        </span>
+        <time
+          className="shrink-0 text-xs text-muted"
+          dateTime={comment.createdAt}
+          title={fullDate(comment.createdAt)}
+        >
+          {timeAgo(comment.createdAt)}
+        </time>
+        {outdated && (
+          <span
+            className="review-chip"
+            title={`Written on version ${shortVersion(comment.versionId)}; the site has changed since`}
+          >
+            Outdated
+          </span>
+        )}
+        {unread && <span className="review-unread-dot" role="img" aria-label="unread" />}
+        {actions && <span className="review-comment-actions">{actions}</span>}
+      </div>
+      {quote && <blockquote className="review-quote text-sm text-secondary">{quote}</blockquote>}
+      {form && comment.response ? (
+        <ResponseView form={form} data={comment.response.data} showTitle />
+      ) : (
+        <p className={`review-text text-sm ${clamp ? 'is-clamped' : ''}`}>{comment.body}</p>
+      )}
+    </div>
+  )
+}

@@ -75,6 +75,41 @@ body {
 .pin.resolved {
   opacity: 0.55;
 }
+/* The pointer is over the pin, or over its thread in the panel. */
+.pin:hover,
+.pin.hovered {
+  scale: 1.15;
+  z-index: 2;
+  opacity: 1;
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--pin-selected) 60%, transparent),
+    0 1px 4px rgb(0 0 0 / 0.4);
+}
+
+/* Pins scrolled out of view: a count at the top or bottom edge, centred; a click goes to the
+   nearest one. */
+.edge {
+  position: absolute;
+  inset-inline: 0;
+  margin-inline: auto;
+  inline-size: max-content;
+  padding: 0.25rem 0.625rem;
+  border: 2px solid #fff;
+  border-radius: 999px;
+  background: var(--pin);
+  color: var(--pin-ink);
+  font: 600 0.75rem/1 system-ui, sans-serif;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.4);
+  cursor: pointer;
+  pointer-events: auto;
+  z-index: 3;
+}
+.edge.above {
+  inset-block-start: 0.5rem;
+}
+.edge.below {
+  inset-block-end: 0.5rem;
+}
 
 /* The selected pin's area: the box drawn for it, or a highlight per line of the text it quotes. */
 .area i,
@@ -183,6 +218,11 @@ body {
   }
   .pin.pulse {
     animation: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pin {
+    transition: scale 120ms ease-out;
   }
 }
 @keyframes cursor-appear {

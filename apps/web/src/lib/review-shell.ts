@@ -254,3 +254,37 @@ export const countsView = (
   preview: boolean,
   scripts: ArrayLike<{ textContent: string | null }>
 ): boolean => !preview && carriesViewBeacon(scripts)
+
+/** The pins above and below the frame's viewport: how many, and the nearest one each way. */
+export interface Offscreen {
+  above: { count: number; nearest: string | null }
+  below: { count: number; nearest: string | null }
+}
+
+/**
+ * Which pins are out of view above or below a viewport `height` px tall, from where each resolves
+ * now (`y`, viewport px). Only points in the document count: one placed by viewport percentages
+ * is always in view.
+ */
+export function offscreenPins(
+  points: readonly { id: string; y: number; inDocument: boolean }[],
+  height: number
+): Offscreen {
+  const out: Offscreen = {
+    above: { count: 0, nearest: null },
+    below: { count: 0, nearest: null },
+  }
+  let up = Number.NEGATIVE_INFINITY
+  let down = Number.POSITIVE_INFINITY
+  for (const p of points) {
+    if (!p.inDocument) continue
+    if (p.y < 0) {
+      out.above.count++
+      if (p.y > up) [up, out.above.nearest] = [p.y, p.id]
+    } else if (p.y > height) {
+      out.below.count++
+      if (p.y < down) [down, out.below.nearest] = [p.y, p.id]
+    }
+  }
+  return out
+}

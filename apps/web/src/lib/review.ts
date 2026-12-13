@@ -6,6 +6,7 @@
 import {
   type BridgePin,
   type Comment,
+  type CommentAnchor,
   type CommentList,
   type CommentReaction,
   type CommentThread,
@@ -75,6 +76,11 @@ export interface ThreadFilter {
  * it was answered again, which is no edit.
  */
 export const editedAt = (c: Comment): string | null => (c.response ? null : (c.updatedAt ?? null))
+
+/** The list with comment `id`'s pin at `anchor`: what the page shows before the server answers. */
+export function withPinAt(list: CommentList, id: string, anchor: CommentAnchor): CommentList {
+  return { ...list, comments: list.comments.map(c => (c.id === id ? { ...c, anchor } : c)) }
+}
 
 /**
  * The list with `me`'s reaction `emoji` on comment `id` added (`on`) or taken back, as the server
@@ -341,12 +347,14 @@ export function pinNumbers(threads: readonly CommentThread[]): Map<string, numbe
 /**
  * The pins the shell draws on the page the frame is on: threads with an anchor on that path and
  * hash route (an anchor without a hash is on the page's plain view) that pass the filter,
- * numbered as in the panel.
+ * numbered as in the panel. The selected thread's pin is adjustable when the reviewer may edit
+ * the thread and it is a spot or a box, not quoted text (and `adjust` isn't false: the new
+ * comment's pin is being adjusted instead).
  */
 export function pinsFor(
   threads: readonly CommentThread[],
   at: FrameLocation,
-  opts: { filter: ThreadFilter; selectedId: string | null }
+  opts: { filter: ThreadFilter; selectedId: string | null; adjust?: boolean }
 ): BridgePin[] {
   const numbers = pinNumbers(threads)
   const pins: BridgePin[] = []
@@ -354,12 +362,16 @@ export function pinsFor(
     const { anchor, path, resolvedAt, id } = t.comment
     if (!anchor || path !== at.path || (anchor.hash ?? '') !== at.hash) continue
     if (!threadMatches(t, opts.filter)) continue
+    const selected = id === opts.selectedId
+    const adjustable =
+      selected && opts.adjust !== false && t.comment.canEdit === true && !anchor.quote
     pins.push({
       id,
       n: numbers.get(id) ?? 1,
       anchor,
-      selected: id === opts.selectedId,
+      selected,
       resolved: resolvedAt !== null,
+      ...(adjustable ? { adjustable } : {}),
     })
   }
   return pins

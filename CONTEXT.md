@@ -673,7 +673,11 @@ site (an other-origin link or form is stopped and the review page offers to open
 tab), turns a click (a spot) or a drag (a box) into an anchor in comment mode or with Alt held, reports text the
 reviewer selects as an anchor with its quote (the review page pins the new comment to it unless a
 pin was placed), draws pins (the selected one with its area, the hovered one raised), counts the
-pins out of view at the top and bottom edges, and draws other reviewers' pointers. It forwards
+pins out of view at the top and bottom edges, and draws other reviewers' pointers. The one pin
+the review page marks **adjustable** (the new comment's, or a selected thread of the reviewer's
+own, never one on quoted text) can be dragged, resized by its box's corner handles or moved with
+the arrow keys; the shell makes its anchor afresh where it lands and reports it (`pinAdjusted`),
+and for a posted thread the page saves it (`PATCH …/comments/:id { anchor }`, the author only). It forwards
 review mode's shortcut keys pressed in the page, unless the reviewer is typing, without taking
 them from the site. It talks to the review page over the **review bridge**
 (`packages/shared/src/review-bridge.ts`), postMessage with each side accepting only the other's

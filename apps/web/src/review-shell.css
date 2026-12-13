@@ -132,6 +132,60 @@ body {
 .area.resolved {
   opacity: 0.4;
 }
+/* The adjustable pin's box: drag inside it to move it, a corner handle to resize it. It lies over
+   the area's outline, which stays as it is. */
+.grips {
+  position: absolute;
+  inset: 0 auto auto 0;
+  box-sizing: border-box;
+  border-radius: 0.25rem;
+  cursor: move;
+  pointer-events: auto;
+  /* A finger dragging the box moves it, rather than panning or zooming the page. */
+  touch-action: none;
+}
+.grips:focus-visible {
+  outline: 2px solid var(--placer);
+  outline-offset: 2px;
+}
+.grips i {
+  position: absolute;
+  inline-size: 0.5625rem;
+  block-size: 0.5625rem;
+  box-sizing: border-box;
+  border: 2px solid var(--pin-selected);
+  border-radius: 2px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
+  translate: -50% -50%;
+}
+/* A larger target than the handle it draws, for a finger or an unsteady pointer. */
+.grips i::before {
+  content: "";
+  position: absolute;
+  inset: -0.5rem;
+}
+.grips [data-grip="nw"] {
+  inset: 0 auto auto 0;
+  cursor: nwse-resize;
+}
+.grips [data-grip="ne"] {
+  inset: 0 auto auto 100%;
+  cursor: nesw-resize;
+}
+.grips [data-grip="sw"] {
+  inset: 100% auto auto 0;
+  cursor: nesw-resize;
+}
+.grips [data-grip="se"] {
+  inset: 100% auto auto 100%;
+  cursor: nwse-resize;
+}
+/* A spot's pin, adjustable: dragged by the pin itself. */
+.pin.adjustable {
+  cursor: move;
+  touch-action: none;
+}
 #marquee {
   border: 2px dashed var(--placer);
   border-radius: 0.25rem;

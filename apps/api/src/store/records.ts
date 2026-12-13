@@ -283,6 +283,7 @@
  */
 import {
   type ChannelId,
+  type CommentAnchor,
   type CommentAuthor,
   knownCells,
   type NotificationPreferences,
@@ -1480,6 +1481,17 @@ export class Records implements Store {
     const { pk, sk } = key.comment(siteId, id)
     try {
       const item = await this.table.update(pk, sk, { set: edit }, ifExists)
+      return decode<CommentRecord>('comment', item)
+    } catch (err) {
+      if (err instanceof ConditionFailed) return null
+      throw err
+    }
+  }
+
+  async moveCommentPin(siteId: string, id: string, anchor: CommentAnchor) {
+    const { pk, sk } = key.comment(siteId, id)
+    try {
+      const item = await this.table.update(pk, sk, { set: { anchor } }, ifExists)
       return decode<CommentRecord>('comment', item)
     } catch (err) {
       if (err instanceof ConditionFailed) return null

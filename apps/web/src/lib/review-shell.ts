@@ -2,8 +2,8 @@
  * The review shell's geometry and rules, with no DOM of its own: which path it may frame, which of
  * its frame's loads count a view, how a spot or an
  * area on a page becomes an anchor (a selector for the element, the spot and size inside that
- * element, the document point and size, the scroll and viewport, selected text) and how an anchor
- * becomes a point and area on screen again. The shell (review-shell-main.ts) feeds it the frame's
+ * element, the document point and size, the scroll and viewport, selected text), how an anchor
+ * becomes a point and area on screen again, and how dragging or arrow keys move and resize a pin. The shell (review-shell-main.ts) feeds it the frame's
  * live elements; tests feed it plain objects.
  */
 import { ANCHOR_QUOTE_MAX, ANCHOR_SELECTOR_MAX, type CommentAnchor } from '@fling/shared/comments'
@@ -130,6 +130,73 @@ export function anchorFor(
   const text = quote?.replace(/\s+/g, ' ').trim().slice(0, ANCHOR_QUOTE_MAX).trim()
   if (text) anchor.quote = text
   return anchor
+}
+
+/** Whether `outer` holds all of `inner` (both in the same coordinates). */
+export const holdsBox = (outer: Box, inner: Box) =>
+  outer.left <= inner.left &&
+  outer.top <= inner.top &&
+  outer.left + outer.width >= inner.left + inner.width &&
+  outer.top + outer.height >= inner.top + inner.height
+
+/** The smallest a box pin is resized to, each way, in CSS px. */
+export const PIN_BOX_MIN = 12
+/** How far an arrow key moves or resizes an adjustable pin, in CSS px; with Shift, 1 px. */
+export const PIN_NUDGE = 8
+
+/** What a drag on an adjustable pin holds: the whole pin (a box or a spot), or one of its corners. */
+export type Grip = 'move' | 'nw' | 'ne' | 'sw' | 'se'
+
+const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(n, Math.max(lo, hi)))
+
+/**
+ * A pin's box after its `grip` is dragged by (`dx`, `dy`): moved whole, or resized from that
+ * corner with the opposite one fixed and at least `min` px each way; always inside `bounds` (the
+ * document, in the same coordinates). A spot is a box of no size, and only moves.
+ */
+export function adjustBox(
+  start: Box,
+  grip: Grip,
+  dx: number,
+  dy: number,
+  bounds: Box,
+  min = PIN_BOX_MIN
+): Box {
+  const [right, bottom] = [bounds.left + bounds.width, bounds.top + bounds.height]
+  if (grip === 'move') {
+    return {
+      left: clamp(start.left + dx, bounds.left, right - start.width),
+      top: clamp(start.top + dy, bounds.top, bottom - start.height),
+      width: start.width,
+      height: start.height,
+    }
+  }
+  let [l, t, r, b] = [start.left, start.top, start.left + start.width, start.top + start.height]
+  if (grip === 'nw' || grip === 'sw') l = clamp(l + dx, bounds.left, r - min)
+  else r = clamp(r + dx, l + min, right)
+  if (grip === 'nw' || grip === 'ne') t = clamp(t + dy, bounds.top, b - min)
+  else b = clamp(b + dy, t + min, bottom)
+  return { left: l, top: t, width: r - l, height: b - t }
+}
+
+/**
+ * What an arrow key does to an adjustable pin: moves it `PIN_NUDGE` px (Shift: 1 px), or with Alt
+ * resizes it from its bottom-right corner. Null for any other key.
+ */
+export function nudge(e: {
+  key: string
+  shiftKey: boolean
+  altKey: boolean
+}): { grip: Grip; dx: number; dy: number } | null {
+  const step = e.shiftKey ? 1 : PIN_NUDGE
+  const way: Record<string, [number, number]> = {
+    ArrowLeft: [-step, 0],
+    ArrowRight: [step, 0],
+    ArrowUp: [0, -step],
+    ArrowDown: [0, step],
+  }
+  const d = way[e.key]
+  return d ? { grip: e.altKey ? 'se' : 'move', dx: d[0], dy: d[1] } : null
 }
 
 /** Where an anchor is on screen: its spot, and its area when it has one. */

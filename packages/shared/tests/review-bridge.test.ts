@@ -28,6 +28,11 @@ describe('review bridge', () => {
       shellMessage({ type: 'ready' }),
       shellMessage({ type: 'location', path: '/a/', hash: '#b', title: 'A' }),
       shellMessage({ type: 'pinPlaced', anchor: { x: 1, y: 2, selector: '#a', ex: 3, ey: 4 } }),
+      shellMessage({
+        type: 'pinAdjusted',
+        id: 'new',
+        anchor: { x: 1, y: 2, docX: 10, docY: 20, docW: 30, docH: 40 },
+      }),
       shellMessage({ type: 'cursor', anchor: null }),
       shellMessage({ type: 'blocked', href: 'https://elsewhere.example/' }),
     ]
@@ -44,6 +49,7 @@ describe('review bridge', () => {
             anchor: { x: 5, y: 5, docY: 900, hash: '#b' },
             selected: true,
             resolved: true,
+            adjustable: true,
           },
         ],
       }),
@@ -56,6 +62,10 @@ describe('review bridge', () => {
   })
 
   it('ignores untagged, unknown or malformed messages', () => {
+    expect(
+      ShellMessageSchema.safeParse({ fling: 'review', type: 'pinAdjusted', anchor: { x: 1, y: 1 } })
+        .success
+    ).toBe(false)
     expect(ShellMessageSchema.safeParse({ type: 'ready' }).success).toBe(false)
     expect(ShellMessageSchema.safeParse({ fling: 'review', type: 'nope' }).success).toBe(false)
     expect(

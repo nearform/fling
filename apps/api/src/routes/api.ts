@@ -575,7 +575,9 @@ apiRoutes.patch('/sites/:name/comments/:id', async c => {
   const comment =
     'body' in input
       ? await comments.editComment(deps, actor, name, id, input.body, acting(c))
-      : await comments.resolveComment(deps, actor, name, id, input.resolved)
+      : 'anchor' in input
+        ? await comments.moveCommentPin(deps, actor, name, id, input.anchor)
+        : await comments.resolveComment(deps, actor, name, id, input.resolved)
   return c.json(CommentSchema.parse(comment))
 })
 

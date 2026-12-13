@@ -42,6 +42,7 @@ import {
   unreadIds,
   unreadThreadCount,
   visibleThreads,
+  withPinAt,
   withReaction,
 } from '../src/lib/review'
 
@@ -135,6 +136,44 @@ describe('review helpers', () => {
     ])
     expect(at('/', '#/x')).toEqual([['b', 2, false, false]])
     expect(at('/docs/', '')).toEqual([['d', 4, false, false]])
+  })
+
+  it('lets the reviewer adjust only the selected pin of their own thread, never quoted text', () => {
+    const mine = (t: CommentThread): CommentThread => ({
+      ...t,
+      comment: { ...t.comment, canEdit: true },
+    })
+    const threads = [
+      mine(thread('a', '/', false, { x: 1, y: 2, docW: 10, docH: 10 })),
+      thread('b', '/', false, { x: 3, y: 4 }),
+      mine(thread('c', '/', false, { x: 5, y: 6, quote: 'Hello' })),
+    ]
+    const adjustable = (selectedId: string, adjust?: boolean) =>
+      pinsFor(
+        threads,
+        { path: '/', hash: '' },
+        {
+          filter: { status: 'open', mine: null },
+          selectedId,
+          adjust,
+        }
+      )
+        .filter(p => p.adjustable)
+        .map(p => p.id)
+    expect(adjustable('a')).toEqual(['a'])
+    expect(adjustable('a', false)).toEqual([])
+    expect(adjustable('b')).toEqual([])
+    expect(adjustable('c')).toEqual([])
+  })
+
+  it('moves a pin in the list before the server answers', () => {
+    const list = {
+      site: { name: 's', url: 'https://s.example.test/', currentVersionId: null },
+      comments: [thread('a', '/', false, { x: 1, y: 2 }).comment],
+      can: { create: true, resolve: true, deleteAny: false },
+    }
+    expect(withPinAt(list, 'a', { x: 9, y: 9 }).comments[0]?.anchor).toEqual({ x: 9, y: 9 })
+    expect(list.comments[0]?.anchor).toEqual({ x: 1, y: 2 })
   })
 
   it('names where a stopped link goes by its host', () => {

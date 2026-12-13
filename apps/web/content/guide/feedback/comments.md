@@ -5,7 +5,7 @@ order: 10
 summary: Reviewers comment on a site's pages beside the site itself; you act on them and resolve them.
 requires: [comments]
 sources: [apps/api/src/comments.ts, packages/shared/src/comments.ts, apps/api/src/policy.ts, apps/web/src/pages/Review.tsx, apps/web/src/components/review/**, apps/web/src/lib/review*.ts, apps/web/src/components/SiteButtons.tsx, apps/cli/src/commands/comments.ts, packages/shared/src/mcp-tools.ts, packages/shared/src/mcp/**]
-verified: 3e9f825
+verified: 38336c8
 ---
 
 Every site has a review page, `{{instance:origin}}/review/<name>`, that shows the site with its
@@ -22,8 +22,8 @@ to specific people and teams, that means only them, its owners and its publisher
 site, the review page still needs sign-in. Someone with only a [share link](/guide/share/share-links)
 can open the site but not comment.
 
-Everyone can edit and delete their own comments. A site's owners can delete anyone's, but nobody
-can edit someone else's.
+Everyone can edit and delete their own comments, and move their own pins. A site's owners can
+delete anyone's, but nobody can edit someone else's or move their pin.
 <!-- requires: forms -->
 A response to a form can't be edited; a form answered once per page is answered again instead.
 <!-- /requires -->
@@ -100,6 +100,12 @@ shorter. Beside the site, drag their edge to make them wider; your browser remem
 - Press **Comment** (or the C key), then click a spot, drag a box, or select some text in the page.
   Each pinned comment gets a numbered pin. Without comment mode, hold Alt (⌥) and click or drag, or
   just select text.
+- Before you post, drag the box to move it, or drag one of its corners to resize it; drag a spot's
+  pin to move it. With the box or pin focused (Tab to it), the arrow keys move it (Shift: one pixel
+  at a time) and Alt (⌥) with the arrow keys resizes it. Your own posted comments work the same
+  way: select the thread and its box or pin shows the handles; the new place is saved when you let
+  go. A comment pinned to selected text stays on its text, and nobody can move someone else's pin.
+  Moving a pin doesn't mark the comment **edited**.
 - For a comment about the whole page, type in **Add a comment…** and choose **Note**. Post it with
   the round send button beside it, or Enter; Shift+Enter starts a new line, and ✕ or Esc cancels.
   Page notes are listed at the top of their page, with a page icon instead of a number.

@@ -2,13 +2,18 @@ import { CommentAnchorSchema } from '@fling/shared'
 import { VIEW_BEACON } from '@fling/shared/view-beacon'
 import { describe, expect, it } from 'vitest'
 import {
+  adjustBox,
   anchorFor,
   buildSelector,
   countsView,
   framedPath,
+  holdsBox,
   leavesSite,
   locateQuote,
+  nudge,
   offscreenPins,
+  PIN_BOX_MIN,
+  PIN_NUDGE,
   resolveAnchor,
   type SelectorNode,
 } from '../src/lib/review-shell'
@@ -288,5 +293,86 @@ describe('offscreenPins', () => {
       above: { count: 0, nearest: null },
       below: { count: 0, nearest: null },
     })
+  })
+})
+
+describe('adjusting a pin', () => {
+  const doc = { left: 0, top: -500, width: 1000, height: 2000 }
+  const box = { left: 100, top: 100, width: 200, height: 100 }
+
+  it('moves a box whole, kept inside the document', () => {
+    expect(adjustBox(box, 'move', 30, -20, doc)).toEqual({ ...box, left: 130, top: 80 })
+    expect(adjustBox(box, 'move', -500, -900, doc)).toEqual({ ...box, left: 0, top: -500 })
+    expect(adjustBox(box, 'move', 5000, 5000, doc)).toEqual({ ...box, left: 800, top: 1400 })
+  })
+
+  it('moves a spot, a box of no size, up to the document’s edges', () => {
+    const spot = { left: 10, top: 10, width: 0, height: 0 }
+    expect(adjustBox(spot, 'move', 2000, 0, doc)).toEqual({ ...spot, left: 1000 })
+  })
+
+  it('resizes from a corner, the opposite one fixed', () => {
+    expect(adjustBox(box, 'se', 50, 20, doc)).toEqual({ ...box, width: 250, height: 120 })
+    expect(adjustBox(box, 'nw', -50, -20, doc)).toEqual({
+      left: 50,
+      top: 80,
+      width: 250,
+      height: 120,
+    })
+    expect(adjustBox(box, 'ne', 10, 10, doc)).toEqual({
+      left: 100,
+      top: 110,
+      width: 210,
+      height: 90,
+    })
+    expect(adjustBox(box, 'sw', 10, 10, doc)).toEqual({
+      left: 110,
+      top: 100,
+      width: 190,
+      height: 110,
+    })
+  })
+
+  it('never shrinks below the smallest box, nor grows past the document', () => {
+    const small = adjustBox(box, 'se', -1000, -1000, doc)
+    expect(small).toEqual({ ...box, width: PIN_BOX_MIN, height: PIN_BOX_MIN })
+    const flipped = adjustBox(box, 'nw', 1000, 1000, doc)
+    expect(flipped).toEqual({
+      left: 300 - PIN_BOX_MIN,
+      top: 200 - PIN_BOX_MIN,
+      width: PIN_BOX_MIN,
+      height: PIN_BOX_MIN,
+    })
+    expect(adjustBox(box, 'se', 5000, 5000, doc)).toEqual({ ...box, width: 900, height: 1400 })
+    expect(adjustBox(box, 'nw', -5000, -5000, doc)).toEqual({
+      left: 0,
+      top: -500,
+      width: 300,
+      height: 700,
+    })
+  })
+
+  it('arrow keys move by a step (Shift: 1 px), Alt resizes from the bottom-right', () => {
+    const key = (k: string, mods: { shiftKey?: boolean; altKey?: boolean } = {}) =>
+      nudge({ key: k, shiftKey: false, altKey: false, ...mods })
+    expect(key('ArrowRight')).toEqual({ grip: 'move', dx: PIN_NUDGE, dy: 0 })
+    expect(key('ArrowUp', { shiftKey: true })).toEqual({ grip: 'move', dx: 0, dy: -1 })
+    expect(key('ArrowDown', { altKey: true })).toEqual({ grip: 'se', dx: 0, dy: PIN_NUDGE })
+    expect(key('Enter')).toBeNull()
+  })
+
+  it('anchors a moved box on the element that holds it', () => {
+    const section = { left: 0, top: 0, width: 500, height: 400 }
+    const moved = adjustBox(box, 'move', 250, 0, doc)
+    expect(holdsBox(section, box)).toBe(true)
+    expect(holdsBox(section, moved)).toBe(false)
+    const view = { width: 1000, height: 800, scrollX: 0, scrollY: 0 }
+    const anchor = anchorFor(
+      { clientX: box.left, clientY: box.top, width: box.width, height: box.height },
+      view,
+      '',
+      { selector: 'section', box: section }
+    )
+    expect(anchor).toMatchObject({ docX: 100, docY: 100, docW: 200, docH: 100, ew: 40, eh: 25 })
   })
 })

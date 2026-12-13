@@ -1203,6 +1203,8 @@ export interface Store extends NotificationStore {
   ): Promise<CommentRecord | null>
   /** Change a comment's text and `updatedAt`; null when the comment is gone. */
   editComment(siteId: string, id: string, edit: CommentEdit): Promise<CommentRecord | null>
+  /** Change where a comment's pin is (its anchor) and nothing else; null when the comment is gone. */
+  moveCommentPin(siteId: string, id: string, anchor: CommentAnchor): Promise<CommentRecord | null>
   /** Set or clear a comment's resolution; null when the comment is gone. */
   resolveComment(
     siteId: string,

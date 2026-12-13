@@ -170,7 +170,9 @@ export const accessOf = (site: AccessFields): Access =>
  *   comment.create      POST …/comments, fling_comment_add (a thread or a reply)
  *   comment.resolve     PATCH …/comments/:id { resolved }, fling_comment_resolve (any thread)
  *   comment.edit.own    PATCH …/comments/:id { body }, fling_comment_edit: change the text of a
- *                       comment the actor wrote (`canEditComment`); nobody edits anyone else's
+ *                       comment the actor wrote (`canEditComment`); nobody edits anyone else's.
+ *                       PATCH …/comments/:id { anchor }: move or resize the pin of a thread the
+ *                       actor wrote, under the same rule
  *   comment.react       PUT, DELETE …/comments/:id/reactions/:emoji, fling_comment_react: add
  *                       or take back one's own reaction to a comment
  *   comment.delete      DELETE …/comments/:id, fling_comment_delete: anyone's comment
@@ -418,8 +420,8 @@ export function canDeleteComment(
 }
 
 /**
- * May the actor change this comment's text: only its author (`comment.edit.own`), so words are
- * never put in someone else's mouth, admins included.
+ * May the actor change this comment's text or move its pin: only its author (`comment.edit.own`),
+ * so words are never put in someone else's mouth, admins included.
  */
 export function canEditComment(
   actor: Actor,

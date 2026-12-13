@@ -29,6 +29,7 @@ import {
   type AuditEntry,
   AuditListSchema,
   type Comment,
+  type CommentAnchor,
   type CommentList,
   CommentListSchema,
   CommentSchema,
@@ -374,6 +375,12 @@ export const api = {
     request(`${site(name)}/comments/${encodeURIComponent(id)}`, CommentSchema, {
       method: 'PATCH',
       body: { body },
+    }),
+  /** Move or resize the pin of a thread the caller wrote (a spot or a box). */
+  moveCommentPin: (name: string, id: string, anchor: CommentAnchor): Promise<Comment> =>
+    request(`${site(name)}/comments/${encodeURIComponent(id)}`, CommentSchema, {
+      method: 'PATCH',
+      body: { anchor },
     }),
   resolveComment: (name: string, id: string, resolved: boolean): Promise<Comment> =>
     request(`${site(name)}/comments/${encodeURIComponent(id)}`, CommentSchema, {

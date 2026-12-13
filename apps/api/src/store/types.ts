@@ -674,6 +674,19 @@ export type ResponseUpdate = Required<Pick<CommentRecord, 'response' | 'body' | 
 export type CommentEdit = Required<Pick<CommentRecord, 'body' | 'updatedAt'>>
 
 /**
+ * One person's reaction to a comment with one emoji (REACTIONS in @fling/shared). A record of its
+ * own, keyed by comment, emoji and person, so adding it again changes nothing and two people
+ * reacting at once never overwrite each other.
+ */
+export interface ReactionRecord {
+  siteId: string
+  commentId: string
+  emoji: string
+  author: CommentAuthor
+  createdAt: string
+}
+
+/**
  * A connection to a site's live room (live.ts), kept for hubs whose connections outlive any one
  * process (API Gateway WebSockets on AWS); in-process hubs keep theirs in memory. It expires with
  * the longest a connection may last, so one whose goodbye was lost disappears on its own.
@@ -1196,8 +1209,19 @@ export interface Store extends NotificationStore {
     id: string,
     resolution: Pick<CommentRecord, 'resolvedAt' | 'resolvedBy'>
   ): Promise<CommentRecord | null>
-  /** Delete a comment and, for a thread, its replies. false when it didn't exist. */
+  /** Delete a comment and, for a thread, its replies, with their reactions. false when it didn't exist. */
   deleteComment(siteId: string, id: string): Promise<boolean>
+  /** Store a reaction; false (and nothing changes) when the person has it on the comment already. */
+  putReaction(reaction: ReactionRecord): Promise<boolean>
+  /** Remove a person's reaction; false when they had none with that emoji. */
+  deleteReaction(
+    siteId: string,
+    commentId: string,
+    emoji: string,
+    author: CommentAuthor
+  ): Promise<boolean>
+  /** The site's reactions (only one comment's with `commentId`), in key order: by comment, then emoji. */
+  listReactions(siteId: string, commentId?: string): Promise<ReactionRecord[]>
 
   // --- live rooms (hubs that keep connections in the store) ---
   /** Store a connection (replacing one with its id). */

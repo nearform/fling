@@ -1166,6 +1166,44 @@
     overflow: hidden;
   }
 
+  /* Reactions: a pill per emoji under a comment (pressed when the reviewer's is among them), and
+     the button that offers the six. */
+  .review-reactions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem;
+    margin-block-start: 0.25rem;
+  }
+  .review-reaction {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0 0.5rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: 999px;
+    font-size: 0.75rem;
+    line-height: 1.375rem;
+    cursor: pointer;
+  }
+  .review-reaction:hover {
+    background: var(--surface-hover);
+  }
+  .review-reaction[aria-pressed="true"] {
+    background: var(--surface-active);
+    border-color: var(--tone-primary-border);
+  }
+  .review-reaction-add .review-menu-panel {
+    min-inline-size: auto;
+  }
+  .review-reaction-picker {
+    display: flex;
+    gap: 0.125rem;
+  }
+  .review-reaction-picker [aria-pressed="true"] {
+    background: var(--surface-active);
+  }
+
   /* Mentions: a chip in a comment's text (the reviewer's own in the primary tone), and the @
      suggestions under a comment field. */
   .review-mention {

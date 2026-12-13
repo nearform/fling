@@ -43,6 +43,7 @@ import {
   listSites,
   listSitesPage,
   pathVersionFiles,
+  reactToComment,
   renameGroup,
   resolveComment,
   rollback,
@@ -191,6 +192,7 @@ export function httpOperations(opts: {
     addComment: (name, input) =>
       client.request('POST', `${sitePath(name)}/comments`, { schema: CommentSchema, body: input }),
     editComment: (name, id, body) => editComment(client, name, id, body),
+    reactToComment: (name, id, emoji, on) => reactToComment(client, name, id, emoji, on),
     resolveComment: (name, id, resolved) => resolveComment(client, name, id, resolved),
     async deleteComment(name, id) {
       await deleteComment(client, name, id)

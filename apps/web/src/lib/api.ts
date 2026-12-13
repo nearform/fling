@@ -380,6 +380,13 @@ export const api = {
       method: 'PATCH',
       body: { resolved },
     }),
+  /** Add the caller's reaction to a comment (`on`), or take it back. */
+  reactToComment: (name: string, id: string, emoji: string, on: boolean): Promise<Comment> =>
+    request(
+      `${site(name)}/comments/${encodeURIComponent(id)}/reactions/${encodeURIComponent(emoji)}`,
+      CommentSchema,
+      { method: on ? 'PUT' : 'DELETE' }
+    ),
   /** Where to join the site's live room, and the short-lived ticket to join with. */
   liveTicket: (name: string): Promise<LiveTicket> =>
     request(`${site(name)}/live`, LiveTicketSchema, { method: 'POST' }),

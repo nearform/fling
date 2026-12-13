@@ -94,7 +94,7 @@ Open the site from **Sites** and choose its **Settings** tab, with the **Danger 
 - Deleting a site deletes its Paths, versions<!-- requires: metrics -->, [metrics](/guide/publish/metrics)<!-- /requires --> and share link too<!-- requires: servers -->, and its server and secrets. Its server's logs can no longer be read,
   and are gone within {{fact:server-log-days}}<!-- /requires -->.
 <!-- requires: recoverableDeletes -->
-- An admin's restore brings back the site's Paths, versions, comments and form responses, and who
+- An admin's restore brings back the site's Paths, versions, comments (with their reactions) and form responses, and who
   could open it. Its share link isn't restored, and its server's secrets must be set again.
 <!-- /requires -->
 <!-- requires: archive -->

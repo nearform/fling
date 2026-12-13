@@ -699,6 +699,18 @@ export function resolveComment(
   })
 }
 
+/** Add your reaction to a comment (`on`), or take it back. */
+export function reactToComment(
+  client: ApiClient,
+  name: string,
+  id: string,
+  emoji: string,
+  on: boolean
+): Promise<Comment> {
+  const path = `${sitePath(name)}/comments/${encodeURIComponent(id)}/reactions/${encodeURIComponent(emoji)}`
+  return client.request(on ? 'PUT' : 'DELETE', path, { schema: CommentSchema })
+}
+
 export async function deleteComment(
   client: ApiClient,
   name: string,

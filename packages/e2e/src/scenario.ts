@@ -1263,6 +1263,7 @@ interface CommentJson {
   body: string
   updatedAt?: string
   author: { kind: string; email?: string }
+  reactions?: { emoji: string; count: number; mine: boolean; by: string[] }[]
 }
 
 async function commentsStep(ctx: {
@@ -1315,6 +1316,18 @@ async function commentsStep(ctx: {
     `fling comment --edit: ${JSON.stringify(edited)}`
   )
   step('the owner edits their comment (CLI): marked edited')
+
+  const eyes = (await fling('react', name, thread.id, 'eyes')) as CommentJson
+  const again = (await fling('react', name, thread.id, '👀')) as CommentJson
+  check(
+    JSON.stringify(eyes.reactions) ===
+      JSON.stringify([{ emoji: '👀', count: 1, mine: true, by: [opts.session.email] }]) &&
+      JSON.stringify(again.reactions) === JSON.stringify(eyes.reactions),
+    `fling react: ${JSON.stringify(again.reactions)}`
+  )
+  const unknownReaction = await call(opts.session, 'PUT', `/${thread.id}/reactions/pizza`)
+  check(unknownReaction.status === 400, `an unknown reaction: ${unknownReaction.status}`)
+  step('the owner reacts 👀 (CLI), twice is once; an unknown emoji is a 400')
 
   const anonymous = await call(null, 'GET', '')
   check(anonymous.status === 401, `anonymous comments list: ${anonymous.status}`)
@@ -1370,6 +1383,24 @@ async function commentsStep(ctx: {
     step(
       "member: reads, replies, edits their reply, may not edit or delete the owner's comment; anonymous: 401"
     )
+
+    const reaction = `/${thread.id}/reactions/${encodeURIComponent('👀')}`
+    const joined = await call(opts.member, 'PUT', reaction)
+    const joinedBody = (await joined.json()) as CommentJson
+    check(
+      joined.status === 200 &&
+        joinedBody.reactions?.[0]?.count === 2 &&
+        joinedBody.reactions[0].mine &&
+        joinedBody.reactions[0].by.includes(opts.member.email),
+      `member reacts: ${joined.status} ${JSON.stringify(joinedBody.reactions)}`
+    )
+    const left = await call(opts.member, 'DELETE', reaction)
+    const leftBody = (await left.json()) as CommentJson
+    check(
+      left.status === 200 && leftBody.reactions?.[0]?.count === 1 && !leftBody.reactions[0].mine,
+      `member takes their reaction back: ${left.status} ${JSON.stringify(leftBody.reactions)}`
+    )
+    step("member: reacts 👀 beside the owner's, then takes it back")
 
     if (mail) {
       // A burst: the member's reply above and two threads of theirs fold into one email to the

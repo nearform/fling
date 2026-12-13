@@ -17,6 +17,7 @@ import {
   type GroupRecord,
   type LiveConnectionRecord,
   type PathRecord,
+  type ReactionRecord,
   type RefreshTokenRecord,
   SiteChanged,
   type SiteRecord,
@@ -1347,14 +1348,96 @@ export function storeConformance(name: string, factory: () => Store | Promise<St
         expect(await store.deleteComment(s.id, thread.id)).toBe(false)
       })
 
-      it('deleteSite deletes its comments', async () => {
+      it('reactions: a put is idempotent, people never overwrite each other, delete takes one back', async () => {
+        const store = await factory()
+        const s = site(email())
+        await store.createSite(s)
+        const c = comment(s.id, 1)
+        const other = comment(s.id, 2)
+        for (const x of [c, other]) await store.createComment(x)
+        const by = (who: string, emoji = '👍', on = c): ReactionRecord => ({
+          siteId: s.id,
+          commentId: on.id,
+          emoji,
+          author: { kind: 'user', email: who },
+          createdAt: NOW,
+        })
+        expect(await store.putReaction(by('ana@example.test'))).toBe(true)
+        expect(await store.putReaction({ ...by('ana@example.test'), createdAt: LATER })).toBe(false)
+        // At once, as two reviewers clicking together would.
+        const together = await Promise.all([
+          store.putReaction(by('bo@example.test')),
+          store.putReaction(by('cy@example.test')),
+          store.putReaction(by('ana@example.test', '👀')),
+          store.putReaction(by('ana@example.test', '👍', other)),
+        ])
+        expect(together).toEqual([true, true, true, true])
+        const mine = await store.listReactions(s.id, c.id)
+        expect(mine).toHaveLength(4)
+        expect(
+          mine.find(
+            r =>
+              r.emoji === '👍' && r.author.kind === 'user' && r.author.email === 'ana@example.test'
+          )
+        ).toEqual(by('ana@example.test'))
+        expect(await store.listReactions(s.id)).toHaveLength(5)
+        // Listed for one comment: only that comment's.
+        expect((await store.listReactions(s.id, other.id)).map(r => r.commentId)).toEqual([
+          other.id,
+        ])
+        expect(await store.listComments(s.id)).toEqual([c, other])
+
+        expect(
+          await store.deleteReaction(s.id, c.id, '👍', { kind: 'user', email: 'bo@example.test' })
+        ).toBe(true)
+        expect(
+          await store.deleteReaction(s.id, c.id, '👍', { kind: 'user', email: 'bo@example.test' })
+        ).toBe(false)
+        expect(await store.listReactions(s.id, c.id)).toHaveLength(3)
+      })
+
+      it('deleteComment deletes its reactions, and a thread its replies’ too', async () => {
+        const store = await factory()
+        const s = site(email())
+        await store.createSite(s)
+        const thread = comment(s.id, 1)
+        const reply = comment(s.id, 2, { parentId: thread.id })
+        const kept = comment(s.id, 3)
+        const lone = comment(s.id, 4, { parentId: kept.id })
+        for (const x of [thread, reply, kept, lone]) await store.createComment(x)
+        for (const x of [thread, reply, kept, lone]) {
+          await store.putReaction({
+            siteId: s.id,
+            commentId: x.id,
+            emoji: '🎉',
+            author: { kind: 'user', email: 'ana@example.test' },
+            createdAt: NOW,
+          })
+        }
+        await store.deleteComment(s.id, thread.id)
+        await store.deleteComment(s.id, lone.id)
+        expect((await store.listReactions(s.id)).map(r => r.commentId)).toEqual([kept.id])
+      })
+
+      it('deleteSite deletes its comments and their reactions', async () => {
         const store = await factory()
         const s = site(email())
         await store.createSite(s)
         await store.putVersion(s, version(s.id))
-        for (let n = 0; n < 30; n++) await store.createComment(comment(s.id, n))
+        for (let n = 0; n < 30; n++) {
+          const c = comment(s.id, n)
+          await store.createComment(c)
+          await store.putReaction({
+            siteId: s.id,
+            commentId: c.id,
+            emoji: '✅',
+            author: { kind: 'user', email: 'ana@example.test' },
+            createdAt: NOW,
+          })
+        }
         await store.deleteSite(s)
         expect(await store.listComments(s.id)).toEqual([])
+        expect(await store.listReactions(s.id)).toEqual([])
         expect(await store.findSite(s.name)).toBeNull()
       })
     })

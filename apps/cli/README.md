@@ -482,6 +482,7 @@ feedback (`reviewUrl` in `--json`); reviewers sign in to use it.
 | `fling comment <name> "text" [--path <page>]` | comment on a page (default `/`) |
 | `fling comment <name> "text" --reply <id>` | reply to a thread |
 | `fling comment <name> "text" --edit <id>` | replace the text of a comment you wrote (it is marked edited) |
+| `fling react <name> <id> <emoji> [--remove]` | react to a comment with 👍 ❤️ 🎉 👀 ✅ 😄 (or `+1`, `heart`, `tada`, `eyes`, `check`, `smile`); `--remove` takes yours back |
 | `fling resolve <name> <id> [--reopen]` | resolve a thread, or reopen it |
 | `fling uncomment <name> <id> [--yes]` | delete a comment (a thread with its replies): your own, or any on your site |
 

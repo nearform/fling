@@ -24,6 +24,9 @@ import {
   type CommentThread,
   commentThreads,
   MENTIONS_MAX,
+  REACTION_NAMES,
+  REACTIONS,
+  reactionsLine,
   reviewUrl,
 } from './comments.ts'
 import {
@@ -1391,6 +1394,23 @@ export function mcpToolsFor(w: McpWording) {
       annotations: { idempotentHint: true, destructiveHint: false, openWorldHint: false },
     }),
 
+    commentReact: tool({
+      name: 'fling_comment_react',
+      title: 'React to a comment',
+      description:
+        `React to a comment (a thread or a reply; ids from fling_comments_list) with one of ${REACTIONS.join(' ')}, ` +
+        `given as the emoji or its name (${REACTIONS.map(r => REACTION_NAMES[r]).join(', ')}); ` +
+        '`remove: true` takes the reaction back. One of each per person; reacting again changes nothing, ' +
+        'and nobody is notified. 👀 says you are looking at a thread, ✅ that it is done.',
+      inputSchema: {
+        name: siteName,
+        id: commentId.describe('The comment id'),
+        emoji: z.string().min(1).max(20).describe('The emoji, or its name'),
+        remove: z.boolean().optional().describe('Take your reaction back instead'),
+      },
+      annotations: { idempotentHint: true, destructiveHint: false, openWorldHint: false },
+    }),
+
     commentResolve: tool({
       name: 'fling_comment_resolve',
       title: 'Resolve a comment thread',
@@ -1722,7 +1742,8 @@ export const COMMENTS_NOTE = (w: McpWording, opts: { forms?: boolean } = {}) =>
   '(`reviewUrl`): it is the one to share when the user wants feedback; reviewers sign in to use it. ' +
   'fling_comments_list shows the comments; ' +
   'after acting on feedback, resolve the threads with fling_comment_resolve. Only post (fling_comment_add), ' +
-  'edit (fling_comment_edit) or delete (fling_comment_delete) comments when the user asks.' +
+  'edit (fling_comment_edit), react to (fling_comment_react) or delete (fling_comment_delete) comments when ' +
+  'the user asks.' +
   (opts.forms
     ? ' To collect labels, ratings, scores or eval judgements, add a form (fling_forms_template) rather than ' +
       'asking reviewers to type codes in comments: their answers are then checked and exported as data.'
@@ -1828,9 +1849,11 @@ export function describeComments(
         ':',
       ...(c.anchor?.quote ? [`  > ${c.anchor.quote.replace(/\n/g, ' ')}`] : []),
       `  ${c.body.replace(/\n/g, '\n  ')}`,
+      ...(reactionsLine(c) ? [`  Reactions: ${reactionsLine(c)}`] : []),
       ...replies.map(
         r =>
-          `  - [${r.id}] ${authorLabel(r.author)}, ${r.createdAt}: ${r.body.replace(/\n/g, '\n    ')}`
+          `  - [${r.id}] ${authorLabel(r.author)}, ${r.createdAt}: ${r.body.replace(/\n/g, '\n    ')}` +
+          (reactionsLine(r) ? ` (${reactionsLine(r)})` : '')
       ),
     ].join('\n')
   )

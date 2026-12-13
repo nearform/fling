@@ -1,8 +1,9 @@
 /**
- * Comments through the API: threads and replies on page paths, resolve/reopen, delete, who may do
+ * Comments through the API: threads and replies on page paths, resolve/reopen, reactions, delete, who may do
  * what (policy.ts rows, end to end), the `comments` capability, and how comments live with the
  * site (they outlive versions and go with it).
  */
+import { REACTIONS_PER_COMMENT_MAX } from '@fling/shared'
 import { describe, expect, it } from 'vitest'
 import { api, createUser, type Env, file, json, setup, upload } from './helpers.ts'
 
@@ -152,6 +153,98 @@ describe('comments', () => {
     expect((await edit(bob.key, 'nope', 'x')).status).toBe(404)
   })
 
+  it('anyone taking part reacts: once per emoji each, taken back, shown on every comment', async () => {
+    const { env, alice, bob } = await twoUsers()
+    const thread = await json(await add(env, bob.key, { body: 'Ship it?' }))
+    expect(thread.reactions).toEqual([])
+    const react = (key: string, id: string, emoji: string, method: 'PUT' | 'DELETE' = 'PUT') =>
+      api(
+        env,
+        key,
+        method,
+        `/api/sites/hello/comments/${id}/reactions/${encodeURIComponent(emoji)}`
+      )
+
+    const first = await react(alice.key, thread.id, '👍')
+    expect(first.status).toBe(200)
+    expect((await json(first)).reactions).toEqual([
+      { emoji: '👍', count: 1, mine: true, by: ['alice@example.test'] },
+    ])
+    env.advance(1000)
+    // Again changes nothing; a name stands for its emoji; ❤ without its selector is ❤️.
+    await react(alice.key, thread.id, '👍')
+    await react(bob.key, thread.id, '+1')
+    await react(bob.key, thread.id, '❤')
+    await react(bob.key, thread.id, 'eyes')
+    const asBob = await list(env, bob.key)
+    expect(asBob.comments[0].reactions).toEqual([
+      { emoji: '👍', count: 2, mine: true, by: ['alice@example.test', 'bob@example.test'] },
+      { emoji: '❤️', count: 1, mine: true, by: ['bob@example.test'] },
+      { emoji: '👀', count: 1, mine: true, by: ['bob@example.test'] },
+    ])
+
+    const back = await json(await react(bob.key, thread.id, '👍', 'DELETE'))
+    expect(back.reactions[0]).toEqual({
+      emoji: '👍',
+      count: 1,
+      mine: false,
+      by: ['alice@example.test'],
+    })
+    expect((await react(bob.key, thread.id, '👍', 'DELETE')).status).toBe(200)
+
+    // Replies too; deleting the thread takes every reaction with it.
+    const reply = await json(await add(env, alice.key, { body: 'Yes', parentId: thread.id }))
+    expect((await json(await react(bob.key, reply.id, '🎉'))).reactions).toHaveLength(1)
+    const siteId = (await env.store.findSite('hello'))?.id as string
+    expect(await env.store.listReactions(siteId)).toHaveLength(4)
+    await api(env, bob.key, 'DELETE', `/api/sites/hello/comments/${thread.id}`)
+    expect(await env.store.listReactions(siteId)).toEqual([])
+  })
+
+  it('reactions: only the six, at most REACTIONS_PER_COMMENT_MAX, only where comments are read', async () => {
+    const { env, alice, bob } = await twoUsers()
+    const thread = await json(await add(env, bob.key, { body: 'React' }))
+    const react = (key: string, emoji: string, id = thread.id, site = 'hello') =>
+      api(
+        env,
+        key,
+        'PUT',
+        `/api/sites/${site}/comments/${id}/reactions/${encodeURIComponent(emoji)}`
+      )
+    for (const emoji of ['🍕', 'pizza', '👍👍']) {
+      const res = await react(bob.key, emoji)
+      expect(res.status).toBe(400)
+      expect((await json(res)).error.code).toBe('unknown_reaction')
+    }
+    expect((await react(bob.key, '👍', 'nope')).status).toBe(404)
+
+    const site = await env.store.findSite('hello')
+    for (let i = 0; i < REACTIONS_PER_COMMENT_MAX; i++) {
+      await env.store.putReaction({
+        siteId: site?.id as string,
+        commentId: thread.id,
+        emoji: '👍',
+        author: { kind: 'user', email: `p${i}@example.test` },
+        createdAt: '2026-01-01T00:00:00.000Z',
+      })
+    }
+    const full = await react(alice.key, '👀')
+    expect(full.status).toBe(400)
+    expect((await json(full)).error.code).toBe('too_many_reactions')
+
+    // A site the reviewer can't see is a missing site; so is one with comments off.
+    await deploy(env, alice.key, 'mine', 'v1', { access: 'only_me' })
+    const own = await json(await add(env, alice.key, { body: 'Private' }, 'mine'))
+    const hidden = await react(bob.key, '👍', own.id, 'mine')
+    expect(hidden.status).toBe(404)
+    expect((await json(hidden)).error.message).toBe('No site named "mine"')
+    const anonymous = await env.app.request(
+      `/api/sites/mine/comments/${own.id}/reactions/${encodeURIComponent('👍')}`,
+      { method: 'PUT' }
+    )
+    expect(anonymous.status).toBe(401)
+  })
+
   it('authors delete their own; the owner deletes any (a thread with its replies)', async () => {
     const { env, alice, bob } = await twoUsers()
     const carol = await createUser(env, 'carol@example.test')
@@ -221,6 +314,7 @@ describe('comments', () => {
       ['POST', '/api/sites/hello/comments', { body: 'x' }],
       ['PATCH', '/api/sites/hello/comments/x', { resolved: true }],
       ['DELETE', '/api/sites/hello/comments/x'],
+      ['PUT', '/api/sites/hello/comments/x/reactions/eyes'],
     ] as const) {
       const res = await api(env, alice.key, method, path, body)
       expect({ method, status: res.status }).toEqual({ method, status: 404 })

@@ -203,6 +203,8 @@ export function inProcessOperations(deps: Deps, user: User, principal: Principal
     listComments: (name, opts) => comments.listComments(deps, actor, name, opts),
     addComment: (name, input) => comments.addComment(deps, actor, name, input),
     editComment: (name, id, body) => comments.editComment(deps, actor, name, id, body),
+    reactToComment: (name, id, emoji, on) =>
+      comments.reactToComment(deps, actor, name, id, emoji, on),
     resolveComment: (name, id, resolved) =>
       comments.resolveComment(deps, actor, name, id, resolved),
     deleteComment: (name, id) => comments.deleteComment(deps, actor, name, id),

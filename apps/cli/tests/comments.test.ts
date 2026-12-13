@@ -2,7 +2,13 @@ import { ADDRESS_COMMENTS, type Comment, type CommentList } from '@fling/shared'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { afterEach, describe, expect, it } from 'vitest'
-import { runComment, runComments, runResolve, runUncomment } from '../src/commands/comments.ts'
+import {
+  runComment,
+  runComments,
+  runReact,
+  runResolve,
+  runUncomment,
+} from '../src/commands/comments.ts'
 import { createMcpServer } from '../src/mcp.ts'
 import { commentsEnabled } from '../src/sites.ts'
 import {
@@ -45,7 +51,12 @@ const LIST: CommentList = {
       anchor: { x: 10, y: 20, quote: 'teh quick fox' },
     }),
     comment('t2', { resolvedAt: '2026-10-02T10:00:00.000Z' }),
-    comment('r1', { parentId: 't1', body: 'Fixed', author: { kind: 'user', email: 'a@x.test' } }),
+    comment('r1', {
+      parentId: 't1',
+      body: 'Fixed',
+      author: { kind: 'user', email: 'a@x.test' },
+      reactions: [{ emoji: '🎉', count: 1, mine: false, by: ['bob@example.test'] }],
+    }),
   ],
   can: { create: true, resolve: true, deleteAny: false },
 }
@@ -66,6 +77,7 @@ describe('fling comments / comment / resolve / uncomment', () => {
     expect(text).toContain('  Typo here')
     expect(text).toContain('↳')
     expect(text).toContain('    Fixed')
+    expect(text).toContain('    🎉 1')
     expect(text).not.toContain('t2')
     expect(text).toContain('1 open thread (1 resolved')
     expect(text).toContain(`review: ${SERVER}/review/deck`)
@@ -118,6 +130,29 @@ describe('fling comments / comment / resolve / uncomment', () => {
     expect(
       (await captureError(runComment(ctx, 'deck', 'x', { edit: 't1', reply: 't2' }))).message
     ).toMatch(/takes no --path or --reply/)
+  })
+
+  it('reacts with an emoji or its name, and takes a reaction back', async () => {
+    const store = await loggedInStore()
+    const eyes = `/api/sites/deck/comments/t1/reactions/${encodeURIComponent('👀')}`
+    const reacted = comment('t1', {
+      reactions: [{ emoji: '👀', count: 2, mine: true, by: ['me@x.test', 'bob@example.test'] }],
+    })
+    const m = mockFetch({
+      [`PUT ${eyes}`]: () => jsonResponse(reacted),
+      [`DELETE ${eyes}`]: () => jsonResponse(comment('t1', { reactions: [] })),
+    })
+    const { ctx, log, out } = await testContext({ store, fetch: m.fetch })
+    await runReact(ctx, 'deck', 't1', 'eyes', {})
+    expect(m.calls[0]?.method).toBe('PUT')
+    expect(log.lines.join('\n')).toMatch(/Reacted 👀 to t1 on deck/)
+    expect(out.content()).toContain('👀 2')
+    await runReact(ctx, 'deck', 't1', '👀', { remove: true })
+    expect(m.calls[1]?.method).toBe('DELETE')
+    expect(log.lines.join('\n')).toMatch(/Took back 👀 from t1/)
+    const err = await captureError(runReact(ctx, 'deck', 't1', 'pizza', {}))
+    expect(err.message).toMatch(/"pizza" is not a reaction/)
+    expect(m.calls).toHaveLength(2)
   })
 
   it('resolves, reopens and deletes (with confirmation)', async () => {
@@ -178,6 +213,7 @@ describe('MCP comment tools', () => {
       'fling_comment_add',
       'fling_comment_delete',
       'fling_comment_edit',
+      'fling_comment_react',
       'fling_comment_resolve',
       'fling_comments_list',
     ])
@@ -221,5 +257,30 @@ describe('MCP comment tools', () => {
     })
     expect(text(edited)).toMatch(/^Comment t1 on deck edited/)
     expect(body(m.calls.at(-1)?.init ?? {})).toEqual({ body: 'Better words' })
+  })
+
+  it('fling_comment_react puts or deletes the reaction', async () => {
+    const tada = `/api/sites/deck/comments/t1/reactions/${encodeURIComponent('🎉')}`
+    const m = mockFetch({
+      [`PUT ${tada}`]: () =>
+        jsonResponse(
+          comment('t1', { reactions: [{ emoji: '🎉', count: 1, mine: true, by: ['me@x.test'] }] })
+        ),
+      [`DELETE ${tada}`]: () => jsonResponse(comment('t1', { reactions: [] })),
+    })
+    const client = await connect({ ...INSTANCE, capabilities: { comments: true } }, m.fetch)
+    const on = await client.callTool({
+      name: 'fling_comment_react',
+      arguments: { name: 'deck', id: 't1', emoji: '🎉' },
+    })
+    expect(text(on)).toMatch(/^Reacted to comment t1 on deck\. Its reactions: 🎉 1\./)
+    const off = await client.callTool({
+      name: 'fling_comment_react',
+      arguments: { name: 'deck', id: 't1', emoji: '🎉', remove: true },
+    })
+    expect(text(off)).toMatch(
+      /^Reaction taken back from comment t1 on deck\. It has no reactions\./
+    )
+    expect(m.calls.filter(c => c.method !== 'GET').map(c => c.method)).toEqual(['PUT', 'DELETE'])
   })
 })

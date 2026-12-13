@@ -1,6 +1,6 @@
 /**
  * Comments on a site: comments (list), comment (add, reply or edit your own; `@<email>` in the text
- * mentions someone), resolve (or reopen), uncomment.
+ * mentions someone), react (or take a reaction back), resolve (or reopen), uncomment.
  */
 import {
   ADDRESS_COMMENTS,
@@ -8,6 +8,10 @@ import {
   type Comment,
   commentThreads,
   mentionsIgnoredNote,
+  REACTION_NAMES,
+  REACTIONS,
+  reactionOf,
+  reactionsLine,
   reviewUrl,
 } from '@fling/shared'
 import chalk from 'chalk'
@@ -19,6 +23,7 @@ import {
   deleteComment,
   editComment,
   listComments,
+  reactToComment,
   resolveComment,
 } from '../sites.ts'
 import { formatDate } from '../utils/output.ts'
@@ -68,9 +73,11 @@ export async function runComments(
       lines.push(`${chalk.dim(c.id)}${state}  ${describe(c, list.site.currentVersionId)}`)
       if (c.anchor?.quote) lines.push(chalk.dim(`  > ${c.anchor.quote}`))
       lines.push(...c.body.split('\n').map(l => `  ${l}`))
+      if (reactionsLine(c)) lines.push(`  ${reactionsLine(c)}`)
       for (const r of replies) {
         lines.push(`  ${chalk.dim('↳')} ${describe(r, list.site.currentVersionId)}`)
         lines.push(...r.body.split('\n').map(l => `    ${l}`))
+        if (reactionsLine(r)) lines.push(`    ${reactionsLine(r)}`)
       }
     }
     const summary = chalk.dim(
@@ -119,6 +126,26 @@ export async function runComment(
   )
   warnIgnored(ctx, comment)
   ctx.out.data(comment, () => reviewPage(ctx, name, comment.path))
+}
+
+export async function runReact(
+  ctx: CommandContext,
+  name: string,
+  id: string,
+  emoji: string,
+  opts: { remove?: boolean }
+): Promise<void> {
+  const reaction = reactionOf(emoji)
+  if (!reaction) {
+    throw new CliError(`"${emoji}" is not a reaction`, {
+      hint: `Use one of ${REACTIONS.map(r => `${r} (${REACTION_NAMES[r]})`).join(', ')}.`,
+    })
+  }
+  const comment = await reactToComment(commentsClient(ctx), name, id, reaction, !opts.remove)
+  ctx.log.success(
+    opts.remove ? `Took back ${reaction} from ${id}` : `Reacted ${reaction} to ${id} on ${name}`
+  )
+  ctx.out.data(comment, () => reactionsLine(comment) || 'No reactions')
 }
 
 export async function runResolve(

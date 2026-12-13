@@ -141,7 +141,8 @@ describe('what the lifecycle reads', () => {
     })
     expect(del.status).toBe(204)
     expect(c.counts.blobs).toBe(0)
-    expect(c.counts.table).toBeLessThanOrEqual(23)
+    // The recovery file's records include the comments' reactions: one query of their own.
+    expect(c.counts.table).toBeLessThanOrEqual(24)
     c.reset()
     const res = await env.app.request(`/api/admin/deleted/${site?.id}/restore`, {
       method: 'POST',

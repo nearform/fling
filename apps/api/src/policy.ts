@@ -171,6 +171,8 @@ export const accessOf = (site: AccessFields): Access =>
  *   comment.resolve     PATCH …/comments/:id { resolved }, fling_comment_resolve (any thread)
  *   comment.edit.own    PATCH …/comments/:id { body }, fling_comment_edit: change the text of a
  *                       comment the actor wrote (`canEditComment`); nobody edits anyone else's
+ *   comment.react       PUT, DELETE …/comments/:id/reactions/:emoji, fling_comment_react: add
+ *                       or take back one's own reaction to a comment
  *   comment.delete      DELETE …/comments/:id, fling_comment_delete: anyone's comment
  *   comment.delete.own  the same, for a comment the actor wrote (`canDeleteComment`)
  *   response.read.all   see everyone's responses to a form whose visibility is `own`
@@ -186,8 +188,8 @@ export const accessOf = (site: AccessFields): Access =>
  *
  * Comments are the conversation around a site, so everyone who can see a site by signing in
  * takes part: owners, publishers and members (on a restricted site, only its owners, publishers
- * and viewers) read, write and resolve (resolving is reversible, and review threads are closed by
- * whoever addressed them), edit and delete what they wrote; only owners delete anyone's. Guests take part where they are viewers, and on public
+ * and viewers) read, write, react and resolve (resolving is reversible, and review threads are
+ * closed by whoever addressed them), edit and delete what they wrote; only owners delete anyone's. Guests take part where they are viewers, and on public
  * sites; a private site that isn't restricted is the members', so a guest gets nothing there,
  * not even `site.view`.
  * Admins take part in every site's comments, and from their browser session delete anyone's.
@@ -221,6 +223,7 @@ export const ACTIONS = [
   'comment.create',
   'comment.resolve',
   'comment.edit.own',
+  'comment.react',
   'comment.delete',
   'comment.delete.own',
   'response.read.all',
@@ -278,6 +281,7 @@ const RULES: Record<Action, (role: Role, access: Access) => boolean> = {
   'comment.create': signedIn,
   'comment.resolve': signedIn,
   'comment.edit.own': signedIn,
+  'comment.react': signedIn,
   'comment.delete': ownerOrAdminSession,
   'comment.delete.own': signedIn,
   'response.read.all': ownerOrAdmin,

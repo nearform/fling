@@ -11,6 +11,10 @@ import {
   mentionsIgnoredNote,
   mentionsIn,
   normalizeCommentPath,
+  REACTION_NAMES,
+  REACTIONS,
+  reactionOf,
+  reactionsLine,
   UpdateCommentRequestSchema,
 } from '../src/comments.ts'
 
@@ -83,6 +87,29 @@ describe('commentThreads', () => {
       ['a', ['r1', 'r3']],
       ['b', ['r2']],
     ])
+  })
+})
+
+describe('reactionOf', () => {
+  it('takes each reaction as its emoji or its name, and nothing else', () => {
+    for (const r of REACTIONS) {
+      expect(reactionOf(r)).toBe(r)
+      expect(reactionOf(` ${REACTION_NAMES[r].toUpperCase()} `)).toBe(r)
+    }
+    expect(reactionOf('❤')).toBe('❤️')
+    for (const s of ['', '🍕', 'pizza', '👍👍', '+2']) expect(reactionOf(s)).toBeNull()
+  })
+
+  it('reactionsLine sums them up', () => {
+    expect(reactionsLine({})).toBe('')
+    expect(
+      reactionsLine({
+        reactions: [
+          { emoji: '👍', count: 2, mine: false, by: [] },
+          { emoji: '👀', count: 1, mine: true, by: [] },
+        ],
+      })
+    ).toBe('👍 2 · 👀 1')
   })
 })
 

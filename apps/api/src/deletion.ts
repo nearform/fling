@@ -10,7 +10,7 @@
  *   1. The recovery file, `sites/<siteId>/deleted.json` (`deletedKey`), and one for each of the
  *      site's Paths at `sites/<pathId>/deleted.json` (a Path's files have their own prefix):
  *      `format: 1`, the domain records (never Table items): the site record, its versions,
- *      comments and form responses, its Paths' ids, the names of its secrets (never a value,
+ *      comments and form responses, the comments' reactions, its Paths' ids, the names of its secrets (never a value,
  *      sealed or not), who deleted it, when, and the bytes its versions hold. A Path's holds its
  *      Path record and versions. One already there is kept when a deleted-site record names it:
  *      a retried delete keeps the first, complete snapshot. One no record names is left from an
@@ -119,6 +119,7 @@ import {
   firstOwner,
   isLiveInvitation,
   type PathRecord,
+  type ReactionRecord,
   type ServerMark,
   type SiteAudience,
   type SiteRecord,
@@ -178,6 +179,13 @@ const CommentSnapshotSchema = z.looseObject({
   createdAt: z.string(),
 })
 
+const ReactionSnapshotSchema = z.looseObject({
+  siteId: z.string(),
+  commentId: z.string(),
+  emoji: z.string(),
+  createdAt: z.string(),
+})
+
 const PathSnapshotSchema = z.looseObject({
   siteId: z.string(),
   folder: z.string(),
@@ -207,6 +215,8 @@ export const SiteRecoverySchema = z.object({
   site: SiteSnapshotSchema,
   versions: z.array(VersionSnapshotSchema),
   comments: z.array(CommentSnapshotSchema),
+  /** absent from files written before comments had reactions */
+  reactions: z.array(ReactionSnapshotSchema).optional(),
   paths: z.array(z.object({ folder: z.string(), pathId: z.string() })),
   /** the names of its secrets; never a value */
   secrets: z.array(z.string()),
@@ -225,10 +235,11 @@ export const PathRecoverySchema = z.object({
 export type PathRecovery = z.infer<typeof PathRecoverySchema>
 
 /** What a delete writes: the same files, with the records as the store has them. */
-type SiteRecoveryFile = Omit<SiteRecovery, 'site' | 'versions' | 'comments'> & {
+type SiteRecoveryFile = Omit<SiteRecovery, 'site' | 'versions' | 'comments' | 'reactions'> & {
   site: SiteRecord
   versions: VersionRecord[]
   comments: CommentRecord[]
+  reactions: ReactionRecord[]
 }
 type PathRecoveryFile = Omit<PathRecovery, 'path' | 'versions'> & {
   path: PathRecord
@@ -350,9 +361,10 @@ export async function removeTarget(deps: Deps, target: Target, by: string) {
     const listed = paths.map(t => ({ folder: t.path.folder, pathId: t.path.id }))
     if (!path) {
       await writeRecovery(deps, site.id, recorded, async () => {
-        const [versions, comments, secrets] = await Promise.all([
+        const [versions, comments, reactions, secrets] = await Promise.all([
           deps.store.listVersions(site),
           deps.store.listComments(site.id),
+          deps.store.listReactions(site.id),
           deps.store.listSiteSecrets(site.id),
         ])
         bytes += bytesOf(versions)
@@ -365,6 +377,7 @@ export async function removeTarget(deps: Deps, target: Target, by: string) {
           site,
           versions,
           comments,
+          reactions,
           paths: listed,
           secrets: secrets.map(s => s.name),
         }
@@ -650,6 +663,9 @@ export async function restoreSite(
   await putVersions(deps, ref, file.versions)
   await mapLimit(file.comments, CONCURRENCY, c =>
     deps.store.createComment(c as unknown as CommentRecord)
+  )
+  await mapLimit(file.reactions ?? [], CONCURRENCY, r =>
+    deps.store.putReaction(r as unknown as ReactionRecord)
   )
   const paths = await mapLimit(pathFiles, CONCURRENCY, async pf => {
     const recorded = pf.path as unknown as PathRecord

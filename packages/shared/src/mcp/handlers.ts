@@ -50,6 +50,7 @@ import {
   normalizePathFolder,
   preferencesUpdateOf,
   privateAudience,
+  reactionsLine,
   responsesPageUrl,
   reviewUrl,
   roleLabel,
@@ -713,6 +714,20 @@ export const mcpHandlers: { [K in SharedTool]: McpHandler<ToolInput<K>> } = {
       return {
         summary: `Comment ${comment.id} on ${args.name} edited.${mentionsIgnoredNote(comment)} Review page: ${review}`,
         data: { ...comment, reviewUrl: review },
+      }
+    },
+  },
+
+  commentReact: {
+    gate: GATES.comments,
+    async run(args, ops) {
+      const comment = await ops.reactToComment(args.name, args.id, args.emoji, !args.remove)
+      const now = reactionsLine(comment)
+      return {
+        summary:
+          `${args.remove ? 'Reaction taken back from' : 'Reacted to'} comment ${comment.id} on ${args.name}.` +
+          (now ? ` Its reactions: ${now}.` : ' It has no reactions.'),
+        data: comment,
       }
     },
   },

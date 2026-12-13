@@ -1,4 +1,4 @@
-import type { Comment, CommentAnchor, CommentThread } from '@fling/shared'
+import type { Comment, CommentAnchor, CommentList, CommentThread } from '@fling/shared'
 import { describe, expect, it } from 'vitest'
 import {
   agentPrompt,
@@ -25,6 +25,7 @@ import {
   panelWidthBounds,
   pinNumbers,
   pinsFor,
+  reactionTitle,
   reviewHref,
   reviewPath,
   reviewTarget,
@@ -40,6 +41,7 @@ import {
   unreadIds,
   unreadThreadCount,
   visibleThreads,
+  withReaction,
 } from '../src/lib/review'
 
 describe('review helpers', () => {
@@ -204,6 +206,47 @@ describe('the comments panel', () => {
   const thread = (c: Comment, replies: Comment[] = []): CommentThread => ({ comment: c, replies })
   const pinAt = (docY: number): CommentAnchor => ({ x: 10, y: 10, docY })
   const ids = (ts: CommentThread[]) => ts.map(t => t.comment.id)
+
+  it('a reaction shows at once: added in REACTIONS order, counted, taken back to nothing', () => {
+    const me = 'me@example.test'
+    const list = (c: Comment): CommentList => ({
+      site: { name: 's', url: 'https://s.test/', currentVersionId: null },
+      comments: [c, comment('other')],
+      can: { create: true, resolve: true, deleteAny: false },
+    })
+    const start = list(
+      comment('a', { reactions: [{ emoji: '👀', count: 1, mine: false, by: ['bo@example.test'] }] })
+    )
+    const liked = withReaction(start, 'a', '👍', me, true)
+    expect(liked.comments[0]?.reactions).toEqual([
+      { emoji: '👍', count: 1, mine: true, by: [me] },
+      { emoji: '👀', count: 1, mine: false, by: ['bo@example.test'] },
+    ])
+    expect(liked.comments[1]).toEqual(start.comments[1])
+    const both = withReaction(liked, 'a', '👀', me, true)
+    expect(both.comments[0]?.reactions?.[1]).toEqual({
+      emoji: '👀',
+      count: 2,
+      mine: true,
+      by: ['bo@example.test', me],
+    })
+    // Adding again changes nothing; taking back the last one leaves no pill.
+    expect(withReaction(both, 'a', '👀', me, true)).toEqual(both)
+    const back = withReaction(both, 'a', '👍', me, false)
+    expect(back.comments[0]?.reactions?.map(r => r.emoji)).toEqual(['👀'])
+    expect(withReaction(list(comment('b')), 'b', '🎉', me, false).comments[0]?.reactions).toEqual(
+      []
+    )
+  })
+
+  it('a reaction says who: you first, then the others', () => {
+    const r = (mine: boolean, by: string[]) => ({ emoji: '👍', count: by.length, mine, by })
+    expect(reactionTitle(r(true, ['me@x.test']), 'me@x.test')).toBe('You reacted with 👍')
+    expect(reactionTitle(r(false, ['a@x.test']), 'me@x.test')).toBe('a@x.test reacted with 👍')
+    expect(reactionTitle(r(true, ['a@x.test', 'me@x.test', 'b@x.test']), 'ME@x.test')).toBe(
+      'You, a@x.test and b@x.test reacted with 👍'
+    )
+  })
 
   it('a comment is edited when its text changed; a response answered again is not', () => {
     const at = '2026-01-02T00:00:00.000Z'

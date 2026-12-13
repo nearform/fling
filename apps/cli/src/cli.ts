@@ -11,6 +11,8 @@ import {
   DELETED_PAGE_MAX,
   FORM_TEMPLATE_NAMES,
   FORMS_FILE,
+  REACTION_NAMES,
+  REACTIONS,
   RESPONSE_EXPORT_FORMATS,
   SITE_LIST_PAGE_MAX,
   SITE_SORTS,
@@ -21,7 +23,7 @@ import chalk from 'chalk'
 import { Command, InvalidArgumentError, Option } from 'commander'
 import { runAdminArchivePolicy, runAdminDeleted } from './commands/admin.ts'
 import { runLogin, runLogout, runUse, runWhoami } from './commands/auth.ts'
-import { runComment, runComments, runResolve, runUncomment } from './commands/comments.ts'
+import { runComment, runComments, runReact, runResolve, runUncomment } from './commands/comments.ts'
 import { runDeploy } from './commands/deploy.ts'
 import { runDev } from './commands/dev.ts'
 import { runDoctor } from './commands/doctor.ts'
@@ -684,6 +686,18 @@ program
     action(
       (ctx, name: string, text: string, opts: { path?: string; reply?: string; edit?: string }) =>
         runComment(ctx, name, text, opts)
+    )
+  )
+program
+  .command('react <name> <id> <emoji>')
+  .helpGroup('Comments:')
+  .description(
+    `react to a comment with ${REACTIONS.join(' ')} (or their names: ${REACTIONS.map(r => REACTION_NAMES[r]).join(', ')})`
+  )
+  .option('--remove', 'take your reaction back')
+  .action(
+    action((ctx, name: string, id: string, emoji: string, opts: { remove?: boolean }) =>
+      runReact(ctx, name, id, emoji, opts)
     )
   )
 program

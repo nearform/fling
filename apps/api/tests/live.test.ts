@@ -143,7 +143,7 @@ describe('POST /api/sites/:name/live', () => {
 })
 
 describe('comments tell the live room', () => {
-  it('after adding, editing, resolving, reopening and deleting', async () => {
+  it('after adding, editing, reacting, resolving, reopening and deleting', async () => {
     const env = setup(LIVE)
     const alice = await createUser(env)
     await deploy(env, alice.key, 'hello')
@@ -155,12 +155,18 @@ describe('comments tell the live room', () => {
       await api(env, alice.key, 'POST', '/api/sites/hello/comments', { body: 'Hi', path: '/' })
     )
     await api(env, alice.key, 'PATCH', `/api/sites/hello/comments/${thread.id}`, { body: 'Hello' })
+    const eyes = `/api/sites/hello/comments/${thread.id}/reactions/eyes`
+    await api(env, alice.key, 'PUT', eyes)
+    // Reacting again, or taking back what isn't there, changes nothing and says nothing.
+    await api(env, alice.key, 'PUT', eyes)
+    await api(env, alice.key, 'DELETE', eyes)
+    await api(env, alice.key, 'DELETE', eyes)
     await api(env, alice.key, 'PATCH', `/api/sites/hello/comments/${thread.id}`, { resolved: true })
     await api(env, alice.key, 'PATCH', `/api/sites/hello/comments/${thread.id}`, {
       resolved: false,
     })
     await api(env, alice.key, 'DELETE', `/api/sites/hello/comments/${thread.id}`)
-    expect(published).toEqual(Array(5).fill([site?.id, { type: 'comments' }]))
+    expect(published).toEqual(Array(7).fill([site?.id, { type: 'comments' }]))
   })
 
   it('a hub that fails does not fail the change', async () => {

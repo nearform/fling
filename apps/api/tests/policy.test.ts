@@ -128,6 +128,7 @@ const EXPECTED: Record<Action, Record<Access, string>> = {
   'comment.create': takesPart,
   'comment.resolve': takesPart,
   'comment.edit.own': takesPart,
+  'comment.react': takesPart,
   'comment.delete': changes,
   'comment.delete.own': takesPart,
   // Everyone's responses to an `own` form; the rest see only their own (canSeeResponse).

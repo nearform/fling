@@ -79,6 +79,7 @@ describe('/mcp tools', () => {
         'fling_comment_add',
         'fling_comment_delete',
         'fling_comment_edit',
+        'fling_comment_react',
         'fling_comment_resolve',
         'fling_comments_list',
         'fling_delete',
@@ -651,6 +652,25 @@ describe('/mcp comment tools', () => {
     })
     expect(reply.structuredContent.parentId).toBe(id)
 
+    const reacted = await callTool(env, bearer, 'fling_comment_react', {
+      name: 'deck',
+      id,
+      emoji: 'eyes',
+    })
+    expect(reacted.isError).toBeFalsy()
+    expect(reacted.content[0]?.text).toBe(`Reacted to comment ${id} on deck. Its reactions: 👀 1.`)
+    expect(reacted.structuredContent.reactions).toEqual([
+      { emoji: '👀', count: 1, mine: true, by: ['alice@example.test'] },
+    ])
+    const unknown = await callTool(env, bearer, 'fling_comment_react', {
+      name: 'deck',
+      id,
+      emoji: 'pizza',
+    })
+    expect(unknown.isError).toBe(true)
+    expect(unknown.content[0]?.text).toMatch(/not a reaction/)
+    await callTool(env, bob, 'fling_comment_react', { name: 'deck', id, emoji: '✅' })
+
     const listed = await callTool(env, bearer, 'fling_comments_list', { name: 'deck' })
     const text = listed.content[0]?.text ?? ''
     expect(text).toMatch(
@@ -659,7 +679,17 @@ describe('/mcp comment tools', () => {
     expect(text).toContain(`[${id}] /slides/, current version — bob@example.test`)
     expect(text).toContain('Slide 2 has a typo')
     expect(text).toContain('alice@example.test')
+    expect(text).toContain('  Reactions: 👀 1 · ✅ 1')
     expect(listed.structuredContent.comments).toHaveLength(2)
+    const takenBack = await callTool(env, bob, 'fling_comment_react', {
+      name: 'deck',
+      id,
+      emoji: '✅',
+      remove: true,
+    })
+    expect(takenBack.content[0]?.text).toBe(
+      `Reaction taken back from comment ${id} on deck. Its reactions: 👀 1.`
+    )
 
     const resolved = await callTool(env, bearer, 'fling_comment_resolve', { name: 'deck', id })
     expect(resolved.structuredContent.resolvedBy).toEqual({

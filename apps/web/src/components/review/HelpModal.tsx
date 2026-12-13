@@ -50,8 +50,9 @@ export function HelpModal({ open, onClose }: { open: boolean; onClose: () => voi
               <strong>Filter</strong> can show only the threads that mention you.
             </li>
             <li>
-              React to a comment with the smiley under it: {REACTIONS.join(' ')}. Click a reaction
-              to add yours or take it back; point at it to see who reacted. Nobody is emailed.
+              React to a comment with the smiley beside its check, or after its reactions:{' '}
+              {REACTIONS.join(' ')}. Click a reaction to add yours or take it back; point at it to
+              see who reacted. Nobody is emailed.
             </li>
             <li>
               When a thread has been dealt with, resolve it with its check (<kbd>E</kbd>). Resolved

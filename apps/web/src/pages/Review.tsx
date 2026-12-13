@@ -85,7 +85,14 @@ import { replyFieldId, Thread } from '../components/review/Thread'
 import ThemeToggle from '../components/ThemeToggle'
 import { UserMenu } from '../components/UserMenu'
 import { useInstance } from '../hooks/instance'
-import { useCommentActions, useComments, useForms, useMe, useResponses } from '../hooks/queries'
+import {
+  useCommentActions,
+  useComments,
+  useForms,
+  useMe,
+  useMentionCheck,
+  useResponses,
+} from '../hooks/queries'
 import { type Live, useLive } from '../hooks/useLive'
 import { useLocalStoragePreference } from '../hooks/useLocalStoragePreference'
 import { ApiError, errorMessage } from '../lib/api'
@@ -111,6 +118,7 @@ import {
   linkHost,
   listedIds,
   mentions,
+  mentionsToCheck,
   openCountsByPath,
   openThreadCount,
   PANEL_CHOICE_KEY,
@@ -280,6 +288,13 @@ function ReviewSession({
   // The site's forms: page-kind responses go to the forms tab, out of the threads and pins.
   const email = useMe().data?.email
   const config = useForms(name, formsOn).data?.config ?? null
+  // Mentions the server says reached no one show as plain text, not as chips.
+  const toCheck = useMemo(
+    () => mentionsToCheck(list.comments, list.names, email),
+    [list.comments, list.names, email]
+  )
+  const cannotSee = useMentionCheck(name, toCheck).data
+  const unreached = useMemo(() => new Set(cannotSee ?? []), [cannotSee])
   const split = useMemo(() => splitPageResponses(list.comments, config), [list.comments, config])
   const { pageResponses } = split
   const pageForms = hasKind(config, 'page')
@@ -888,10 +903,7 @@ function ReviewSession({
             controls={PANEL_ID}
           />
           <div className="review-panel-head">
-            <h2
-              id="review-comments-title"
-              className={pageForms ? 'sr-only' : 'text-sm font-semibold'}
-            >
+            <h2 id="review-comments-title" className={pageForms ? 'sr-only' : 'review-panel-title'}>
               Comments
             </h2>
             {pageForms && config ? (
@@ -931,7 +943,7 @@ function ReviewSession({
               </div>
             ) : (
               <span
-                className="review-count text-xs"
+                className="review-panel-count"
                 title={
                   unreadCount > 0
                     ? `${openCount} open, ${unreadCount} with something new`
@@ -946,17 +958,17 @@ function ReviewSession({
               {openCount > 0 && (
                 <button
                   type="button"
-                  className="review-handoff btn btn-ghost btn-xs gap-1"
+                  className="review-handoff"
                   title="Copy a prompt that has your AI assistant work through the open comments"
                   onClick={handOff}
                 >
-                  <SparklesIcon className="h-3.5 w-3.5" aria-hidden />
+                  <SparklesIcon aria-hidden />
                   <span className="review-handoff-label">Hand to your agent</span>
                 </button>
               )}
               <button
                 type="button"
-                className="btn btn-ghost btn-sm btn-square"
+                className="review-icon-button"
                 aria-label="Hide the comments"
                 title="Hide the comments"
                 aria-expanded={panelShown}
@@ -967,22 +979,16 @@ function ReviewSession({
               </button>
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-2 text-sm" hidden={formsTab}>
-            <div className="join" role="group" aria-label="Which comments">
+          <div className="review-panel-tools" hidden={formsTab}>
+            <div className="review-segmented" role="group" aria-label="Which comments">
               <button
                 type="button"
-                className={`btn btn-xs join-item ${scope === 'page' ? 'btn-active' : ''}`}
                 aria-pressed={scope === 'page'}
                 onClick={() => setScope('page')}
               >
                 This page
               </button>
-              <button
-                type="button"
-                className={`btn btn-xs join-item ${scope === 'all' ? 'btn-active' : ''}`}
-                aria-pressed={scope === 'all'}
-                onClick={() => setScope('all')}
-              >
+              <button type="button" aria-pressed={scope === 'all'} onClick={() => setScope('all')}>
                 All pages
               </button>
             </div>
@@ -998,7 +1004,7 @@ function ReviewSession({
               onSort={setSort}
             />
             {config && !pageForms && (
-              <Link to={responsesHref(name)} className="link ms-auto text-xs">
+              <Link to={responsesHref(name)} className="link text-xs">
                 {config.title}
               </Link>
             )}
@@ -1038,7 +1044,7 @@ function ReviewSession({
                   me={email}
                 />
                 {groups.length === 0 ? (
-                  <div className="space-y-2 py-6 text-center text-sm text-secondary">
+                  <div className="space-y-2 px-4 py-6 text-center text-sm text-secondary">
                     <ChatBubbleLeftRightIcon className="mx-auto h-6 w-6 text-muted" aria-hidden />
                     <p>
                       {scope === 'page'
@@ -1071,14 +1077,14 @@ function ReviewSession({
                         <h3 className="review-group-head">
                           <button
                             type="button"
-                            className="link min-w-0 truncate font-mono"
+                            className="min-w-0 truncate font-mono"
                             title={`Go to ${g.path}`}
                             onClick={() => go(g.path)}
                           >
                             {g.path}
                           </button>
-                          <span className="review-count text-xs">
-                            {g.open}
+                          <span className="review-section-count">
+                            · {g.open}
                             <span className="sr-only"> open</span>
                           </span>
                         </h3>
@@ -1093,11 +1099,12 @@ function ReviewSession({
                               {(part.kind === 'notes' || g.notes.length > 0) && (
                                 <h4 className="review-subhead">
                                   {part.kind === 'notes' ? (
-                                    <DocumentTextIcon className="h-3.5 w-3.5" aria-hidden />
+                                    <DocumentTextIcon className="h-3 w-3" aria-hidden />
                                   ) : (
-                                    <MapPinIcon className="h-3.5 w-3.5" aria-hidden />
+                                    <MapPinIcon className="h-3 w-3" aria-hidden />
                                   )}
                                   {part.label}
+                                  <span className="review-section-count">· {part.list.length}</span>
                                 </h4>
                               )}
                               <ol className="review-thread-list">
@@ -1123,6 +1130,7 @@ function ReviewSession({
                                     onHover={on => hoverPin(on ? t.comment.id : null)}
                                     config={config}
                                     me={email}
+                                    unreached={unreached}
                                   />
                                 ))}
                               </ol>

@@ -1,10 +1,10 @@
 /**
  * The comments panel's one Filter menu: which threads show (open, resolved or all), only the
  * reviewer's own (threads they started or replied in), only those that mention them, and the
- * order they are listed in. The
- * button says when the filter differs from the default.
+ * order they are listed in. The button sums up the choice ("Open · Page order"), in the accent
+ * colour when the filter differs from the default.
  */
-import { AdjustmentsHorizontalIcon } from '@heroicons/react/24/outline'
+import { FunnelIcon } from '@heroicons/react/24/outline'
 import { useId } from 'react'
 import type { ThreadSort, ThreadStatus } from '../../lib/review'
 import { Menu } from './Menu'
@@ -45,16 +45,24 @@ export function FilterMenu({
 }) {
   const id = useId()
   const changed = status !== 'open' || mine || mentionsMe
+  const summary = [
+    STATUSES.find(s => s.value === status)?.label,
+    mine && canMine && 'Mine',
+    mentionsMe && canMine && 'Mentions me',
+    SORTS.find(s => s.value === sort)?.label,
+  ]
+    .filter(Boolean)
+    .join(' · ')
   return (
     <Menu
-      label="Filter and sort the comments"
-      align="start"
-      buttonClassName={`btn btn-xs gap-1 ${changed ? 'btn-active' : 'btn-ghost'}`}
+      label={`Filter and sort: ${summary}`}
+      align="end"
+      className="review-filter-menu"
+      buttonClassName={`review-filter-button ${changed ? 'is-changed' : ''}`}
       button={
         <>
-          <AdjustmentsHorizontalIcon className="h-3.5 w-3.5" aria-hidden />
-          Filter
-          {changed && <span className="review-filter-dot" aria-hidden />}
+          <FunnelIcon aria-hidden />
+          <span className="truncate">{summary}</span>
         </>
       }
     >

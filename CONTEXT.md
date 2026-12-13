@@ -645,7 +645,9 @@ nobody. An edit tells only the people it newly mentions. Review mode suggests th
 members of the groups those name and its commenters, each kept only if they can see it, so the
 list never names anyone the site doesn't. The review page shows a mention as `@<name>`: a chip
 with the profile name (the comments list's `names`, only for the addresses its comments mention;
-else the address before the @), the reviewer's own highlighted; its fields show a picked or loaded
+else the address before the @), the reviewer's own highlighted, and plain text for a mention the
+people endpoint says reaches nobody (its `cannotSee` for the addresses neither named nor the
+reviewer, `mentionsToCheck`); its fields show a picked or loaded
 mention by name and send `@<email>` (`mentionsToEmails`, `apps/web/src/lib/review.ts`). The
 Filter menu has **Mentions me**.
 

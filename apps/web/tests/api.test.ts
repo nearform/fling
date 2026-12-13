@@ -1,7 +1,7 @@
 import { MeSchema } from '@fling/shared'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, api, isUnauthorized, request } from '../src/lib/api'
-import { daysAgo, timeAgo } from '../src/lib/format'
+import { daysAgo, shortTimeAgo, timeAgo } from '../src/lib/format'
 
 function respond(status: number, body?: unknown) {
   const text = body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body)
@@ -123,6 +123,25 @@ describe('timeAgo', () => {
     expect(timeAgo('2026-01-02T11:59:30Z', now)).toBe('just now')
     expect(timeAgo('2026-01-02T09:00:00Z', now)).toBe('3 hours ago')
     expect(timeAgo('2026-01-01T12:00:00Z', now)).toBe('yesterday')
+  })
+})
+
+describe('shortTimeAgo', () => {
+  it('names the largest whole unit in a letter or two', () => {
+    const now = Date.parse('2026-01-02T12:00:00Z')
+    expect(shortTimeAgo('2026-01-02T11:59:30Z', now)).toBe('now')
+    expect(shortTimeAgo('2026-01-02T11:07:00Z', now)).toBe('53m')
+    expect(shortTimeAgo('2026-01-02T09:30:00Z', now)).toBe('2h')
+    expect(shortTimeAgo('2025-12-30T12:00:00Z', now)).toBe('3d')
+    expect(shortTimeAgo('2025-12-12T12:00:00Z', now)).toBe('3w')
+    expect(shortTimeAgo('2025-09-01T12:00:00Z', now)).toBe('4mo')
+    expect(shortTimeAgo('2023-12-01T12:00:00Z', now)).toBe('2y')
+  })
+
+  it('counts a time ahead of this clock as now, and an unreadable one as a dash', () => {
+    const now = Date.parse('2026-01-02T12:00:00Z')
+    expect(shortTimeAgo('2026-01-02T12:05:00Z', now)).toBe('now')
+    expect(shortTimeAgo('nonsense', now)).toBe('—')
   })
 })
 

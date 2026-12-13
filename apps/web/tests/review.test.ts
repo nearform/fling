@@ -15,6 +15,7 @@ import {
   mentionAt,
   mentionName,
   mentions,
+  mentionsToCheck,
   mentionsToEmails,
   mentionsToNames,
   nearestSnap,
@@ -318,6 +319,21 @@ describe('the comments panel', () => {
     expect(mentionName('ana@example.test', null)).toBe('ana')
     expect(mentionName('ana@example.test', '  Ana\n Silva ')).toBe('Ana Silva')
     expect(mentionName('ana@example.test', 'ana@elsewhere.test')).toBe('ana')
+  })
+
+  it('asks about the reach of mentions only for people neither named nor the reader', () => {
+    const comments = [
+      comment('a', { body: 'Hi @ben@example.test and @eve@example.test' }),
+      comment('b', { body: '@me@example.test @ana@example.test @eve@example.test' }),
+      comment('c', {
+        body: '@zed@example.test',
+        response: { formId: 'f', data: {}, versionId: null },
+      }),
+    ]
+    expect(
+      mentionsToCheck(comments, { 'ana@example.test': 'Ana Silva' }, 'Me@example.test')
+    ).toEqual(['ben@example.test', 'eve@example.test'])
+    expect(mentionsToCheck([], undefined, null)).toEqual([])
   })
 
   describe('mentions shown as names in a field', () => {

@@ -43,7 +43,8 @@ result afterwards. Editing a comment emails only the people it newly mentions. A
 up to {{fact:mentions-max}} people.
 
 Mentions show as chips with the person's name (their address is the tooltip), and the ones of you
-stand out. The comment itself holds the address, so `fling comment`, your assistant and the
+stand out. A mention of someone who can't open the site stays plain text, so you can tell it
+reached nobody. The comment itself holds the address, so `fling comment`, your assistant and the
 emails show `@` and the address. **Filter** can show only the threads that
 mention you.
 
@@ -105,14 +106,17 @@ shorter. Beside the site, drag their edge to make them wider; your browser remem
   each page's address. **Filter** shows open, resolved or all threads, only yours (threads you
   started or replied in) or only those that mention you, and sorts them by where they are on the page, newest first, or unread
   first. The eye button in the header hides the pins.
-- Click a thread to open it: its replies and a **Reply…** box appear. The check at its top right
-  resolves it, or reopens it once resolved. The **⋯** menu copies a link to the thread, or deletes
-  it.
+- Each thread shows its author's avatar with the pin's number on it, and how long ago it was
+  written (point at the time for the date). Click a thread to open it: its replies and a
+  **Reply…** box appear. The check at its top right resolves it, or reopens it once resolved. The
+  **⋯** menu copies a link to the thread, or deletes it. The check and **⋯** show when you point
+  at the thread, open it or move to it with the keyboard.
 - To change what you wrote, choose **Edit** in its **⋯** menu, change the text, and press
-  **Save** (or Enter); Esc leaves it as it was. An edited comment says **(edited)**; point
+  **Save** (or Enter); Esc leaves it as it was. An edited comment says **edited**; point
   at it for when.
-- Under each comment, the smiley offers the reactions. Click a reaction under a comment to add
-  yours, or click it again to take it back; point at it to see who reacted.
+- The smiley offers the reactions: beside the check and **⋯** on a comment with none, after its
+  reactions on one with some. Click a reaction under a comment to add yours, or click it again to
+  take it back; point at it to see who reacted.
 - Pointing at a thread raises its pin in the page, and pointing at a pin marks its thread. When
   pins are scrolled out of view, a count at the top or bottom of the page takes you to the nearest.
 - A dot marks what others wrote since you last had the review page open in this browser.

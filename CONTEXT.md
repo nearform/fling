@@ -646,6 +646,15 @@ members of the groups those name and its commenters, each kept only if they can 
 list never names anyone the site doesn't. Mentions show as chips, the reviewer's own
 highlighted, and the Filter menu has **Mentions me**.
 
+**Reaction** — one person's emoji on a comment or reply, from a fixed set (`REACTIONS`: 👍 ❤️ 🎉 👀
+✅ 😄, each with a name such as `eyes`, `packages/shared/src/comments.ts`). A record of its own
+(`REACTION#<commentId>#<emoji>#<person>` in the site's partition, beside the comments), so adding one
+again changes nothing and two people reacting at once never overwrite each other. Whoever may read
+a site's comments may react (`comment.react`, `reactToComment` in `apps/api/src/comments.ts`), at
+most `REACTIONS_PER_COMMENT_MAX` on a comment; a reaction notifies nobody, and deleting a comment
+deletes its reactions. Every comment carries its reactions summed by emoji (`reactions`: count,
+whether one is the caller's, who). Review mode shows them as pills under each comment.
+
 **Page note** — a thread with no pin (`anchor: null`): about a page as a whole rather than a
 spot on it. The comments panel lists a page's notes above its pins, with a page icon in place of a
 number, and the new-comment box offers **Note on this page** beside **Pin** (`isPageNote`,

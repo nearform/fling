@@ -9,6 +9,7 @@
  * Clicking anywhere on it that isn't a control selects it. Edit turns a comment's text into a
  * field in place, until it is saved or cancelled. Mentions (`@<email>`) show as chips, the
  * reviewer's own highlighted; typing `@` in a reply or an edit suggests people (MentionField).
+ * Under each comment's text are its reactions and the button to add one (Reactions).
  */
 import {
   authorLabel,
@@ -44,6 +45,7 @@ import { ConfirmModal } from '../ConfirmModal'
 import { ResponseView } from './Forms'
 import { MentionField } from './MentionField'
 import { Menu, MenuItem } from './Menu'
+import { Reactions } from './Reactions'
 
 /** The id of a thread's reply field, for the R shortcut. */
 export const replyFieldId = (threadId: string) => `reply-${threadId}`
@@ -229,6 +231,7 @@ export function Thread({
             quote={comment.anchor?.quote}
             editor={editor(comment)}
             me={me}
+            footer={<Reactions name={name} comment={comment} me={me} />}
           />
           {!selected && replies.length > 0 && lastReply && (
             <button type="button" className="review-replies-summary" onClick={onSelect}>
@@ -249,6 +252,7 @@ export function Thread({
                     unread={unread.has(r.id)}
                     editor={editor(r)}
                     me={me}
+                    footer={<Reactions name={name} comment={r} me={me} />}
                     actions={
                       (r.canEdit || r.canDelete) && (
                         <Menu
@@ -509,7 +513,7 @@ export function AuthorAvatar({ author }: { author: CommentAuthor }) {
  * A comment: its head row (an optional lead, the avatar, the author, the time, "edited",
  * "Outdated", the unread dot and its actions) over its text, or its answers when it is a response
  * to a known form (`form`). `clamp` cuts long text to a few lines; `editor`, while the comment is
- * being edited, takes the text's place.
+ * being edited, takes the text's place; `footer` (its reactions) goes under the text.
  */
 export function CommentBody({
   comment,
@@ -522,6 +526,7 @@ export function CommentBody({
   quote,
   editor,
   me,
+  footer,
 }: {
   comment: Comment
   /** the site's live version */
@@ -535,6 +540,7 @@ export function CommentBody({
   editor?: ReactNode
   /** the reviewer's address: a mention of them is highlighted */
   me?: string | null
+  footer?: ReactNode
 }) {
   const outdated = comment.versionId !== null && comment.versionId !== current
   const edited = editedAt(comment)
@@ -578,6 +584,7 @@ export function CommentBody({
             <CommentText body={comment.body} me={me} />
           </p>
         ))}
+      {!editor && footer}
     </div>
   )
 }

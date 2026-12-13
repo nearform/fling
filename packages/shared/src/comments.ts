@@ -13,6 +13,10 @@
 // can see the site, as its access stands, are mentioned (the API checks each through policy and
 // returns the rest as `mentionsIgnored`); a mention is plain text, so every client shows it as
 // written.
+//
+// Anyone who can read a site's comments may react to one with an emoji from a fixed set
+// (`REACTIONS`): one of each per person, at most REACTIONS_PER_COMMENT_MAX on a comment. A
+// reaction tells nobody; open review pages hear of it as of any change to the comments.
 
 import { z } from 'zod'
 import { isMarkdownPath } from './markdown-path.ts'
@@ -33,6 +37,34 @@ export const RESPONSES_PER_SITE_MAX = 10_000
 export const MENTIONS_MAX = 10
 /** People `GET /api/sites/:name/people` lists at most. */
 export const SITE_PEOPLE_MAX = 200
+/** Reactions (every person's, every emoji's) one comment may hold. */
+export const REACTIONS_PER_COMMENT_MAX = 50
+
+/**
+ * The emoji a comment may be reacted to with, in the order clients offer them. A fixed set keeps
+ * the vocabulary small for people and agents: 👀 says "looking at it", ✅ "done".
+ */
+export const REACTIONS = ['👍', '❤️', '🎉', '👀', '✅', '😄'] as const
+export type Reaction = (typeof REACTIONS)[number]
+
+/** Each reaction's name, which the CLI and the MCP tools accept in place of the emoji. */
+export const REACTION_NAMES: Record<Reaction, string> = {
+  '👍': '+1',
+  '❤️': 'heart',
+  '🎉': 'tada',
+  '👀': 'eyes',
+  '✅': 'check',
+  '😄': 'smile',
+}
+
+/** Emoji compared without variation selectors, so a plain ❤ is ❤️. */
+const bare = (s: string) => s.replace(/\uFE0F/g, '')
+
+/** The reaction `input` is (its emoji, or its name from REACTION_NAMES); null when none is. */
+export function reactionOf(input: string): Reaction | null {
+  const s = bare(input.trim()).toLowerCase()
+  return REACTIONS.find(r => bare(r) === s || REACTION_NAMES[r] === s) ?? null
+}
 
 /**
  * `@<email>`: not inside a word or an address (so `ana@example.com` alone is no mention), and
@@ -156,6 +188,15 @@ export const CommentResponseSchema = z.object({
 })
 export type CommentResponse = z.infer<typeof CommentResponseSchema>
 
+/** One emoji's reactions on a comment (an emoji is a string, so a newer server's set still parses). */
+export const CommentReactionSchema = z.object({
+  emoji: z.string(),
+  count: z.number().int().min(1),
+  mine: z.boolean(),
+  by: z.array(z.string()),
+})
+export type CommentReaction = z.infer<typeof CommentReactionSchema>
+
 export const CommentSchema = z.object({
   id: z.string(),
   /** the thread this replies to; null for the comment that starts a thread */
@@ -190,6 +231,12 @@ export const CommentSchema = z.object({
    * cannot see the site. They stay plain text and are not notified.
    */
   mentionsIgnored: z.array(z.string()).optional(),
+  /**
+   * its reactions, one entry per emoji in REACTIONS order: how many, whether the caller's is among
+   * them, and who reacted (authorLabel, oldest first). Always sent; absent from servers without
+   * reactions.
+   */
+  reactions: z.array(CommentReactionSchema).optional(),
 })
 export type Comment = z.infer<typeof CommentSchema>
 
@@ -250,6 +297,13 @@ export const UpdateCommentRequestSchema = z.union([
   z.object({ body: commentText }).strict(),
 ])
 export type UpdateCommentRequest = z.infer<typeof UpdateCommentRequestSchema>
+
+/*
+ * PUT /api/sites/:name/comments/:id/reactions/:emoji → CommentSchema: add the caller's reaction (the
+ * emoji, URL-encoded, or its REACTION_NAMES name); DELETE takes it back. Both are idempotent. 400
+ * `unknown_reaction` for anything not in REACTIONS, 400 `too_many_reactions` past
+ * REACTIONS_PER_COMMENT_MAX. 404 as for the comments.
+ */
 
 /** Someone a comment on the site may mention: their address and, once they have signed in, name. */
 export const SitePersonSchema = z.object({ email: z.string(), name: z.string().nullable() })
@@ -337,6 +391,14 @@ export function mentionsIgnoredNote(comment: Pick<Comment, 'mentionsIgnored'>): 
   const ignored = comment.mentionsIgnored ?? []
   if (ignored.length === 0) return ''
   return ` Not mentioned: ${ignored.join(', ')} can't see this site, so they were not told.`
+}
+
+/**
+ * A comment's reactions in one line (`👍 2 · 👀 1`), as the CLI and the MCP tools show them; '' when
+ * it has none.
+ */
+export function reactionsLine(comment: Pick<Comment, 'reactions'>): string {
+  return (comment.reactions ?? []).map(r => `${r.emoji} ${r.count}`).join(' · ')
 }
 
 /** How an author is shown: their email, or a guest's name marked as such. */

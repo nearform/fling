@@ -296,6 +296,7 @@ const GUEST_TOOLS: ReadonlySet<SharedTool> = new Set<SharedTool>([
   'commentsList',
   'commentAdd',
   'commentEdit',
+  'commentReact',
   'commentResolve',
   'commentDelete',
   'forms',

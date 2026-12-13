@@ -51,7 +51,7 @@ Choose **Restore…** on a row:
 - **A site** asks for the name to restore it as, its own to start with. Its last live version goes
   live again (a site archived before the delete comes back archived<!-- requires: archivePolicy -->,
   as its owners archive one, even when the archive policy archived and deleted it, so the policy
-  never deletes it again<!-- /requires -->), with its Paths, older versions, comments and form responses, and the people and groups
+  never deletes it again<!-- /requires -->), with its Paths, older versions, comments (with their reactions) and form responses, and the people and groups
   it was shared with. If the name has been taken since, the dialog says so and suggests free ones:
   pick one or type another.
 - **A Path** goes back on its site under its own folder. Its site must exist, and the folder must be

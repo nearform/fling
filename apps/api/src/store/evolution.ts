@@ -32,6 +32,7 @@ export type Kind =
   | 'path'
   | 'pathdeploy'
   | 'comment'
+  | 'reaction'
   | 'live'
   | 'liveref'
   | 'oauthclient'

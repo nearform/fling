@@ -3,6 +3,7 @@
  * (so the list is what the keys do), and how review mode works. Opened with `?` or the header's
  * help button; a `<dialog>` (Modal), so focus stays in it and Esc closes it.
  */
+import { REACTIONS } from '@fling/shared'
 import { Link } from 'react-router-dom'
 import {
   isApple,
@@ -47,6 +48,10 @@ export function HelpModal({ open, onClose }: { open: boolean; onClose: () => voi
               Type <kbd>@</kbd> in a comment to mention someone: pick from the people who can see
               the site, and they get an email. Mentions of you are highlighted, and{' '}
               <strong>Filter</strong> can show only the threads that mention you.
+            </li>
+            <li>
+              React to a comment with the smiley under it: {REACTIONS.join(' ')}. Click a reaction
+              to add yours or take it back; point at it to see who reacted. Nobody is emailed.
             </li>
             <li>
               When a thread has been dealt with, resolve it with its check (<kbd>E</kbd>). Resolved

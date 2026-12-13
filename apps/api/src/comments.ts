@@ -1,6 +1,6 @@
 /**
  * Comments on a site, for the API routes and the remote MCP tools: list, add (a thread or a reply),
- * edit your own, resolve/reopen a thread, delete. The site is found by name and every operation asks policy.ts
+ * edit your own, react, resolve/reopen a thread, delete. The site is found by name and every operation asks policy.ts
  * (`comment.*`); a refusal is the same 404 as a site nobody holds. With comments turned off
  * (config `comments`, the `comments` capability) every operation is a 404 too.
  *
@@ -8,8 +8,14 @@
  * and the version being served when it was made. Comments outlive versions; deleting the site
  * deletes them with its partition.
  *
- * Every change (add, edit, resolve, reopen, delete) tells the site's live room `comments`, so open
- * review pages refetch the list (through policy) at once.
+ * Every change (add, edit, react, resolve, reopen, delete) tells the site's live room `comments`,
+ * so open review pages refetch the list (through policy) at once.
+ *
+ * A **reaction** (`reactToComment`) is one person's emoji from REACTIONS on a comment, a record of
+ * its own (`Store.putReaction`): reacting again with the same emoji changes nothing, and a comment
+ * holds at most REACTIONS_PER_COMMENT_MAX. Whoever may read the comments may react
+ * (`comment.react`); a reaction notifies nobody. Every comment carries its reactions, summed by
+ * emoji (`reactionSummary`), and deleting a comment deletes them.
  *
  * A comment's text may mention people (`@<email>`, mentions.ts): adding it, or editing in a new
  * mention, tells each one who can see the site now (`comment.mention`), and the answer lists the
@@ -25,16 +31,21 @@
  * export; to anyone else such a response does not exist (404), replies included.
  */
 import {
+  authorLabel,
   COMMENTS_PER_SITE_MAX,
   type Comment,
   type CommentAnchor,
   type CommentAuthor,
   type CommentList,
+  type CommentReaction,
   formsForPath,
   MENTIONS_MAX,
   mentionsIn,
   normalizeCommentPath,
+  REACTIONS,
+  REACTIONS_PER_COMMENT_MAX,
   RESPONSES_PER_SITE_MAX,
+  reactionOf,
   responseSummary,
   SITE_PEOPLE_MAX,
   type SitePeople,
@@ -59,7 +70,7 @@ import {
 } from './policy.ts'
 import { serversOn } from './servers/index.ts'
 import { auditAdmin, resolveSite } from './sites.ts'
-import type { CommentRecord, SiteRecord } from './store/types.ts'
+import type { CommentRecord, ReactionRecord, SiteRecord } from './store/types.ts'
 import type { Deps } from './types.ts'
 
 /** 404 unless the instance has comments on. */
@@ -81,7 +92,38 @@ const authorOf = (actor: Actor): Extract<CommentAuthor, { kind: 'user' }> => {
   return { kind: 'user', email: actor.email }
 }
 
-export function toComment(actor: Actor, site: SiteRecord, c: CommentRecord): Comment {
+/**
+ * A comment's reactions as clients see them: one entry per emoji, in REACTIONS order (any other
+ * last), each with its reactors oldest first and whether the actor is one of them.
+ */
+export function reactionSummary(
+  actor: Actor,
+  reactions: readonly ReactionRecord[]
+): CommentReaction[] {
+  const rank = (emoji: string) => {
+    const i = (REACTIONS as readonly string[]).indexOf(emoji)
+    return i === -1 ? REACTIONS.length : i
+  }
+  const byEmoji = new Map<string, ReactionRecord[]>()
+  for (const r of [...reactions].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+    byEmoji.set(r.emoji, [...(byEmoji.get(r.emoji) ?? []), r])
+  }
+  return [...byEmoji.entries()]
+    .sort(([a], [b]) => rank(a) - rank(b))
+    .map(([emoji, rs]) => ({
+      emoji,
+      count: rs.length,
+      mine: rs.some(r => isAuthor(actor, r.author)),
+      by: rs.map(r => authorLabel(r.author)),
+    }))
+}
+
+export function toComment(
+  actor: Actor,
+  site: SiteRecord,
+  c: CommentRecord,
+  reactions: readonly ReactionRecord[] = []
+): Comment {
   return {
     id: c.id,
     parentId: c.parentId,
@@ -97,7 +139,13 @@ export function toComment(actor: Actor, site: SiteRecord, c: CommentRecord): Com
     canEdit: !c.response && canEditComment(actor, site, c),
     ...(c.response ? { response: c.response } : {}),
     ...(c.updatedAt ? { updatedAt: c.updatedAt } : {}),
+    reactions: reactionSummary(actor, reactions),
   }
+}
+
+/** A comment as clients see it, with its reactions read from the store. */
+async function withReactions(deps: Deps, actor: Actor, site: SiteRecord, c: CommentRecord) {
+  return toComment(actor, site, c, await deps.store.listReactions(site.id, c.id))
 }
 
 /** A comment of the site the actor may see (a reply: and its thread), or 404. */
@@ -130,10 +178,15 @@ export async function listComments(
   const { site, actor: who } = await commentSite(deps, actor, name, 'comment.read')
   const path = opts.path === undefined ? undefined : normalizeCommentPath(opts.path)
   if (path === null) throw badRequest(`"${opts.path}" is not a page path`)
-  const config = await readForms(deps, site.id, site.currentVersionId)
-  const all = (await deps.store.listComments(site.id))
-    .filter(responseFilter(who, site, config))
-    .sort(byCreatedAt)
+  const [config, stored, reactions] = await Promise.all([
+    readForms(deps, site.id, site.currentVersionId),
+    deps.store.listComments(site.id),
+    deps.store.listReactions(site.id),
+  ])
+  const reactionsOf = new Map<string, ReactionRecord[]>()
+  for (const r of reactions)
+    reactionsOf.set(r.commentId, [...(reactionsOf.get(r.commentId) ?? []), r])
+  const all = stored.filter(responseFilter(who, site, config)).sort(byCreatedAt)
   const threads = new Set(all.filter(c => c.parentId === null).map(c => c.id))
   const comments = all
     .filter(c => c.parentId === null || threads.has(c.parentId))
@@ -145,7 +198,7 @@ export async function listComments(
       currentVersionId: site.currentVersionId,
       ...(serversOn(deps) && site.server?.live ? { hasServer: true } : {}),
     },
-    comments: comments.map(c => toComment(who, site, c)),
+    comments: comments.map(c => toComment(who, site, c, reactionsOf.get(c.id))),
     can: {
       create: can(who, 'comment.create', site),
       resolve: can(who, 'comment.resolve', site),
@@ -228,7 +281,7 @@ export async function addComment(
       })
       if (updated) {
         await publishQuietly(deps, site.id, { type: 'comments' })
-        return toComment(who, site, updated)
+        return withReactions(deps, who, site, updated)
       }
     }
   }
@@ -274,7 +327,7 @@ export async function addComment(
       })
       if (updated) {
         await publishQuietly(deps, site.id, { type: 'comments' })
-        return toComment(who, site, updated)
+        return withReactions(deps, who, site, updated)
       }
     }
     throw new Error('comment id collision')
@@ -328,7 +381,7 @@ export async function editComment(
   const mentions = await sortMentions(deps, site, mentionsIn(text))
   const added = mentions.allowed.filter(email => !before.has(email))
   await notifyMentions(deps, site, updated, added, `${updated.id}:${updatedAt}`, acting)
-  return withIgnored(toComment(who, site, updated), mentions.ignored)
+  return withIgnored(await withReactions(deps, who, site, updated), mentions.ignored)
 }
 
 /**
@@ -379,7 +432,57 @@ export async function resolveComment(
   )
   if (!updated) throw notFound(`No comment ${id} on "${name}"`)
   await publishQuietly(deps, site.id, { type: 'comments' })
-  return toComment(who, site, updated)
+  return withReactions(deps, who, site, updated)
+}
+
+/**
+ * React to a comment (a thread or a reply) with one of REACTIONS, given as the emoji or its name
+ * (`on`), or take the actor's reaction back (`!on`). Both are idempotent: only a change tells the
+ * live room. 400 `unknown_reaction` for anything else, 400 `too_many_reactions` past
+ * REACTIONS_PER_COMMENT_MAX. Returns the comment with its reactions.
+ */
+export async function reactToComment(
+  deps: Deps,
+  actor: Actor,
+  name: string,
+  id: string,
+  emoji: string,
+  on: boolean
+): Promise<Comment> {
+  const { site, actor: who } = await commentSite(deps, actor, name, 'comment.react')
+  const reaction = reactionOf(emoji)
+  if (!reaction) {
+    throw badRequest(
+      `"${emoji}" is not a reaction: use one of ${REACTIONS.join(' ')}`,
+      'unknown_reaction'
+    )
+  }
+  const comment = await findComment(deps, who, site, id, name)
+  const author = authorOf(who)
+  let changed: boolean
+  if (on) {
+    const existing = await deps.store.listReactions(site.id, id)
+    if (existing.some(r => r.emoji === reaction && isAuthor(who, r.author))) {
+      return toComment(who, site, comment, existing)
+    }
+    if (existing.length >= REACTIONS_PER_COMMENT_MAX) {
+      throw badRequest(
+        `This comment has ${REACTIONS_PER_COMMENT_MAX} reactions, the most a comment can have`,
+        'too_many_reactions'
+      )
+    }
+    changed = await deps.store.putReaction({
+      siteId: site.id,
+      commentId: id,
+      emoji: reaction,
+      author,
+      createdAt: deps.clock.now().toISOString(),
+    })
+  } else {
+    changed = await deps.store.deleteReaction(site.id, id, reaction, author)
+  }
+  if (changed) await publishQuietly(deps, site.id, { type: 'comments' })
+  return withReactions(deps, who, site, comment)
 }
 
 /**

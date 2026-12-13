@@ -392,6 +392,10 @@ did not address, and say why.
   you check the chart?`, at most 10 a comment). They are emailed only if they can see the site;
   the result names anyone who can't (`mentionsIgnored`), whose mention stays plain text: tell the
   user, who may share the site with them first. An edit emails only the people it newly mentions.
+- `fling_comment_react { name, id, emoji, remove? }` — react to a comment or reply with 👍 ❤️ 🎉 👀
+  ✅ 😄 (or their names: `+1`, `heart`, `tada`, `eyes`, `check`, `smile`); `remove: true` takes
+  it back. Only when the user asks. Nobody is notified; `fling_comments_list` shows each comment's
+  reactions.
 
 ## Structured feedback (forms)
 

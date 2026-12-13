@@ -17,7 +17,7 @@ feedback. Reviewers sign in to use it.
 
 ## Who can comment
 
-Anyone signed in who can open the site can read, write and resolve its comments. On a site limited
+Anyone signed in who can open the site can read, write, react to and resolve its comments. On a site limited
 to specific people and teams, that means only them, its owners and its publishers. On a public
 site, the review page still needs sign-in. Someone with only a [share link](/guide/share/share-links)
 can open the site but not comment.
@@ -43,6 +43,13 @@ up to {{fact:mentions-max}} people.
 Mentions show as chips, and the ones of you stand out. **Filter** can show only the threads that
 mention you.
 
+## Reacting
+
+React to a comment or a reply with one of {{fact:reactions}}: a quick "agreed", "thanks" or
+"looking at it" without a reply. Each reaction shows under the comment with how many people chose
+it. You add each one once, and can take it back. A reaction emails nobody. A comment holds up to
+{{fact:reactions-max}} reactions.
+
 ## In your assistant
 
 - "What feedback is there on `q3-report`?"
@@ -53,9 +60,11 @@ mention you.
 - "Fix the typo in my comment on `q3-report`."
 - "Ask ana@example.com on `q3-report` whether the chart is right." (the assistant writes
   `@ana@example.com` in the comment)
+- "Put 👀 on the open threads on `q3-report` you're working on."
 
-The assistant reads comments and resolves the threads it has dealt with. It only posts, edits or
-deletes a comment when you ask, because comments are signed with your name.
+The assistant reads comments, with their reactions, and resolves the threads it has dealt with. It
+only posts, edits, reacts to or deletes a comment when you ask, because comments are signed with
+your name.
 
 ## On the command line
 
@@ -67,11 +76,14 @@ fling comment q3-report "Typo in the title" --path /docs/
 fling comment q3-report "Fixed now" --reply <id>
 fling comment q3-report "@ana@example.com is this right?"   # mention someone
 fling comment q3-report "Typo in the subtitle" --edit <id>   # change your own comment
+fling react q3-report <id> eyes             # react with 👀 (the emoji or its name; --remove takes it back)
 fling resolve q3-report <id>                 # --reopen to open it again
 fling uncomment q3-report <id>               # delete a comment (asks first unless --yes)
 ```
 
-Deleting a thread deletes its replies too.
+Deleting a thread deletes its replies too, and a comment's reactions go with it. `fling comments`
+shows each comment's reactions under it. The names are `+1`, `heart`, `tada`, `eyes`, `check` and
+`smile`.
 
 ## In the web app
 
@@ -95,6 +107,8 @@ shorter. Beside the site, drag their edge to make them wider; your browser remem
 - To change what you wrote, choose **Edit** in its **⋯** menu, change the text, and press
   **Save** (or Enter); Esc leaves it as it was. An edited comment says **(edited)**; point
   at it for when.
+- Under each comment, the smiley offers the reactions. Click a reaction under a comment to add
+  yours, or click it again to take it back; point at it to see who reacted.
 - Pointing at a thread raises its pin in the page, and pointing at a pin marks its thread. When
   pins are scrolled out of view, a count at the top or bottom of the page takes you to the nearest.
 - A dot marks what others wrote since you last had the review page open in this browser.
@@ -117,6 +131,8 @@ comments appear without reloading.
   owner to let you in.
 - **"the most a site can have"**: a site holds up to {{fact:comments-max}} comments. Delete some
   resolved ones first.
+- **"the most a comment can have"**: a comment holds up to {{fact:reactions-max}} reactions.
+- **"is not a reaction"**: only {{fact:reactions}} (or their names) can be used.
 - **"Not mentioned … can't see this site"**: that person can't open the site, so they weren't
   told. Share the site with them first, then mention them again in a new comment or an edit.
 

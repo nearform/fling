@@ -10,6 +10,8 @@ import {
   COMMENT_MAX_CHARS,
   COMMENTS_PER_SITE_MAX,
   MENTIONS_MAX,
+  REACTIONS,
+  REACTIONS_PER_COMMENT_MAX,
   RESPONSES_PER_SITE_MAX,
 } from './comments.ts'
 import { CLI_PACKAGE, REPO_SLUG, REPO_URL, WHY_SITE_NAME } from './distribution.ts'
@@ -100,6 +102,8 @@ export const GUIDE_FACTS: Readonly<Record<string, string>> = {
   'comments-max': count(COMMENTS_PER_SITE_MAX),
   'comment-max-chars': count(COMMENT_MAX_CHARS),
   'mentions-max': count(MENTIONS_MAX),
+  reactions: REACTIONS.join(' '),
+  'reactions-max': count(REACTIONS_PER_COMMENT_MAX),
   'forms-max': count(FORMS_MAX),
   'responses-max': count(RESPONSES_PER_SITE_MAX),
   'cli-package': CLI_PACKAGE,

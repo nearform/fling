@@ -313,7 +313,10 @@ describe('restoring a site', () => {
   it('comes back live under its own name with its versions and comments, without its share link', async () => {
     const first = await liveSite('deck', page('one'))
     await deploy(alice.key, 'deck', page('two'))
-    await api(env, alice.key, 'POST', '/api/sites/deck/comments', { body: 'Nice', path: '/' })
+    const nice = await json(
+      await api(env, alice.key, 'POST', '/api/sites/deck/comments', { body: 'Nice', path: '/' })
+    )
+    await api(env, alice.key, 'PUT', `/api/sites/deck/comments/${nice.id}/reactions/tada`)
     await api(env, alice.key, 'POST', '/api/sites/deck/share')
     const before = (await env.store.findSite('deck')) as SiteRecord
     expect(before.shareToken).not.toBeNull()
@@ -338,6 +341,7 @@ describe('restoring a site', () => {
     expect(await route('deck')).toMatchObject({ id: first.id, v: before.currentVersionId })
     expect((await env.store.listVersions(site)).length).toBe(2)
     expect((await env.store.listComments(site.id)).map(c => c.body)).toEqual(['Nice'])
+    expect((await env.store.listReactions(site.id)).map(r => r.emoji)).toEqual(['🎉'])
     // Its owner has it back in their list.
     const listed = await json(await api(env, alice.key, 'GET', '/api/sites'))
     expect(listed.sites.map((s: { name: string }) => s.name)).toEqual(['deck'])

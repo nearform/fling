@@ -2,6 +2,7 @@ import {
   type AccessLevel,
   type Comment,
   type CommentAnchor,
+  type CommentList,
   type CreateCommentRequest,
   type CreateGroupRequest,
   type DeletedOrder,
@@ -21,6 +22,7 @@ import {
 } from '@tanstack/react-query'
 import { ADMIN_USERS_PATH } from '../lib/admin'
 import { ApiError, api, errorMessage } from '../lib/api'
+import { withReaction } from '../lib/review'
 import { LOGS_FOLLOW_MS, LOGS_SINCE } from '../lib/servers'
 import { showToast } from '../lib/toast'
 import { useInstance } from './instance'
@@ -438,7 +440,7 @@ const toastIgnored = (comment: Comment) => {
   }
 }
 
-/** Add, resolve and delete comments on one site; each refetches the list, failures are toasted. */
+/** Add, edit, react to, resolve and delete comments on one site; each refetches the list, failures are toasted. */
 export function useCommentActions(name: string) {
   const queryClient = useQueryClient()
   const options = {
@@ -466,6 +468,31 @@ export function useCommentActions(name: string) {
         toastIgnored(comment)
         return options.onSuccess()
       },
+    }),
+    /** Shown at once (`withReaction`) for a reviewer whose address is known; undone if it fails. */
+    react: useMutation({
+      mutationFn: ({
+        id,
+        emoji,
+        on,
+      }: {
+        id: string
+        emoji: string
+        on: boolean
+        me?: string | null
+      }) => api.reactToComment(name, id, emoji, on),
+      onMutate: async ({ id, emoji, on, me }) => {
+        const key = queryKeys.comments(name)
+        await queryClient.cancelQueries({ queryKey: key })
+        const before = queryClient.getQueryData<CommentList>(key)
+        if (before && me) queryClient.setQueryData(key, withReaction(before, id, emoji, me, on))
+        return { before }
+      },
+      onError: (error: unknown, _vars, context) => {
+        if (context?.before) queryClient.setQueryData(queryKeys.comments(name), context.before)
+        options.onError(error)
+      },
+      onSettled: options.onSuccess,
     }),
     resolve: useMutation({
       mutationFn: ({ id, resolved }: { id: string; resolved: boolean }) =>

@@ -14,6 +14,12 @@
  *                                                        author, resolvedAt, response?, …); ids
  *                                                        sort by time, but a page-kind response's
  *                                                        (`R<hash>`), so the core sorts by createdAt
+ *   SITE#<siteId>          REACTION#<commentId>#<emoji>#<who>
+ *                                                        a reaction (author, createdAt): one per
+ *                                                        person, emoji and comment, so adding is a
+ *                                                        put and removing a delete; deleted with
+ *                                                        its comment. Not under COMMENT#, which
+ *                                                        lists comments alone
  *   SITE#<siteId>          SECRET#<name>                 site secret (sealed value, setBy, setAt):
  *                                                        listed by prefix, deleted with the site
  *   SITE#<siteId>          METRIC#<D|W|M>#<bucket>       a day's, ISO week's or month's views and
@@ -275,7 +281,12 @@
  * the claim. The API key and its lookup are written/deleted together. Version manifests are not
  * records (they can be large); they live in blobs.
  */
-import { type ChannelId, knownCells, type NotificationPreferences } from '@fling/shared'
+import {
+  type ChannelId,
+  type CommentAuthor,
+  knownCells,
+  type NotificationPreferences,
+} from '@fling/shared'
 import { dayOf, metricRanges, monthOf, weekOf } from '@fling/shared/metrics'
 import { mapLimit } from '../lib/concurrency.ts'
 import { newId, newSortableId } from '../lib/ids.ts'
@@ -331,6 +342,7 @@ import {
   type OAuthRequestRecord,
   type PathRecord,
   type PendingNotificationRecord,
+  type ReactionRecord,
   type RefreshTokenRecord,
   type ResponseUpdate,
   type RevocationRecord,
@@ -391,6 +403,10 @@ const key = {
   groupSite: (id: string, siteId: string) => ({ pk: groupPk(id), sk: `SITE#${siteId}` }),
   groupRole: (id: string, siteId: string) => ({ pk: groupPk(id), sk: `ROLE#${siteId}` }),
   comment: (siteId: string, id: string) => ({ pk: sitePk(siteId), sk: `COMMENT#${id}` }),
+  reaction: (siteId: string, commentId: string, emoji: string, author: CommentAuthor) => ({
+    pk: sitePk(siteId),
+    sk: `REACTION#${commentId}#${emoji}#${author.kind === 'user' ? `U:${author.email}` : `G:${author.name}`}`,
+  }),
   live: (siteId: string, connectionId: string) => ({
     pk: sitePk(siteId),
     sk: `LIVE#${connectionId}`,
@@ -479,6 +495,8 @@ const key = {
   viewCounting: () => ({ pk: 'VIEWS', sk: 'COUNTING' }),
   archivePolicy: () => ({ pk: 'ARCHIVE', sk: 'POLICY' }),
 }
+
+const reactionKey = (r: ReactionRecord) => key.reaction(r.siteId, r.commentId, r.emoji, r.author)
 
 /** A deleted-site record's id: the site's, or the Path's storage id. */
 function deletedId(r: Pick<DeletedSiteRecord, 'kind' | 'siteId' | 'pathId'>) {
@@ -1489,12 +1507,35 @@ export class Records implements Store {
     if (!comment) return false
     // Replies first, so an interrupted delete leaves the thread to delete again. A reply written
     // while its thread is deleted is an orphan: lists drop it, deleting the site removes it.
-    if (comment.parentId === null) {
-      const replies = (await this.listComments(siteId)).filter(c => c.parentId === id)
-      await this.deleteAll(replies.map(r => key.comment(siteId, r.id)))
-    }
+    // Reactions before their comments, for the same reason.
+    const replies =
+      comment.parentId === null
+        ? (await this.listComments(siteId)).filter(c => c.parentId === id)
+        : []
+    const doomed = new Set([id, ...replies.map(r => r.id)])
+    const reactions =
+      replies.length > 0
+        ? (await this.listReactions(siteId)).filter(r => doomed.has(r.commentId))
+        : await this.listReactions(siteId, id)
+    await this.deleteAll(reactions.map(reactionKey))
+    await this.deleteAll(replies.map(r => key.comment(siteId, r.id)))
     const { pk, sk } = key.comment(siteId, id)
     return (await this.table.delete(pk, sk)) !== null
+  }
+
+  putReaction(reaction: ReactionRecord) {
+    const k = reactionKey(reaction)
+    return unless(this.table.put(encode('reaction', k, reaction), ifAbsent))
+  }
+
+  async deleteReaction(siteId: string, commentId: string, emoji: string, author: CommentAuthor) {
+    const { pk, sk } = key.reaction(siteId, commentId, emoji, author)
+    return (await this.table.delete(pk, sk)) !== null
+  }
+
+  listReactions(siteId: string, commentId?: string) {
+    const prefix = commentId === undefined ? 'REACTION#' : `REACTION#${commentId}#`
+    return this.list<ReactionRecord>('reaction', sitePk(siteId), prefix)
   }
 
   // --- live rooms ---

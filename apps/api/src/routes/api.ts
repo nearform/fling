@@ -579,6 +579,24 @@ apiRoutes.patch('/sites/:name/comments/:id', async c => {
   return c.json(CommentSchema.parse(comment))
 })
 
+// A reaction: the emoji (or its name) in the path; PUT adds the caller's, DELETE takes it back.
+for (const [method, on] of [
+  ['put', true],
+  ['delete', false],
+] as const) {
+  apiRoutes[method]('/sites/:name/comments/:id/reactions/:emoji', async c => {
+    const comment = await comments.reactToComment(
+      c.get('deps'),
+      userActor(c.get('user')),
+      c.req.param('name'),
+      c.req.param('id'),
+      c.req.param('emoji'),
+      on
+    )
+    return c.json(CommentSchema.parse(comment))
+  })
+}
+
 // Who a comment may mention: the site's people who can see it (mentions.ts).
 apiRoutes.get('/sites/:name/people', async c => {
   const check = c.req.query('check')

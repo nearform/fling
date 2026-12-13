@@ -6,9 +6,12 @@
 import {
   type BridgePin,
   type Comment,
+  type CommentList,
+  type CommentReaction,
   type CommentThread,
   mentionsIn,
   normalizeCommentPath,
+  REACTIONS,
   type SitePerson,
 } from '@fling/shared'
 
@@ -69,6 +72,60 @@ export interface ThreadFilter {
  * it was answered again, which is no edit.
  */
 export const editedAt = (c: Comment): string | null => (c.response ? null : (c.updatedAt ?? null))
+
+/**
+ * The list with `me`'s reaction `emoji` on comment `id` added (`on`) or taken back, as the server
+ * will have it: what the panel shows before the server answers. Unchanged when it already is so.
+ */
+export function withReaction(
+  list: CommentList,
+  id: string,
+  emoji: string,
+  me: string,
+  on: boolean
+): CommentList {
+  const rank = (e: string) => {
+    const i = (REACTIONS as readonly string[]).indexOf(e)
+    return i === -1 ? REACTIONS.length : i
+  }
+  const toggle = (reactions: readonly CommentReaction[]): CommentReaction[] => {
+    const at = reactions.find(r => r.emoji === emoji)
+    if (on === (at?.mine ?? false)) return [...reactions]
+    if (!on && at) {
+      const by = at.by.filter(b => b !== me)
+      return reactions
+        .map(r => (r === at ? { ...r, count: r.count - 1, mine: false, by } : r))
+        .filter(r => r.count > 0)
+    }
+    if (at)
+      return reactions.map(r =>
+        r === at ? { ...r, count: r.count + 1, mine: true, by: [...r.by, me] } : r
+      )
+    return [...reactions, { emoji, count: 1, mine: true, by: [me] }].sort(
+      (a, b) => rank(a.emoji) - rank(b.emoji)
+    )
+  }
+  return {
+    ...list,
+    comments: list.comments.map(c =>
+      c.id === id ? { ...c, reactions: toggle(c.reactions ?? []) } : c
+    ),
+  }
+}
+
+/** Who reacted, for a reaction's tooltip: "You, ana@example.com and bob@example.com reacted with 👍". */
+export function reactionTitle(r: CommentReaction, me?: string | null): string {
+  const own = me?.toLowerCase()
+  const names = [
+    ...(r.mine ? ['You'] : []),
+    ...r.by.filter(b => !(r.mine && b.toLowerCase() === own)),
+  ]
+  const more = r.count - names.length
+  if (more > 0) names.push(`${more} more`)
+  const who =
+    names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+  return `${who} reacted with ${r.emoji}`
+}
 
 /** A page note: a thread on a page with no pin, about the page as a whole. */
 export const isPageNote = (t: CommentThread) => t.comment.anchor === null

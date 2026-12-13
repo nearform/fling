@@ -1,0 +1,81 @@
+/**
+ * Review mode's help: every keyboard shortcut, grouped, as lib/review-shortcuts.ts defines them
+ * (so the list is what the keys do), and how review mode works. Opened with `?` or the header's
+ * help button; a `<dialog>` (Modal), so focus stays in it and Esc closes it.
+ */
+import { Link } from 'react-router-dom'
+import {
+  isApple,
+  keyLabels,
+  SHORTCUT_GROUPS,
+  SHORTCUTS,
+  type Shortcut,
+} from '../../lib/review-shortcuts'
+import { Modal } from '../Modal'
+
+/** The Guide's page on review mode. */
+export const REVIEW_GUIDE = '/guide/feedback/comments#in-the-web-app'
+
+export function HelpModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const apple = isApple(typeof navigator === 'undefined' ? '' : navigator.platform)
+  const keys = (s: Shortcut) => keyLabels(s, apple)
+  return (
+    <Modal open={open} onClose={onClose} title="Review mode" className="max-w-xl">
+      <div className="review-help">
+        <section aria-labelledby="review-help-how">
+          <h4 id="review-help-how">How review mode works</h4>
+          <ul>
+            <li>
+              Press <strong>Comment</strong> (or <kbd>C</kbd>), then click a spot, drag a box or
+              select text in the page. Without comment mode, hold <kbd>{apple ? '⌥' : 'Alt'}</kbd>{' '}
+              and click or drag, or just select text.
+            </li>
+            <li>
+              Each comment pinned to the page gets a numbered pin, and its thread the same number.
+              Click a pin to open its thread, or a thread to find its pin.
+            </li>
+            <li>
+              A <strong>page note</strong> is about the page as a whole: choose{' '}
+              <strong>Note on this page</strong> in the new comment. Page notes are listed at the
+              top of their page, with a page icon instead of a number.
+            </li>
+            <li>
+              When a thread has been dealt with, resolve it with its check (<kbd>E</kbd>). Resolved
+              threads are hidden until you show them in <strong>Filter</strong>.
+            </li>
+            <li>
+              <strong>Hand to your agent</strong> copies a prompt for your AI assistant: it reads
+              the open comments with Fling's tools, fixes the site, replies and resolves them.
+            </li>
+          </ul>
+        </section>
+        {SHORTCUT_GROUPS.map(group => (
+          <section key={group} aria-labelledby={`review-help-${group}`}>
+            <h4 id={`review-help-${group}`}>{group}</h4>
+            <dl>
+              {SHORTCUTS.filter(s => s.group === group).map(s => (
+                <div key={s.label}>
+                  <dt>
+                    {keys(s).map((k, i) => (
+                      <span key={k}>
+                        {i > 0 && ' + '}
+                        <kbd>{k}</kbd>
+                      </span>
+                    ))}
+                  </dt>
+                  <dd>{s.label}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        ))}
+        <p>
+          Shortcuts work while you aren't typing.{' '}
+          <Link to={REVIEW_GUIDE} className="link" target="_blank" rel="noreferrer">
+            More in the Guide
+          </Link>
+        </p>
+      </div>
+    </Modal>
+  )
+}

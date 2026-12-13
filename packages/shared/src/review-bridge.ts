@@ -1,9 +1,10 @@
 // The review bridge: the postMessage protocol between the review page (app origin) and the review
 // shell (`/_fling/review.html` on the site's own origin). The shell frames the site same-origin,
 // so it sees what the review page can't: the page and hash route the frame is on, its scroll, the
-// element under a click, the text the reviewer selects. It keeps the frame on the site, places and draws pins and cursors, and
-// reports to the page. The page owns the data (comments, the live room) and tells the shell what
-// to draw. Browser-safe (zod only).
+// element under a click, the text the reviewer selects, the shortcut keys pressed in the frame. It
+// keeps the frame on the site, places and draws pins and cursors, and reports to the page. The
+// page owns the data (comments, the live room) and tells the shell what to draw, and which pin
+// the pointer is over in the panel. Browser-safe (zod only).
 //
 // Each side accepts a message only from the other's origin (the shell: the app origin its meta
 // names; the page: the site URL's origin) and parses it with these schemas; anything else is
@@ -64,6 +65,13 @@ export const ShellMessageSchema = z.discriminatedUnion('type', [
   /** a link or form to another origin, stopped: the frame stays on the site */
   z.object({ ...tag, type: z.literal('blocked'), href: z.string().max(2048) }),
   z.object({ ...tag, type: z.literal('escape') }),
+  /** the pointer is over a pin (its thread's id), or left it (null): the panel marks the thread */
+  z.object({ ...tag, type: z.literal('pinHovered'), id: z.string().nullable() }),
+  /**
+   * a review shortcut's key pressed while the frame had focus and the reviewer wasn't typing; the
+   * site still gets the key (the shell doesn't prevent its default)
+   */
+  z.object({ ...tag, type: z.literal('shortcut'), key: z.string().max(16) }),
   /** preview mode: the thumbnail the page asked for, a PNG of the frame's viewport of `versionId` */
   z.object({
     ...tag,
@@ -86,6 +94,8 @@ export const PageMessageSchema = z.discriminatedUnion('type', [
   z.object({ ...tag, type: z.literal('pins'), pins: z.array(BridgePinSchema) }),
   /** scroll the pin into view and draw attention to it */
   z.object({ ...tag, type: z.literal('focusPin'), id: z.string() }),
+  /** the pointer is over this pin's thread in the panel (null: over none): the shell marks the pin */
+  z.object({ ...tag, type: z.literal('hoverPin'), id: z.string().nullable() }),
   z.object({ ...tag, type: z.literal('cursors'), cursors: z.array(BridgeCursorSchema) }),
   /**
    * preview mode: once the page has loaded and settled, draw it as a thumbnail (`captured`), only

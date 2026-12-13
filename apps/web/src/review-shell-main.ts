@@ -11,9 +11,13 @@
  *   `_top`/`_parent` links stay in the frame, and a load it cannot read (another origin) or of the
  *   shell itself is undone;
  * - pins: placed on a click (the element under it, as an anchor) or a drag (a box, on the
- *   element that holds it), in pin mode or with Alt held, drawn where their anchors resolve now, following scroll, resizes and
+ *   element that holds it), in comment mode or with Alt held, drawn where their anchors resolve now, following scroll, resizes and
  *   DOM changes; the selected one also outlines its area or highlights its quoted text; clicking
- *   one tells the page;
+ *   one tells the page, and so does the pointer going over one (`pinHovered`), while the page
+ *   names the pin whose thread the pointer is over in the panel (`hoverPin`); chips at the top and
+ *   bottom edges count the pins scrolled out of view, and a click on one scrolls to the nearest;
+ * - review mode's shortcut keys pressed in the page (lib/review-shortcuts.ts), unless the reviewer
+ *   is typing, forwarded to the page (`shortcut`) without taking them from the site;
  * - text the reviewer selects in the page, as an anchor with its quote (`textSelected`; the page
  *   decides whether it becomes the new comment's pin);
  * - this reviewer's pointer, as an anchor, and other reviewers' pointers, drawn like pins;
@@ -54,9 +58,11 @@ import {
   framedPath,
   leavesSite,
   locateQuote,
+  offscreenPins,
   resolveAnchor,
   type Viewport,
 } from './lib/review-shell'
+import { isTyping, SHORTCUT_KEYS } from './lib/review-shortcuts'
 import './review-shell.css'
 
 const origin = window.location.origin
@@ -78,6 +84,7 @@ let placing = false
 let lastGood = start
 let undone = 0
 let pendingFocus: string | null = null
+let hovered: string | null = null
 const pinEls = new Map<string, HTMLButtonElement>()
 const areaEls = new Map<string, HTMLDivElement>()
 const cursorEls = new Map<string, HTMLDivElement>()
@@ -269,11 +276,11 @@ function onSubmit(e: SubmitEvent) {
   }
 }
 
-// --- Alt: a pin without the Pin button ------------------------------------------------------------
+// --- Alt: a pin without comment mode ------------------------------------------------------------
 
 /**
  * Alt (Option) with a mouse places a pin straight from the page: a click a spot, a drag a box,
- * as in pin mode. The site sees none of it, so an Alt-click on a link neither follows nor
+ * as in comment mode. The site sees none of it, so an Alt-click on a link neither follows nor
  * downloads it, and the drag selects no text. The page ignores a pin from a reviewer who may not
  * comment.
  */
@@ -331,7 +338,13 @@ function checkSelection(settle = 50) {
 }
 
 function onKey(e: KeyboardEvent) {
-  if (e.key !== 'Escape') return
+  if (e.key !== 'Escape') {
+    // The page's shortcuts work with the frame focused too; the site still gets the key.
+    if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.defaultPrevented) return
+    if (!SHORTCUT_KEYS.includes(e.key) || isTyping(e.target)) return
+    post({ type: 'shortcut', key: e.key })
+    return
+  }
   if (placing) {
     setPlacing(false)
     post({ type: 'pinCancelled' })
@@ -484,6 +497,7 @@ function draw() {
     for (const el of [...pinEls.values(), ...areaEls.values(), ...cursorEls.values()]) {
       el.hidden = true
     }
+    drawEdges(null)
     return
   }
   const view = viewOf(win)
@@ -492,6 +506,7 @@ function draw() {
   for (const el of areaEls.values()) el.hidden = false
 
   const seen = new Set<string>()
+  const points: { id: string; y: number; inDocument: boolean }[] = []
   for (const pin of pins) {
     seen.add(pin.id)
     let el = pinEls.get(pin.id)
@@ -501,15 +516,19 @@ function draw() {
       el.className = 'pin'
       const id = pin.id
       el.addEventListener('click', () => post({ type: 'pinClicked', id }))
+      el.addEventListener('pointerenter', () => post({ type: 'pinHovered', id }))
+      el.addEventListener('pointerleave', () => post({ type: 'pinHovered', id: null }))
       overlay.append(el)
       pinEls.set(pin.id, el)
     }
     el.textContent = String(pin.n)
     el.classList.toggle('selected', pin.selected)
     el.classList.toggle('resolved', pin.resolved)
+    el.classList.toggle('hovered', pin.id === hovered)
     el.setAttribute('aria-label', `Comment ${pin.n}`)
     const at = resolveAnchor(pin.anchor, view, find, findQuote)
     place(el, at.x, at.y, view)
+    points.push({ id: pin.id, y: at.y, inDocument: at.inDocument })
     // Only the selected pin shows its area: a page full of boxes and highlights hides the site.
     drawArea(pin, pin.selected ? at.rects : undefined)
   }
@@ -525,6 +544,7 @@ function draw() {
       areaEls.delete(id)
     }
   }
+  drawEdges(offscreenPins(points, view.height))
 
   seen.clear()
   for (const cursor of cursors) {
@@ -557,6 +577,41 @@ function draw() {
       el.addEventListener('animationend', remove, { once: true })
       setTimeout(remove, 500)
     }
+  }
+}
+
+// --- pins out of view ---------------------------------------------------------------------------
+
+/** The chips at the frame's top and bottom edges: "↑ n" and "↓ n" pins scrolled out of view. */
+const edges = {
+  above: edgeChip('above', '↑'),
+  below: edgeChip('below', '↓'),
+}
+let edgeTargets: { above: string | null; below: string | null } = { above: null, below: null }
+
+function edgeChip(side: 'above' | 'below', arrow: string) {
+  const el = document.createElement('button')
+  el.type = 'button'
+  el.className = `edge ${side}`
+  el.hidden = true
+  el.dataset.arrow = arrow
+  el.addEventListener('click', () => {
+    const id = edgeTargets[side]
+    if (id) focusPin(id)
+  })
+  overlay.append(el)
+  return el
+}
+
+function drawEdges(off: ReturnType<typeof offscreenPins> | null) {
+  edgeTargets = { above: off?.above.nearest ?? null, below: off?.below.nearest ?? null }
+  for (const side of ['above', 'below'] as const) {
+    const el = edges[side]
+    const count = off?.[side].count ?? 0
+    el.hidden = count === 0
+    el.textContent = `${el.dataset.arrow} ${count}`
+    el.title = `${count} ${count === 1 ? 'pin' : 'pins'} ${side}: scroll to the nearest`
+    el.setAttribute('aria-label', el.title)
   }
 }
 
@@ -705,6 +760,10 @@ window.addEventListener('message', e => {
       break
     case 'focusPin':
       pendingFocus = focusPin(m.id) ? null : m.id
+      break
+    case 'hoverPin':
+      hovered = m.id
+      for (const [id, el] of pinEls) el.classList.toggle('hovered', id === hovered)
       break
     case 'cursors':
       cursors = m.cursors

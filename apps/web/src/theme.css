@@ -494,10 +494,11 @@
 /* Review mode (pages/Review.tsx): the site in a frame beside its comments. The page is one screen
    tall and never scrolls itself: the frame fills what the header leaves, and the panel's thread
    list scrolls between the panel's heading and composer above it. The panel sits beside the frame
-   while the frame keeps 60% of the review body (wider than 55rem, where the 22rem panel fits),
-   and over the site as a sheet from the bottom below that; `--review-sheet` tells the page which.
-   Hidden, it leaves the frame the whole width. The frame holds the review shell, which draws the
-   pins and pointers itself. */
+   from 55rem of review body up, as wide as the reviewer drags it (`--review-panel-w`, which the
+   page keeps between 18rem and 45% of the body), and over the site as a sheet from the bottom
+   below that, at the height it snaps to (`--review-sheet-h`); `--review-sheet` tells the page
+   which. Hidden, it leaves the frame the whole width. The frame holds the review shell, which
+   draws the pins and pointers itself. */
 @layer components {
   .review-layout {
     position: relative;
@@ -638,10 +639,12 @@
     border: 0;
   }
   .review-aside {
+    container: review-panel / inline-size;
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: 0.75rem;
-    inline-size: 22rem;
+    inline-size: var(--review-panel-w, 22rem);
     min-block-size: 0;
     padding: 0.75rem;
     border-inline-start: 1px solid var(--border-default);
@@ -649,6 +652,51 @@
   }
   .review-aside > :not(.review-threads) {
     flex: none;
+  }
+  .review-panel-head {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-inline-size: 0;
+  }
+  @container review-panel (width < 20rem) {
+    .review-handoff-label {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: clip;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+  }
+
+  /* The panel's handle: its leading edge beside the frame, its top edge as a sheet. A hairline
+     that thickens on hover, focus and while dragged. */
+  .review-resizer {
+    position: absolute;
+    z-index: 2;
+    inset-block: 0;
+    inset-inline-start: -0.25rem;
+    inline-size: 0.5rem;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .review-resizer::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: calc(50% - 1px);
+    inline-size: 2px;
+    background: transparent;
+    transition: background-color var(--dur-panel) ease-out;
+  }
+  .review-resizer:hover::after,
+  .review-resizer:focus-visible::after,
+  .review-resizer[data-dragging]::after {
+    background: var(--color-primary);
+  }
+  .review-resizer:focus-visible {
+    outline: none;
   }
   /* The new comment scrolls with the threads, one line until it is used; while it has focus it
      stays in view as the threads scroll under it. */
@@ -698,12 +746,28 @@
       inset-block-end: 0;
       z-index: 10;
       inline-size: auto;
-      max-block-size: min(80%, 40rem);
+      block-size: var(--review-sheet-drag, var(--review-sheet-h, 55%));
+      padding-block-start: 1.25rem;
       border-inline-start: 0;
       border-block-start: 1px solid var(--border-default);
       border-start-start-radius: var(--radius-panel);
       border-start-end-radius: var(--radius-panel);
       box-shadow: var(--shadow-popover);
+    }
+    .review-resizer {
+      inset-block: 0 auto;
+      inset-inline: 0;
+      inline-size: auto;
+      block-size: 1.25rem;
+      cursor: row-resize;
+    }
+    .review-resizer::after {
+      inset-block-start: 0.5rem;
+      inset-inline: calc(50% - 1.25rem);
+      inline-size: 2.5rem;
+      block-size: 0.25rem;
+      border-radius: 999px;
+      background: var(--border-default);
     }
   }
   @media (prefers-reduced-motion: no-preference) {
@@ -711,7 +775,11 @@
       .review-aside {
         transition:
           translate 0.2s ease-out,
+          block-size 0.2s ease-out,
           display 0.2s allow-discrete;
+      }
+      .review-aside:has(> .review-resizer[data-dragging]) {
+        transition: none;
       }
       .review-aside[hidden] {
         translate: 0 100%;
@@ -820,30 +888,259 @@
     }
   }
 
-  .review-thread {
-    scroll-margin-block: 0.75rem;
+  /* Threads are rows between dividers. The selected one is tinted, with a bar on its leading
+     edge; the one whose pin the pointer is over, or under the pointer itself, is lightly tinted. */
+  .review-thread-list {
+    display: grid;
   }
-  .review-thread-selected {
-    outline: 2px solid var(--color-primary);
-    outline-offset: 1px;
+  .review-thread {
+    position: relative;
+    display: grid;
+    gap: 0.375rem;
+    padding: 0.625rem 0.5rem;
+    border-block-end: 1px solid var(--border-subtle);
+    scroll-margin-block: 2.5rem 0.75rem;
+    cursor: default;
+  }
+  .review-thread:not([data-selected]) {
+    cursor: pointer;
+  }
+  .review-thread:hover,
+  .review-thread[data-hovered] {
+    background: color-mix(in oklch, var(--tone-primary-surface) 45%, transparent);
+  }
+  .review-thread[data-selected] {
+    background: var(--tone-primary-surface);
+  }
+  .review-thread[data-selected]::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    inline-size: 3px;
+    background: var(--color-primary);
+  }
+  .review-thread[data-resolved]:not([data-selected]) {
+    padding-block: 0.375rem;
+    opacity: 0.75;
+  }
+  .review-comment {
+    display: grid;
+    gap: 0.25rem;
+    min-inline-size: 0;
+  }
+  .review-comment-head {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    min-inline-size: 0;
+    font-size: 0.75rem;
+  }
+  .review-author {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 500;
+    color: var(--text-primary);
+  }
+  .review-comment-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.125rem;
+    margin-inline-start: auto;
+    flex: none;
+  }
+  .review-resolve.is-resolved {
+    color: var(--color-success);
+  }
+  .review-chip {
+    flex: none;
+    padding: 0 0.375rem;
+    border-radius: 999px;
+    background: var(--tone-warning-surface);
+    color: var(--text-primary);
+    font-size: 0.6875rem;
+    line-height: 1.125rem;
+  }
+  .review-unread-dot {
+    flex: none;
+    display: inline-block;
+    inline-size: 0.5rem;
+    block-size: 0.5rem;
+    border-radius: 999px;
+    background: var(--color-primary);
+  }
+  .review-avatar.review-avatar-sm {
+    flex: none;
+    inline-size: 1.375rem;
+    block-size: 1.375rem;
+    border: 0;
+    font-size: 0.5625rem;
+  }
+  .review-replies-summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    justify-self: start;
+    padding-inline-start: 1.75rem;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+  .review-replies-summary:hover {
+    text-decoration: underline;
+  }
+
+  /* All pages: each page's threads under a heading that stays at the top while they scroll. */
+  .review-group-head {
+    position: sticky;
+    inset-block-start: -0.25rem;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-inline: -0.25rem;
+    padding: 0.375rem 0.5rem;
+    background: var(--surface-app);
+    border-block-end: 1px solid var(--border-default);
+    font-size: 0.8125rem;
+  }
+  .review-subhead {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.5rem 0.5rem 0.25rem;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
   }
 
   .review-number {
+    flex: none;
     cursor: pointer;
     display: inline-grid;
     place-items: center;
     min-inline-size: 1.25rem;
     block-size: 1.25rem;
     padding-inline: 0.25rem;
-    border-radius: 999px;
+    border-radius: 999px 999px 999px 0;
     background: var(--tone-primary-surface);
     color: var(--text-primary);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
+  .review-thread[data-selected] .review-number {
+    background: var(--color-primary);
+    color: var(--color-primary-content);
+  }
+  .review-number.review-note-icon {
+    border-radius: 0.25rem;
+  }
   .review-replies {
+    display: grid;
+    gap: 0.625rem;
+    margin-block-start: 0.25rem;
     padding-inline-start: 0.75rem;
     border-inline-start: 2px solid var(--border-subtle);
+  }
+
+  /* The panel's menus (a thread's ⋯, Filter): a popover below the button. */
+  .review-menu {
+    position: relative;
+  }
+  .review-menu-panel {
+    position: absolute;
+    inset-block-start: calc(100% + 0.25rem);
+    z-index: 30;
+    min-inline-size: 12rem;
+    padding: 0.25rem;
+    box-shadow: var(--shadow-popover);
+  }
+  .review-menu-panel[data-align="end"] {
+    inset-inline-end: 0;
+  }
+  .review-menu-panel[data-align="start"] {
+    inset-inline-start: 0;
+  }
+  .review-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    inline-size: 100%;
+    padding: 0.375rem 0.625rem;
+    font-size: 0.8125rem;
+    text-align: start;
+  }
+  .review-filter {
+    display: grid;
+    gap: 0.5rem;
+    padding: 0.25rem 0.375rem;
+    font-size: 0.8125rem;
+  }
+  .review-filter fieldset {
+    display: grid;
+    gap: 0.25rem;
+  }
+  .review-filter legend {
+    margin-block-end: 0.25rem;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+  }
+  .review-filter label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    cursor: pointer;
+  }
+  .review-filter-dot {
+    inline-size: 0.375rem;
+    block-size: 0.375rem;
+    border-radius: 999px;
+    background: var(--color-primary);
+  }
+
+  /* The help: how review mode works, then the shortcuts, a key column beside what each does. */
+  .review-help {
+    display: grid;
+    gap: 1rem;
+  }
+  .review-help h4 {
+    margin-block-end: 0.375rem;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  .review-help ul {
+    display: grid;
+    gap: 0.375rem;
+    padding-inline-start: 1.125rem;
+    list-style: disc;
+  }
+  .review-help dl {
+    display: grid;
+    gap: 0.25rem;
+  }
+  .review-help dl > div {
+    display: grid;
+    grid-template-columns: 7rem minmax(0, 1fr);
+    gap: 0.75rem;
+    align-items: baseline;
+  }
+  .review-help kbd {
+    display: inline-block;
+    min-inline-size: 1.375rem;
+    padding: 0 0.3rem;
+    border: 1px solid var(--border-default);
+    border-block-end-width: 2px;
+    border-radius: 0.25rem;
+    background: var(--surface-raised);
+    color: var(--text-primary);
+    font: 500 0.75rem/1.25rem ui-monospace, monospace;
+    text-align: center;
   }
   /* The text a thread is pinned to, quoted above it. */
   .review-quote {
@@ -860,6 +1157,13 @@
   .review-text {
     white-space: pre-wrap;
     overflow-wrap: break-word;
+  }
+  .review-text.is-clamped {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+    overflow: hidden;
   }
 }
 

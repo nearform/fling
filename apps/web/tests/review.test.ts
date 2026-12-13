@@ -1,18 +1,35 @@
-import type { Comment, CommentThread } from '@fling/shared'
+import type { Comment, CommentAnchor, CommentThread } from '@fling/shared'
 import { describe, expect, it } from 'vitest'
 import {
+  agentPrompt,
+  clampPanelWidth,
   composerFormId,
   frameUrl,
+  groupByPage,
+  involves,
   linkHost,
+  listedIds,
+  nearestSnap,
   openCountsByPath,
   openThreadCount,
   panelChoice,
   panelOpen,
+  panelWidthBounds,
+  pinNumbers,
   pinsFor,
   reviewHref,
   reviewPath,
   reviewTarget,
+  sortThreads,
+  stepSnap,
+  stepThread,
+  type ThreadStatus,
   targetString,
+  threadLink,
+  threadMatches,
+  threadSort,
+  unreadIds,
+  unreadThreadCount,
   visibleThreads,
 } from '../src/lib/review'
 
@@ -73,16 +90,19 @@ describe('review helpers', () => {
   it("shows one page's threads or every page's, resolved ones on request", () => {
     const threads = [thread('a', '/'), thread('b', '/docs/'), thread('c', '/', true)]
     const ids = (ts: CommentThread[]) => ts.map(t => t.comment.id)
-    expect(ids(visibleThreads(threads, { path: '/', showResolved: false }))).toEqual(['a'])
-    expect(ids(visibleThreads(threads, { path: '/', showResolved: true }))).toEqual(['a', 'c'])
-    expect(ids(visibleThreads(threads, { path: null, showResolved: false }))).toEqual(['a', 'b'])
+    const shown = (path: string | null, status: ThreadStatus) =>
+      ids(visibleThreads(threads, { path, filter: { status, mine: null } }))
+    expect(shown('/', 'open')).toEqual(['a'])
+    expect(shown('/', 'all')).toEqual(['a', 'c'])
+    expect(shown('/', 'resolved')).toEqual(['c'])
+    expect(shown(null, 'open')).toEqual(['a', 'b'])
     expect([...openCountsByPath(threads)]).toEqual([
       ['/', 1],
       ['/docs/', 1],
     ])
   })
 
-  it("pins the threads on the frame's page and hash route, numbered as listed", () => {
+  it("pins the threads on the frame's page and hash route, numbered among the pinned threads", () => {
     const threads = [
       thread('a', '/', false, { x: 1, y: 2 }),
       thread('b', '/', false, { x: 3, y: 4, hash: '#/x' }),
@@ -91,12 +111,11 @@ describe('review helpers', () => {
       thread('e', '/'),
     ]
     const at = (path: string, hash: string, showResolved = false) =>
-      pinsFor(threads, { path, hash }, { showResolved, selectedId: 'c' }).map(p => [
-        p.id,
-        p.n,
-        p.selected,
-        p.resolved,
-      ])
+      pinsFor(
+        threads,
+        { path, hash },
+        { filter: { status: showResolved ? 'all' : 'open', mine: null }, selectedId: 'c' }
+      ).map(p => [p.id, p.n, p.selected, p.resolved])
     expect(at('/', '')).toEqual([['a', 1, false, false]])
     expect(at('/', '', true)).toEqual([
       ['a', 1, false, false],
@@ -155,5 +174,157 @@ describe('composerFormId', () => {
   })
   it('writes a plain comment when the remembered form does not apply to this page', () => {
     expect(composerFormId({ picked: null, remembered: 'gone', inUse: true, formIds })).toBe('')
+  })
+})
+
+describe('the comments panel', () => {
+  const comment = (id: string, over: Partial<Comment> = {}): Comment => ({
+    id,
+    parentId: null,
+    path: '/',
+    versionId: null,
+    anchor: null,
+    body: id,
+    author: { kind: 'user', email: 'ana@example.test' },
+    createdAt: '2026-01-01T00:00:00.000Z',
+    resolvedAt: null,
+    resolvedBy: null,
+    canDelete: false,
+    ...over,
+  })
+  const thread = (c: Comment, replies: Comment[] = []): CommentThread => ({ comment: c, replies })
+  const pinAt = (docY: number): CommentAnchor => ({ x: 10, y: 10, docY })
+  const ids = (ts: CommentThread[]) => ts.map(t => t.comment.id)
+
+  it('numbers only pinned threads, oldest first; page notes have no number', () => {
+    const numbers = pinNumbers([
+      thread(comment('a', { anchor: pinAt(5) })),
+      thread(comment('note')),
+      thread(comment('b', { path: '/docs/', anchor: pinAt(1) })),
+    ])
+    expect(numbers.get('a')).toBe(1)
+    expect(numbers.get('b')).toBe(2)
+    expect(numbers.has('note')).toBe(false)
+  })
+
+  it('keeps "Only mine" to threads the reviewer started or replied in', () => {
+    const mine = thread(comment('a', { author: { kind: 'user', email: 'me@example.test' } }))
+    const repliedIn = thread(comment('b'), [
+      comment('r', { parentId: 'b', author: { kind: 'user', email: 'me@example.test' } }),
+    ])
+    const others = thread(comment('c'))
+    expect(involves(repliedIn, 'me@example.test')).toBe(true)
+    const filter = { status: 'all' as const, mine: 'me@example.test' }
+    expect(
+      [mine, repliedIn, others].filter(t => threadMatches(t, filter)).map(t => t.comment.id)
+    ).toEqual(['a', 'b'])
+  })
+
+  it('sorts by page order (notes first, then down the page), newest, or unread first', () => {
+    const low = thread(comment('low', { anchor: pinAt(900), createdAt: '2026-01-03T00:00:00Z' }))
+    const high = thread(comment('high', { anchor: pinAt(10), createdAt: '2026-01-01T00:00:00Z' }))
+    const note = thread(comment('note', { createdAt: '2026-01-02T00:00:00Z' }), [
+      comment('r', { parentId: 'note', createdAt: '2026-01-05T00:00:00Z' }),
+    ])
+    const threads = [low, high, note]
+    expect(ids(sortThreads(threads, 'page'))).toEqual(['note', 'high', 'low'])
+    expect(ids(sortThreads(threads, 'newest'))).toEqual(['note', 'low', 'high'])
+    expect(ids(sortThreads(threads, 'unread', new Set(['high'])))).toEqual(['high', 'note', 'low'])
+  })
+
+  it('reads a stored order; anything else is page order', () => {
+    expect(threadSort('newest')).toBe('newest')
+    expect(threadSort('unread')).toBe('unread')
+    expect(threadSort(null)).toBe('page')
+    expect(threadSort('oldest')).toBe('page')
+  })
+
+  it('groups threads by page, notes before pins, with each page open count', () => {
+    const threads = [
+      thread(comment('p1', { path: '/docs/', anchor: pinAt(1) })),
+      thread(comment('n1', { path: '/docs/' })),
+      thread(comment('p2', { anchor: pinAt(1) })),
+      thread(comment('done', { path: '/docs/', resolvedAt: '2026-01-02T00:00:00Z' })),
+    ]
+    const shown = threads.slice(0, 3)
+    const groups = groupByPage(shown, threads)
+    expect(groups.map(g => [g.path, ids(g.notes), ids(g.pinned), g.open])).toEqual([
+      ['/', [], ['p2'], 1],
+      ['/docs/', ['n1'], ['p1'], 2],
+    ])
+    expect(listedIds(groups)).toEqual(['p2', 'n1', 'p1'])
+  })
+
+  it('steps through the listed threads with J and K, staying put at the ends', () => {
+    const list = ['a', 'b', 'c']
+    expect(stepThread(list, null, 1)).toBe('a')
+    expect(stepThread(list, null, -1)).toBe('c')
+    expect(stepThread(list, 'a', 1)).toBe('b')
+    expect(stepThread(list, 'c', 1)).toBe('c')
+    expect(stepThread(list, 'a', -1)).toBe('a')
+    expect(stepThread(list, 'gone', 1)).toBe('a')
+    expect(stepThread([], null, 1)).toBeNull()
+  })
+
+  it('marks what others wrote since the last visit, less the threads read since', () => {
+    const me = 'me@example.test'
+    const threads = [
+      thread(comment('old', { createdAt: '2026-01-01T00:00:00Z' }), [
+        comment('new-reply', { parentId: 'old', createdAt: '2026-01-03T00:00:00Z' }),
+        comment('my-reply', {
+          parentId: 'old',
+          createdAt: '2026-01-03T00:00:00Z',
+          author: { kind: 'user', email: me },
+        }),
+      ]),
+      thread(comment('new', { createdAt: '2026-01-04T00:00:00Z' })),
+      thread(comment('read', { createdAt: '2026-01-04T00:00:00Z' })),
+    ]
+    const seenAt = '2026-01-02T00:00:00Z'
+    const unread = unreadIds(threads, { seenAt, me, read: new Set(['read']) })
+    expect([...unread].sort()).toEqual(['new', 'new-reply'])
+    expect(unreadThreadCount(threads, unread)).toBe(2)
+    // A first visit marks nothing.
+    expect(unreadIds(threads, { seenAt: null, me }).size).toBe(0)
+  })
+
+  it('keeps the side panel between 18rem and what leaves the frame 55% of the body', () => {
+    expect(panelWidthBounds(2000)).toEqual({ min: 288, max: 900 })
+    expect(clampPanelWidth(100, 2000)).toBe(288)
+    expect(clampPanelWidth(2000, 2000)).toBe(900)
+    expect(clampPanelWidth(400, 2000)).toBe(400)
+    expect(clampPanelWidth(Number.NaN, 2000)).toBe(352)
+    // Too narrow a body for the range: the minimum wins.
+    expect(clampPanelWidth(400, 500)).toBe(288)
+  })
+
+  it('snaps the sheet to the nearest height and steps between them', () => {
+    expect(nearestSnap(0.1)).toBe('peek')
+    expect(nearestSnap(0.5)).toBe('half')
+    expect(nearestSnap(1)).toBe('full')
+    expect(stepSnap('peek', 1)).toBe('half')
+    expect(stepSnap('full', 1)).toBe('full')
+    expect(stepSnap('peek', -1)).toBe('peek')
+  })
+
+  it("hands the open comments to an agent through Fling's tools", () => {
+    const prompt = agentPrompt({
+      open: 3,
+      name: 'deck',
+      reviewUrl: 'https://fling.example.test/review/deck',
+    })
+    expect(prompt).toContain('3 open review comments')
+    expect(prompt).toContain('`deck` (https://fling.example.test/review/deck)')
+    expect(prompt).toContain('`fling_comments_list`')
+    expect(prompt).toContain('`fling comments deck`')
+    expect(agentPrompt({ open: 1, name: 'deck', reviewUrl: 'x' })).toContain(
+      'is 1 open review comment '
+    )
+  })
+
+  it('links to a thread on its review page', () => {
+    expect(threadLink('https://fling.example.test/review/deck?path=%2Fdocs%2F', 'c1')).toBe(
+      'https://fling.example.test/review/deck?path=%2Fdocs%2F&thread=c1'
+    )
   })
 })

@@ -25,21 +25,26 @@
  * The comments panel sits beside the frame while the frame keeps most of the width, and over the
  * site as a sheet from the bottom when it can't (the stylesheet's container query decides, and
  * says so in `--review-sheet`). The reviewer shows and hides it from the header; the choice is
- * kept per browser, and a thread link or a clicked pin shows it.
+ * kept per browser, and a thread link or a clicked pin shows it. Beside the frame its width is
+ * the reviewer's (dragged on its edge, kept per browser); as a sheet it snaps to a few heights
+ * (components/review/PanelResizer.tsx).
+ *
+ * The panel lists the page's threads, or every page's grouped by page, each page's page notes
+ * (comments with no pin) first, filtered and sorted by its Filter menu, with what others wrote
+ * since the reviewer was last here marked unread. The pointer over a thread marks its pin, and
+ * over a pin its thread. The keyboard shortcuts (lib/review-shortcuts.ts) work from the page and,
+ * forwarded by the shell, from the frame; `?` lists them. "Hand to your agent" copies a prompt
+ * that sends an AI assistant to the open comments through Fling's tools.
  */
 import {
-  authorLabel,
-  type Comment,
   type CommentAnchor,
   type CommentList,
   type CommentThread,
   commentThreads,
-  type FieldError,
-  type FormDefinition,
-  type FormsConfig,
   type PageMessage,
   pageMessage,
   reviewShellUrl,
+  reviewUrl,
   ShellMessageSchema,
 } from '@fling/shared'
 import {
@@ -47,11 +52,15 @@ import {
   ArrowPathIcon,
   ArrowTopRightOnSquareIcon,
   ChatBubbleLeftRightIcon,
-  CheckCircleIcon,
+  ChatBubbleOvalLeftIcon,
+  DocumentTextIcon,
   EllipsisHorizontalIcon,
+  EyeIcon,
+  EyeSlashIcon,
   MapPinIcon,
+  QuestionMarkCircleIcon,
   ServerIcon,
-  TrashIcon,
+  SparklesIcon,
   XMarkIcon,
 } from '@heroicons/react/24/outline'
 import {
@@ -66,9 +75,13 @@ import {
   useState,
 } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { ConfirmModal } from '../components/ConfirmModal'
 import { LogoMark } from '../components/LogoMark'
-import { FormsPanel, LazyResponseForm, ResponseView } from '../components/review/Forms'
+import { Composer } from '../components/review/Composer'
+import { FilterMenu } from '../components/review/FilterMenu'
+import { FormsPanel } from '../components/review/Forms'
+import { HelpModal } from '../components/review/HelpModal'
+import { PanelResizer } from '../components/review/PanelResizer'
+import { replyFieldId, Thread } from '../components/review/Thread'
 import ThemeToggle from '../components/ThemeToggle'
 import { UserMenu } from '../components/UserMenu'
 import { useInstance } from '../hooks/instance'
@@ -76,7 +89,7 @@ import { useCommentActions, useComments, useForms, useMe, useResponses } from '.
 import { type Live, useLive } from '../hooks/useLive'
 import { useLocalStoragePreference } from '../hooks/useLocalStoragePreference'
 import { ApiError, errorMessage } from '../lib/api'
-import { fullDate, shortVersion, timeAgo } from '../lib/format'
+import { copyText } from '../lib/clipboard'
 import { formsOfKind, hasKind, myProgress, responsesHref, splitPageResponses } from '../lib/forms'
 import { DEFAULT_INSTANCE_NAME } from '../lib/instance'
 import {
@@ -89,22 +102,42 @@ import {
   type ShownCircle,
 } from '../lib/live'
 import {
-  commentTypeKey,
-  composerFormId,
+  agentPrompt,
+  clampPanelWidth,
   type FrameLocation,
   frameUrl,
+  groupByPage,
+  involves,
   linkHost,
+  listedIds,
   openCountsByPath,
   openThreadCount,
   PANEL_CHOICE_KEY,
+  PANEL_DEFAULT_REM,
+  PANEL_WIDTH_KEY,
   type PanelChoice,
   panelChoice,
   panelOpen,
+  panelWidthBounds,
+  pinNumbers,
   pinsFor,
   reviewTarget,
+  SHEET_SNAPS,
+  type SheetSnap,
+  seenKey,
+  sortThreads,
+  stepThread,
+  type ThreadFilter,
+  type ThreadSort,
+  type ThreadStatus,
   targetString,
+  threadLink,
+  threadSort,
+  unreadIds,
+  unreadThreadCount,
   visibleThreads,
 } from '../lib/review'
+import { isTyping, type ShortcutAction, shortcutFor } from '../lib/review-shortcuts'
 import { showToast } from '../lib/toast'
 
 /** The id of the pin being placed, before its comment exists. */
@@ -113,27 +146,34 @@ const NEW_PIN = 'new'
 /** The comments panel's id, for the toggle's `aria-controls`. */
 const PANEL_ID = 'review-comments'
 
+/** The localStorage key of the order the reviewer lists threads in. */
+const SORT_KEY = 'reviewSort'
+
 /**
  * Whether the comments panel is a sheet over the site, as the stylesheet's container query on the
- * review body decides (`--review-sheet: 1` on the frame), so the layout's threshold lives in CSS.
+ * review body decides (`--review-sheet: 1` on the frame), so the layout's threshold lives in CSS;
+ * and the review body's width, which bounds the panel's.
  */
 function useSheetLayout(
   body: RefObject<HTMLElement | null>,
   probe: RefObject<HTMLElement | null>
-): boolean {
-  const [sheet, setSheet] = useState(false)
+): { sheet: boolean; width: number } {
+  const [layout, setLayout] = useState({ sheet: false, width: 0 })
   useLayoutEffect(() => {
     const container = body.current
     const el = probe.current
     if (!container || !el) return
-    const read = () =>
-      setSheet(getComputedStyle(el).getPropertyValue('--review-sheet').trim() === '1')
+    const read = () => {
+      const sheet = getComputedStyle(el).getPropertyValue('--review-sheet').trim() === '1'
+      const width = container.clientWidth
+      setLayout(l => (l.sheet === sheet && l.width === width ? l : { sheet, width }))
+    }
     read()
     const observer = new ResizeObserver(read)
     observer.observe(container)
     return () => observer.disconnect()
   }, [body, probe])
-  return sheet
+  return layout
 }
 
 export default function Review() {
@@ -203,7 +243,9 @@ function ReviewSession({
   const [initial] = useState(() => reviewTarget(params.get('path')))
   const [shellSrc] = useState(() => reviewShellUrl(list.site.url, targetString(initial)))
   const siteOrigin = new URL(list.site.url).origin
-  const serverBanner = useInstance()?.capabilities.servers === true && list.site.hasServer === true
+  const instance = useInstance()
+  const serverBanner = instance?.capabilities.servers === true && list.site.hasServer === true
+  const appOrigin = instance?.appOrigin ?? window.location.origin
   const frame = useRef<HTMLIFrameElement>(null)
   const [ready, setReady] = useState(false)
   const [at, setAt] = useState<FrameLocation>(initial)
@@ -212,7 +254,14 @@ function ReviewSession({
 
   const [draftPath, setDraftPath] = useState(targetString(initial))
   const [scope, setScope] = useState<'page' | 'all'>('page')
-  const [showResolved, setShowResolved] = useState(false)
+  const [status, setStatus] = useState<ThreadStatus>('open')
+  const [onlyMine, setOnlyMine] = useState(false)
+  const [sort, setSort] = useLocalStoragePreference<ThreadSort>(
+    SORT_KEY,
+    'page',
+    String,
+    threadSort
+  )
   const [showPins, setShowPins] = useState(true)
   const [placing, setPlacing] = useState(false)
   // The new comment's pin: placed (a spot or a box), or taken from text selected in the page.
@@ -222,6 +271,9 @@ function ReviewSession({
     from: 'placed' | 'selection'
   } | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  // The thread whose pin the pointer is over in the page.
+  const [pinHovered, setPinHovered] = useState<string | null>(null)
+  const [helpOpen, setHelpOpen] = useState(false)
 
   // The site's forms: page-kind responses go to the forms tab, out of the threads and pins.
   const email = useMe().data?.email
@@ -238,17 +290,63 @@ function ReviewSession({
   const [tab, setTab] = useState<'comments' | 'forms'>('comments')
   const formsTab = pageForms && config !== null && tab === 'forms'
 
+  // Unread: what others wrote since this browser last had the review open, less what has been
+  // looked at since. Leaving (or hiding) the page counts as having seen it all.
+  const [seenAt] = useState(() => {
+    try {
+      return localStorage.getItem(seenKey(name))
+    } catch {
+      return null
+    }
+  })
+  const [read, setRead] = useState<ReadonlySet<string>>(() => new Set())
+  useEffect(() => {
+    const save = () => {
+      try {
+        localStorage.setItem(seenKey(name), new Date().toISOString())
+      } catch {}
+    }
+    if (seenAt === null) save()
+    window.addEventListener('pagehide', save)
+    return () => {
+      save()
+      window.removeEventListener('pagehide', save)
+    }
+  }, [name, seenAt])
+
   const threads = useMemo(() => commentThreads(split.comments), [split.comments])
-  const shown = visibleThreads(threads, { path: scope === 'page' ? at.path : null, showResolved })
+  const filter = useMemo<ThreadFilter>(
+    () => ({ status, mine: onlyMine && email ? email : null }),
+    [status, onlyMine, email]
+  )
+  const unread = useMemo(
+    () => unreadIds(threads, { seenAt, me: email, read }),
+    [threads, seenAt, email, read]
+  )
+  const numbers = useMemo(() => pinNumbers(threads), [threads])
+  const groups = useMemo(
+    () =>
+      groupByPage(
+        sortThreads(
+          visibleThreads(threads, { path: scope === 'page' ? at.path : null, filter }),
+          sort,
+          unread
+        ),
+        threads
+      ),
+    [threads, scope, at.path, filter, sort, unread]
+  )
+  const listed = useMemo(() => listedIds(groups), [groups])
   const counts = openCountsByPath(threads)
   const openCount = openThreadCount(threads)
+  const unreadCount = unreadThreadCount(threads, unread)
 
   // The comments panel: the reviewer's choice in this browser, shown for this visit by anything
   // that points at a thread. As a sheet it steps aside while a pin is placed, so the page is free.
   const body = useRef<HTMLDivElement>(null)
   const frameBox = useRef<HTMLDivElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
-  const sheet = useSheetLayout(body, frameBox)
+  const { sheet, width: bodyWidth } = useSheetLayout(body, frameBox)
   const [choice, setChoice] = useLocalStoragePreference<PanelChoice>(
     PANEL_CHOICE_KEY,
     'auto',
@@ -266,6 +364,18 @@ function ReviewSession({
     setChoice(panelWanted ? 'closed' : 'open')
     setRevealed(false)
   }
+  // Its width beside the frame (kept per browser), and its height as a sheet.
+  const rem = useRootFontSize()
+  const [storedWidth, setStoredWidth] = useLocalStoragePreference<number>(
+    PANEL_WIDTH_KEY,
+    PANEL_DEFAULT_REM * rem,
+    String,
+    Number
+  )
+  const bounds = panelWidthBounds(bodyWidth, rem)
+  const panelWidth = clampPanelWidth(storedWidth, bodyWidth, rem)
+  const [snap, setSnap] = useState<SheetSnap>('half')
+
   // On a narrow header the path bar, reload, open, presence and theme fold behind one button. The
   // stylesheet decides when; outside it the button is hidden and the tools are always shown.
   const toolsButton = useRef<HTMLButtonElement>(null)
@@ -299,6 +409,8 @@ function ReviewSession({
 
   // Bumped to bring the composer into view and focus it (a pin placed, text selected).
   const [composeRequest, setComposeRequest] = useState(0)
+  // Bumped to focus the selected thread's reply box (R).
+  const [replyRequest, setReplyRequest] = useState(0)
 
   const hidePanel = () => {
     setChoice('closed')
@@ -326,6 +438,7 @@ function ReviewSession({
     (id: string | null) => {
       setSelectedId(id)
       if (!id) return
+      setRead(r => (r.has(id) ? r : new Set(r).add(id)))
       const thread = threads.find(t => t.comment.id === id)
       if (!thread) return
       const { anchor, path } = thread.comment
@@ -336,6 +449,83 @@ function ReviewSession({
     },
     [threads, go, post]
   )
+
+  /** Show a thread the filter or scope may hide: widen them so it is listed, then select it. */
+  const reveal = useCallback(
+    (thread: CommentThread) => {
+      if (thread.comment.path !== atRef.current.path) setScope('all')
+      if (thread.comment.resolvedAt !== null) setStatus(s => (s === 'open' ? 'all' : s))
+      else setStatus(s => (s === 'resolved' ? 'all' : s))
+      if (email && !involves(thread, email)) setOnlyMine(false)
+      setTab('comments')
+      setRevealed(true)
+    },
+    [email]
+  )
+
+  const actions = useCommentActions(name)
+
+  // The shortcuts (lib/review-shortcuts.ts), from this page's keys and the frame's.
+  const shortcut = useRef<(action: ShortcutAction) => void>(() => {})
+  shortcut.current = action => {
+    switch (action) {
+      case 'next':
+      case 'previous': {
+        const id = stepThread(listed, selectedId, action === 'next' ? 1 : -1)
+        if (!id) break
+        setTab('comments')
+        setRevealed(true)
+        select(id)
+        break
+      }
+      case 'reply':
+        if (!selectedId || !list.can.create) break
+        setRevealed(true)
+        setReplyRequest(n => n + 1)
+        break
+      case 'resolve': {
+        const thread = threads.find(t => t.comment.id === selectedId)
+        if (!thread || !list.can.resolve) break
+        const resolved = thread.comment.resolvedAt === null
+        actions.resolve.mutate(
+          { id: thread.comment.id, resolved },
+          {
+            onSuccess: () =>
+              showToast(resolved ? 'Thread resolved' : 'Thread reopened', 'success', 2500),
+          }
+        )
+        break
+      }
+      case 'comment':
+        if (!list.can.create) break
+        setTab('comments')
+        setPlacing(p => !p)
+        break
+      case 'togglePins':
+        setShowPins(p => !p)
+        break
+      case 'help':
+        setHelpOpen(o => !o)
+        break
+      case 'close':
+        setPlacing(false)
+        setSelectedId(null)
+        break
+    }
+  }
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const action = shortcutFor(e)
+      if (!action || e.defaultPrevented || e.repeat) return
+      // A dialog (help, a confirmation) has the keyboard to itself.
+      if (document.querySelector('dialog[open]')) return
+      if (action !== 'close' && isTyping(e.target)) return
+      if (action !== 'close') e.preventDefault()
+      shortcut.current(action)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
 
   // The shell's messages: only from the site's origin, only from this frame, only well-formed.
   const handlers = useRef<(m: ReturnType<typeof ShellMessageSchema.parse>) => void>(() => {})
@@ -355,7 +545,7 @@ function ReviewSession({
         break
       }
       case 'pinPlaced':
-        // Alt places a pin without pin mode, so the page checks here who may comment.
+        // Alt places a pin without comment mode, so the page checks here who may comment.
         if (!list.can.create) break
         setTab('comments')
         setPin({ anchor: m.anchor, at: atRef.current, from: 'placed' })
@@ -385,11 +575,18 @@ function ReviewSession({
         if (m.id === NEW_PIN) break
         const thread = threads.find(t => t.comment.id === m.id)
         if (!thread) break
-        if (scope === 'page' && thread.comment.path !== at.path) setScope('all')
-        if (thread.comment.resolvedAt !== null) setShowResolved(true)
-        setTab('comments')
+        reveal(thread)
         setSelectedId(m.id)
-        setRevealed(true)
+        setRead(r => (r.has(m.id) ? r : new Set(r).add(m.id)))
+        break
+      }
+      case 'pinHovered':
+        setPinHovered(m.id)
+        break
+      case 'shortcut': {
+        if (document.querySelector('dialog[open]')) break
+        const action = shortcutFor({ key: m.key })
+        if (action) shortcut.current(action)
         break
       }
       case 'cursor':
@@ -419,18 +616,18 @@ function ReviewSession({
   // What the shell draws, sent whenever it changes (and when the shell says it is ready).
   const pins = useMemo(() => {
     if (!showPins) return []
-    const list = pinsFor(threads, at, { showResolved, selectedId })
+    const drawn = pinsFor(threads, at, { filter, selectedId })
     if (pin && pin.at.path === at.path && pin.at.hash === at.hash) {
-      list.push({
+      drawn.push({
         id: NEW_PIN,
-        n: threads.length + 1,
+        n: numbers.size + 1,
         anchor: pin.anchor,
         selected: true,
         resolved: false,
       })
     }
-    return list
-  }, [threads, at, showResolved, selectedId, showPins, pin])
+    return drawn
+  }, [threads, at, filter, selectedId, showPins, pin, numbers])
   const cursors = useMemo(() => cursorsAt(live.peers, at), [live.peers, at])
   useEffect(() => {
     if (ready) post({ type: 'pins', pins })
@@ -441,21 +638,12 @@ function ReviewSession({
   useEffect(() => {
     if (ready) post({ type: 'placing', on: placing })
   }, [ready, placing, post])
+  const hoverPin = useCallback((id: string | null) => post({ type: 'hoverPin', id }), [post])
 
   // A pin belongs to the page it was placed on: moving on drops it.
   useEffect(() => {
     setPin(p => (p && (p.at.path !== at.path || p.at.hash !== at.hash) ? null : p))
   }, [at])
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      setPlacing(false)
-      setSelectedId(null)
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [])
 
   useEffect(() => {
     if (selectedId && panelShown) {
@@ -464,6 +652,11 @@ function ReviewSession({
         ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
     }
   }, [selectedId, panelShown])
+
+  useEffect(() => {
+    if (replyRequest === 0 || !selectedId) return
+    document.getElementById(replyFieldId(selectedId))?.focus()
+  }, [replyRequest, selectedId])
 
   // A link to a thread (`&thread=<id>`, as notification emails make) selects it once the shell is
   // ready and the thread is listed.
@@ -482,13 +675,25 @@ function ReviewSession({
     const thread = threads.find(t => t.comment.id === linkedThread)
     if (!thread) return
     setLinkedThread(null)
-    if (thread.comment.path !== atRef.current.path) setScope('all')
-    if (thread.comment.resolvedAt !== null) setShowResolved(true)
-    setRevealed(true)
+    reveal(thread)
     select(linkedThread)
-  }, [linkedThread, ready, threads, select, pageResponses, go])
+  }, [linkedThread, ready, threads, select, pageResponses, go, reveal])
 
-  const instanceName = useInstance()?.name ?? DEFAULT_INSTANCE_NAME
+  const handOff = () => {
+    const prompt = agentPrompt({ open: openCount, name, reviewUrl: reviewUrl(appOrigin, name) })
+    copyText(prompt).then(
+      () =>
+        showToast(
+          'Prompt copied. Paste it into your AI assistant where Fling is connected.',
+          'success',
+          6000
+        ),
+      () => showToast('Could not copy the prompt', 'error')
+    )
+  }
+
+  const instanceName = instance?.name ?? DEFAULT_INSTANCE_NAME
+  const statusWord = status === 'all' ? '' : `${status} `
 
   return (
     <div className="review-layout app-canvas">
@@ -511,8 +716,8 @@ function ReviewSession({
             ref={toolsButton}
             type="button"
             className="review-tools-button btn btn-ghost btn-sm btn-square"
-            aria-label="Page, reload and open"
-            title="Page, reload and open"
+            aria-label="Page, reload, open and help"
+            title="Page, reload, open and help"
             aria-expanded={toolsOpen}
             aria-controls="review-tools"
             onClick={() => setToolsOpen(o => !o)}
@@ -563,9 +768,50 @@ function ReviewSession({
               <span className="sr-only">(opens in a new tab)</span>
             </a>
             <Presence live={live} at={at} />
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm btn-square"
+              aria-label="Show the pins"
+              title={showPins ? 'Hide the pins (Shift+C)' : 'Show the pins (Shift+C)'}
+              aria-pressed={showPins}
+              onClick={() => setShowPins(p => !p)}
+            >
+              {showPins ? (
+                <EyeIcon className="h-4 w-4" aria-hidden />
+              ) : (
+                <EyeSlashIcon className="h-4 w-4" aria-hidden />
+              )}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm btn-square"
+              aria-label="Help and shortcuts"
+              title="Help and shortcuts (?)"
+              onClick={() => {
+                setToolsOpen(false)
+                setHelpOpen(true)
+              }}
+            >
+              <QuestionMarkCircleIcon className="h-4 w-4" aria-hidden />
+            </button>
             <ThemeToggle />
           </div>
           <UserMenu />
+          {list.can.create && (
+            <button
+              type="button"
+              className={`btn btn-sm gap-1.5 ${placing ? 'btn-active' : 'btn-ghost'}`}
+              aria-pressed={placing}
+              title="Comment mode (C): click a spot, drag a box or select text in the page"
+              onClick={() => {
+                setTab('comments')
+                setPlacing(p => !p)
+              }}
+            >
+              <ChatBubbleOvalLeftIcon className="h-4 w-4" aria-hidden />
+              <span className="review-toggle-label">Comment</span>
+            </button>
+          )}
           <button
             ref={toggle}
             type="button"
@@ -581,6 +827,11 @@ function ReviewSession({
               {openCount}
               <span className="sr-only"> open</span>
             </span>
+            {unreadCount > 0 && (
+              <span className="review-unread-dot" title={`${unreadCount} with something new`}>
+                <span className="sr-only">, {unreadCount} unread</span>
+              </span>
+            )}
           </button>
         </div>
       </header>
@@ -594,7 +845,11 @@ function ReviewSession({
           </span>
         </p>
       )}
-      <div ref={body} className="review-body">
+      <div
+        ref={body}
+        className="review-body"
+        style={{ '--review-panel-w': `${panelWidth}px` } as CSSProperties}
+      >
         <div ref={frameBox} className="review-frame">
           <iframe
             ref={frame}
@@ -612,8 +867,20 @@ function ReviewSession({
           className="review-aside"
           aria-labelledby="review-comments-title"
           hidden={!panelShown}
+          style={{ '--review-sheet-h': `${SHEET_SNAPS[snap] * 100}%` } as CSSProperties}
         >
-          <div className="flex items-center gap-2">
+          <PanelResizer
+            sheet={sheet}
+            width={panelWidth}
+            bounds={bounds}
+            defaultWidth={PANEL_DEFAULT_REM * rem}
+            onWidth={setStoredWidth}
+            snap={snap}
+            onSnap={setSnap}
+            container={() => body.current}
+            controls={PANEL_ID}
+          />
+          <div className="review-panel-head">
             <h2
               id="review-comments-title"
               className={pageForms ? 'sr-only' : 'text-sm font-semibold'}
@@ -656,19 +923,42 @@ function ReviewSession({
                 </button>
               </div>
             ) : (
-              <span className="text-xs text-secondary">{openCount} open</span>
+              <span
+                className="review-count text-xs"
+                title={
+                  unreadCount > 0
+                    ? `${openCount} open, ${unreadCount} with something new`
+                    : `${openCount} open`
+                }
+              >
+                {openCount}
+                <span className="sr-only"> open</span>
+              </span>
             )}
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm btn-square ms-auto"
-              aria-label="Hide the comments"
-              title="Hide the comments"
-              aria-expanded={panelShown}
-              aria-controls={PANEL_ID}
-              onClick={hidePanel}
-            >
-              <XMarkIcon className="h-4 w-4" aria-hidden />
-            </button>
+            <span className="ms-auto flex items-center gap-1">
+              {openCount > 0 && (
+                <button
+                  type="button"
+                  className="review-handoff btn btn-ghost btn-xs gap-1"
+                  title="Copy a prompt that has your AI assistant work through the open comments"
+                  onClick={handOff}
+                >
+                  <SparklesIcon className="h-3.5 w-3.5" aria-hidden />
+                  <span className="review-handoff-label">Hand to your agent</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm btn-square"
+                aria-label="Hide the comments"
+                title="Hide the comments"
+                aria-expanded={panelShown}
+                aria-controls={PANEL_ID}
+                onClick={hidePanel}
+              >
+                <XMarkIcon className="h-4 w-4" aria-hidden />
+              </button>
+            </span>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-sm" hidden={formsTab}>
             <div className="join" role="group" aria-label="Which comments">
@@ -689,24 +979,15 @@ function ReviewSession({
                 All pages
               </button>
             </div>
-            <label className="flex items-center gap-1.5">
-              <input
-                type="checkbox"
-                className="checkbox checkbox-xs"
-                checked={showResolved}
-                onChange={e => setShowResolved(e.target.checked)}
-              />
-              Resolved
-            </label>
-            <label className="flex items-center gap-1.5">
-              <input
-                type="checkbox"
-                className="checkbox checkbox-xs"
-                checked={showPins}
-                onChange={e => setShowPins(e.target.checked)}
-              />
-              Pins
-            </label>
+            <FilterMenu
+              status={status}
+              mine={onlyMine}
+              sort={sort}
+              canMine={email !== undefined}
+              onStatus={setStatus}
+              onMine={setOnlyMine}
+              onSort={setSort}
+            />
             {config && !pageForms && (
               <Link to={responsesHref(name)} className="link ms-auto text-xs">
                 {config.title}
@@ -742,19 +1023,19 @@ function ReviewSession({
                   pin={pin?.anchor ?? null}
                   placing={placing}
                   focusRequest={composeRequest}
-                  onPlace={() => setPlacing(p => !p)}
+                  onPlacing={setPlacing}
                   onClearPin={() => setPin(null)}
                   forms={formsOfKind(config, at.path, 'comment')}
                 />
-                {shown.length === 0 ? (
+                {groups.length === 0 ? (
                   <div className="space-y-2 py-6 text-center text-sm text-secondary">
                     <ChatBubbleLeftRightIcon className="mx-auto h-6 w-6 text-muted" aria-hidden />
                     <p>
                       {scope === 'page'
-                        ? `No open comments on ${at.path}.`
-                        : 'No open comments yet.'}
+                        ? `No ${statusWord}comments on ${at.path}.`
+                        : `No ${statusWord}comments yet.`}
                     </p>
-                    {scope === 'page' && counts.size > 0 && (
+                    {scope === 'page' && status === 'open' && counts.size > 0 && (
                       <p>
                         Other pages have some:{' '}
                         {[...counts.entries()].map(([p, n], i) => (
@@ -770,29 +1051,93 @@ function ReviewSession({
                     )}
                   </div>
                 ) : (
-                  <ol className="space-y-3">
-                    {shown.map(t => (
-                      <Thread
-                        key={t.comment.id}
-                        name={name}
-                        thread={t}
-                        number={threads.indexOf(t) + 1}
-                        list={list}
-                        onPage={t.comment.path === at.path}
-                        selected={t.comment.id === selectedId}
-                        onSelect={() => select(t.comment.id)}
-                        config={config}
-                      />
-                    ))}
-                  </ol>
+                  groups.map(g => (
+                    <section
+                      key={g.path}
+                      className="review-group"
+                      aria-label={`Comments on ${g.path}`}
+                    >
+                      {scope === 'all' && (
+                        <h3 className="review-group-head">
+                          <button
+                            type="button"
+                            className="link min-w-0 truncate font-mono"
+                            title={`Go to ${g.path}`}
+                            onClick={() => go(g.path)}
+                          >
+                            {g.path}
+                          </button>
+                          <span className="review-count text-xs">
+                            {g.open}
+                            <span className="sr-only"> open</span>
+                          </span>
+                        </h3>
+                      )}
+                      {[
+                        { kind: 'notes', label: 'Page notes', list: g.notes },
+                        { kind: 'pins', label: 'Pins', list: g.pinned },
+                      ].map(
+                        part =>
+                          part.list.length > 0 && (
+                            <div key={part.kind}>
+                              {(part.kind === 'notes' || g.notes.length > 0) && (
+                                <h4 className="review-subhead">
+                                  {part.kind === 'notes' ? (
+                                    <DocumentTextIcon className="h-3.5 w-3.5" aria-hidden />
+                                  ) : (
+                                    <MapPinIcon className="h-3.5 w-3.5" aria-hidden />
+                                  )}
+                                  {part.label}
+                                </h4>
+                              )}
+                              <ol className="review-thread-list">
+                                {part.list.map(t => (
+                                  <Thread
+                                    key={t.comment.id}
+                                    name={name}
+                                    thread={t}
+                                    number={numbers.get(t.comment.id) ?? null}
+                                    list={list}
+                                    selected={t.comment.id === selectedId}
+                                    hovered={t.comment.id === pinHovered}
+                                    unread={unread}
+                                    link={threadLink(
+                                      reviewUrl(
+                                        appOrigin,
+                                        name,
+                                        `${t.comment.path}${t.comment.anchor?.hash ?? ''}`
+                                      ),
+                                      t.comment.id
+                                    )}
+                                    onSelect={() => select(t.comment.id)}
+                                    onHover={on => hoverPin(on ? t.comment.id : null)}
+                                    config={config}
+                                  />
+                                ))}
+                              </ol>
+                            </div>
+                          )
+                      )}
+                    </section>
+                  ))
                 )}
               </>
             )}
           </div>
         </aside>
       </div>
+      <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
     </div>
   )
+}
+
+/** The root font size in CSS px, for the panel's limits in rem. */
+function useRootFontSize(): number {
+  const [rem] = useState(() => {
+    const size = Number.parseFloat(getComputedStyle(document.documentElement).fontSize)
+    return Number.isFinite(size) && size > 0 ? size : 16
+  })
+  return rem
 }
 
 /**
@@ -894,452 +1239,5 @@ function Avatar({ circle }: { circle: PresenceCircle }) {
         initials(circle.name)
       )}
     </span>
-  )
-}
-
-/**
- * The new comment: one line ("Add a comment…") until it is used, then the full composer with its
- * pin and buttons. It stays open while it holds text or a pin, or while one is being placed, and
- * closes after posting or cancelling. `focusRequest` changing brings it into view and focuses it.
- * When comment-kind forms apply to the page, a type picker offers them beside "Comment": choosing
- * one puts the form where the text was, and the response is posted with the pin like a comment.
- */
-function Composer({
-  name,
-  path,
-  canCreate,
-  pin,
-  placing,
-  focusRequest,
-  onPlace,
-  onClearPin,
-  forms,
-}: {
-  name: string
-  path: string
-  canCreate: boolean
-  pin: CommentAnchor | null
-  placing: boolean
-  focusRequest: number
-  onPlace: () => void
-  onClearPin: () => void
-  /** the comment-kind forms that apply to this page */
-  forms: FormDefinition[]
-}) {
-  const actions = useCommentActions(name)
-  const [body, setBody] = useState('')
-  const [active, setActive] = useState(false)
-  // `null` until a type is picked in this composer; the pick is also remembered for the site.
-  const [picked, setPicked] = useState<string | null>(null)
-  const [remembered, setRemembered] = useLocalStoragePreference(commentTypeKey(name), '')
-  const [errors, setErrors] = useState<FieldError[]>([])
-  // Bumped after a response is posted, so the next one starts empty.
-  const [round, setRound] = useState(0)
-  const box = useRef<HTMLDivElement>(null)
-  const field = useRef<HTMLTextAreaElement>(null)
-  const inUse = active || body.trim() !== '' || pin !== null || placing
-  const formId = composerFormId({ picked, remembered, inUse, formIds: forms.map(f => f.id) })
-  const form = forms.find(f => f.id === formId) ?? null
-  const expanded = inUse || form !== null
-
-  useEffect(() => {
-    if (focusRequest === 0) return
-    box.current?.scrollIntoView({ block: 'nearest' })
-    field.current?.focus({ preventScroll: true })
-  }, [focusRequest])
-
-  if (!canCreate) return null
-  const close = () => {
-    setActive(false)
-    field.current?.blur()
-  }
-  const done = () => {
-    setBody('')
-    setPicked(null)
-    setErrors([])
-    setRound(n => n + 1)
-    onClearPin()
-    close()
-  }
-  const submit = (e: { preventDefault(): void }) => {
-    e.preventDefault()
-    if (!body.trim()) return
-    actions.add.mutate({ body, path, ...(pin ? { anchor: pin } : {}) }, { onSuccess: done })
-  }
-  const respond = (data: Record<string, unknown>) => {
-    if (!form) return
-    actions.respond.mutate(
-      { path, ...(pin ? { anchor: pin } : {}), response: { formId: form.id, data } },
-      {
-        onSuccess: done,
-        onError: e => setErrors(e instanceof ApiError ? e.fieldErrors : []),
-      }
-    )
-  }
-  const cancel = () => {
-    setBody('')
-    setPicked(null)
-    setErrors([])
-    onClearPin()
-    if (placing) onPlace()
-    close()
-  }
-  const footer = (submitLabel: string, disabled: boolean) => (
-    <div className="flex flex-wrap items-center gap-2">
-      {pin ? (
-        <span className="badge badge-sm tone-primary h-auto min-w-0 max-w-full gap-1">
-          <MapPinIcon className="h-3 w-3 shrink-0" aria-hidden />
-          {pin.quote ? (
-            <span className="truncate" title={pin.quote}>
-              “{pin.quote}”
-            </span>
-          ) : (
-            <span>{pin.ew !== undefined || pin.docW !== undefined ? 'Pinned box' : 'Pinned'}</span>
-          )}
-          <button
-            type="button"
-            className="btn btn-ghost btn-xs btn-square h-4 min-h-4 w-4"
-            aria-label="Remove the pin"
-            onClick={onClearPin}
-          >
-            <XMarkIcon className="h-3 w-3" aria-hidden />
-          </button>
-        </span>
-      ) : (
-        <button
-          type="button"
-          className={`btn btn-ghost btn-xs ${placing ? 'btn-active' : ''}`}
-          aria-pressed={placing}
-          onClick={onPlace}
-          title="Click a spot or drag a box in the page, or select text in it: the pin stays on that element as the page scrolls. Shortcut: hold Alt (⌥) and click or drag in the page"
-        >
-          <MapPinIcon className="h-3.5 w-3.5" aria-hidden /> Pin to a spot
-        </button>
-      )}
-      <span className="ms-auto flex gap-1">
-        <button type="button" className="btn btn-ghost btn-sm" onClick={cancel}>
-          Cancel
-        </button>
-        <button type="submit" className="btn btn-primary btn-sm" disabled={disabled}>
-          {submitLabel}
-        </button>
-      </span>
-    </div>
-  )
-  return (
-    <div
-      ref={box}
-      role="group"
-      aria-label="New comment"
-      className="review-composer surface-panel !p-2"
-      data-expanded={expanded || undefined}
-      onFocus={() => setActive(true)}
-      onBlur={e => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setActive(false)
-      }}
-    >
-      <label
-        htmlFor={form ? undefined : 'review-new'}
-        className={expanded ? 'min-w-0 truncate text-sm text-secondary' : 'sr-only'}
-      >
-        {form ? form.title : 'Comment'} on <span className="font-mono">{path}</span>
-      </label>
-      {expanded && forms.length > 0 && (
-        // The comment types side by side, so the forms are seen before anyone types; a long
-        // list wraps onto more rows instead of widening the panel.
-        <div className="join flex-wrap" role="group" aria-label="Type">
-          {[null, ...forms].map(f => {
-            const on = (form?.id ?? null) === (f?.id ?? null)
-            return (
-              <button
-                key={f?.id ?? ''}
-                type="button"
-                className={`btn btn-xs join-item h-auto min-h-6 max-w-full ${on ? 'btn-active' : ''}`}
-                aria-pressed={on}
-                onClick={() => {
-                  setPicked(f?.id ?? '')
-                  setRemembered(f?.id ?? '')
-                  setErrors([])
-                }}
-              >
-                <span className="truncate">{f?.title ?? 'Comment'}</span>
-              </button>
-            )
-          })}
-        </div>
-      )}
-      {form ? (
-        <LazyResponseForm
-          key={`${form.id}\u0000${round}`}
-          form={form}
-          idPrefix={`new-${form.id}`}
-          errors={errors}
-          disabled={actions.respond.isPending}
-          onChange={() => setErrors(e => (e.length ? [] : e))}
-          onSubmit={respond}
-        >
-          {footer('Post', actions.respond.isPending)}
-        </LazyResponseForm>
-      ) : (
-        <form className="grid grid-cols-[minmax(0,1fr)] gap-2" onSubmit={submit}>
-          <textarea
-            ref={field}
-            id="review-new"
-            rows={1}
-            className="textarea review-textarea w-full"
-            value={body}
-            onChange={e => setBody(e.target.value)}
-            onKeyDown={e => {
-              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit(e)
-              if (e.key === 'Escape' && !body.trim()) {
-                e.stopPropagation()
-                cancel()
-              }
-            }}
-            placeholder={expanded ? 'What should change?' : 'Add a comment…'}
-            maxLength={4000}
-          />
-          {expanded && footer('Comment', !body.trim() || actions.add.isPending)}
-        </form>
-      )}
-    </div>
-  )
-}
-
-function Thread({
-  name,
-  thread,
-  number,
-  list,
-  onPage,
-  selected,
-  onSelect,
-  config,
-}: {
-  name: string
-  thread: CommentThread
-  number: number
-  list: CommentList
-  onPage: boolean
-  selected: boolean
-  onSelect: () => void
-  config: FormsConfig | null
-}) {
-  const { comment, replies } = thread
-  const form = comment.response
-    ? (config?.forms.find(f => f.id === comment.response?.formId) ?? null)
-    : null
-  const actions = useCommentActions(name)
-  const [replying, setReplying] = useState(false)
-  const [reply, setReply] = useState('')
-  const [deleting, setDeleting] = useState<Comment | null>(null)
-  const resolved = comment.resolvedAt !== null
-
-  // The reply field is one line until it is focused or holds text.
-  const replyField = useRef<HTMLTextAreaElement>(null)
-  const replyOpen = replying || reply.trim() !== ''
-  const cancelReply = () => {
-    setReply('')
-    setReplying(false)
-    replyField.current?.blur()
-  }
-  const sendReply = (e: { preventDefault(): void }) => {
-    e.preventDefault()
-    if (!reply.trim()) return
-    actions.add.mutate({ body: reply, parentId: comment.id }, { onSuccess: cancelReply })
-  }
-
-  return (
-    <li
-      id={`thread-${comment.id}`}
-      className={`review-thread surface-panel space-y-2 !p-3 ${resolved ? 'opacity-70' : ''} ${selected ? 'review-thread-selected' : ''}`}
-    >
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-secondary">
-        <button
-          type="button"
-          className="review-number"
-          aria-pressed={selected}
-          title={comment.anchor ? 'Show its pin' : 'Select this thread'}
-          onClick={onSelect}
-        >
-          <span className="sr-only">Thread </span>
-          {number}
-        </button>
-        {!onPage && (
-          <button type="button" className="link font-mono" onClick={onSelect}>
-            {comment.path}
-          </button>
-        )}
-        {comment.anchor && (
-          <button
-            type="button"
-            className="inline-flex items-center gap-0.5 hover:underline"
-            title="Show its pin in the page"
-            onClick={onSelect}
-          >
-            <MapPinIcon className="h-3.5 w-3.5" aria-hidden /> Pinned
-          </button>
-        )}
-        {resolved && (
-          <span className="badge badge-xs badge-ghost gap-1">
-            <CheckCircleIcon className="h-3 w-3" aria-hidden /> Resolved
-          </span>
-        )}
-      </div>
-      {comment.anchor?.quote && (
-        <blockquote className="review-quote text-sm text-secondary">
-          <button
-            type="button"
-            className="text-start"
-            title="Show it in the page"
-            onClick={onSelect}
-          >
-            {comment.anchor.quote}
-          </button>
-        </blockquote>
-      )}
-      <CommentBody
-        comment={comment}
-        list={list}
-        form={form}
-        onDelete={() => setDeleting(comment)}
-      />
-      {replies.length > 0 && (
-        <ol className="review-replies space-y-2">
-          {replies.map(r => (
-            <li key={r.id}>
-              <CommentBody comment={r} list={list} onDelete={() => setDeleting(r)} />
-            </li>
-          ))}
-        </ol>
-      )}
-      {list.can.create && (
-        <form
-          className="review-reply"
-          data-expanded={replyOpen || undefined}
-          onSubmit={sendReply}
-          onFocus={() => setReplying(true)}
-          onBlur={e => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setReplying(false)
-          }}
-        >
-          <textarea
-            ref={replyField}
-            rows={1}
-            className="textarea textarea-sm review-textarea w-full"
-            value={reply}
-            onChange={e => setReply(e.target.value)}
-            onKeyDown={e => {
-              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) sendReply(e)
-              if (e.key === 'Escape' && !reply.trim()) {
-                e.stopPropagation()
-                cancelReply()
-              }
-            }}
-            aria-label={`Reply to thread ${number}`}
-            placeholder="Reply…"
-            maxLength={4000}
-          />
-          {replyOpen && (
-            <div className="flex justify-end gap-2">
-              <button type="button" className="btn btn-ghost btn-xs" onClick={cancelReply}>
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="btn btn-primary btn-xs"
-                disabled={!reply.trim() || actions.add.isPending}
-              >
-                Reply
-              </button>
-            </div>
-          )}
-        </form>
-      )}
-      {list.can.resolve && (
-        <div className="flex flex-wrap gap-1">
-          <button
-            type="button"
-            className="btn btn-ghost btn-xs"
-            disabled={actions.resolve.isPending}
-            onClick={() => actions.resolve.mutate({ id: comment.id, resolved: !resolved })}
-          >
-            <CheckCircleIcon className="h-3.5 w-3.5" aria-hidden />
-            {resolved ? 'Reopen' : 'Resolve'}
-          </button>
-        </div>
-      )}
-      <ConfirmModal
-        isOpen={deleting !== null}
-        title={deleting?.parentId === null ? 'Delete this thread?' : 'Delete this reply?'}
-        message={
-          deleting?.parentId === null && replies.length > 0
-            ? `Its ${replies.length} ${replies.length === 1 ? 'reply goes' : 'replies go'} too. This cannot be undone.`
-            : 'This cannot be undone.'
-        }
-        confirmText="Delete"
-        confirmButtonClass="btn-error"
-        isLoading={actions.remove.isPending}
-        onCancel={() => setDeleting(null)}
-        onConfirm={() =>
-          deleting && actions.remove.mutate(deleting.id, { onSettled: () => setDeleting(null) })
-        }
-      />
-    </li>
-  )
-}
-
-/** A comment, or a response shown as its answers when its form is known (`form`). */
-function CommentBody({
-  comment,
-  list,
-  form = null,
-  onDelete,
-}: {
-  comment: Comment
-  list: CommentList
-  form?: FormDefinition | null
-  onDelete: () => void
-}) {
-  const older = comment.versionId !== null && comment.versionId !== list.site.currentVersionId
-  return (
-    <div className="space-y-1">
-      <div className="flex items-baseline gap-2 text-xs">
-        <span className="min-w-0 truncate font-medium text-[color:var(--text-primary)]">
-          {authorLabel(comment.author)}
-        </span>
-        <time
-          className="shrink-0 text-muted"
-          dateTime={comment.createdAt}
-          title={fullDate(comment.createdAt)}
-        >
-          {timeAgo(comment.createdAt)}
-        </time>
-        {older && (
-          <span
-            className="shrink-0 text-muted"
-            title={`Written while version ${comment.versionId} was live; the site has changed since`}
-          >
-            · on {shortVersion(comment.versionId)}
-          </span>
-        )}
-        {comment.canDelete && (
-          <button
-            type="button"
-            className="btn btn-ghost btn-xs btn-square ms-auto h-5 min-h-5 w-5"
-            aria-label="Delete comment"
-            title="Delete"
-            onClick={onDelete}
-          >
-            <TrashIcon className="h-3.5 w-3.5" aria-hidden />
-          </button>
-        )}
-      </div>
-      {form && comment.response ? (
-        <ResponseView form={form} data={comment.response.data} showTitle />
-      ) : (
-        <p className="review-text text-sm">{comment.body}</p>
-      )}
-    </div>
   )
 }

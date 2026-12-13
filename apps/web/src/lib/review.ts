@@ -3,7 +3,12 @@
  * for, which threads a page shows and which pins the review shell draws. The shell (on the site's
  * origin) reports where the frame is; these turn that into what the page shows.
  */
-import { type BridgePin, type CommentThread, normalizeCommentPath } from '@fling/shared'
+import {
+  type BridgePin,
+  type Comment,
+  type CommentThread,
+  normalizeCommentPath,
+} from '@fling/shared'
 
 /** The app route of a site's review page. */
 export function reviewHref(name: string, path?: string): string {
@@ -41,42 +46,263 @@ export function reviewTarget(raw: string | null): FrameLocation {
 /** A location as the path bar and `?path=` show it. */
 export const targetString = (loc: FrameLocation) => `${loc.path}${loc.hash}`
 
+/** Which threads the panel lists, by state: `open` (the default), `resolved` or `all`. */
+export type ThreadStatus = 'open' | 'resolved' | 'all'
+
+/** How the panel orders threads: as they sit on the page, newest first, or unread first. */
+export type ThreadSort = 'page' | 'newest' | 'unread'
+
+/** The Filter menu's choices. `mine` is the reviewer's email when only their threads show. */
+export interface ThreadFilter {
+  status: ThreadStatus
+  mine: string | null
+}
+
+/** A page note: a thread on a page with no pin, about the page as a whole. */
+export const isPageNote = (t: CommentThread) => t.comment.anchor === null
+
+/** Whether `email` started the thread or replied in it. */
+export function involves(t: CommentThread, email: string): boolean {
+  const by = (c: Comment) => c.author.kind === 'user' && c.author.email === email
+  return by(t.comment) || t.replies.some(by)
+}
+
+/** Whether a thread passes the Filter menu's status and "Only mine". */
+export function threadMatches(t: CommentThread, filter: ThreadFilter): boolean {
+  const resolved = t.comment.resolvedAt !== null
+  if (filter.status === 'open' && resolved) return false
+  if (filter.status === 'resolved' && !resolved) return false
+  return filter.mine === null || involves(t, filter.mine)
+}
+
+/**
+ * Each pinned thread's number: its place among the site's pinned threads, oldest first, so a
+ * number stays with its pin whatever the panel shows. Page notes have none.
+ */
+export function pinNumbers(threads: readonly CommentThread[]): Map<string, number> {
+  const numbers = new Map<string, number>()
+  for (const t of threads) if (!isPageNote(t)) numbers.set(t.comment.id, numbers.size + 1)
+  return numbers
+}
+
 /**
  * The pins the shell draws on the page the frame is on: threads with an anchor on that path and
- * hash route (an anchor without a hash is on the page's plain view), open ones, and resolved ones
- * when they are shown; numbered as in the list.
+ * hash route (an anchor without a hash is on the page's plain view) that pass the filter,
+ * numbered as in the panel.
  */
 export function pinsFor(
   threads: readonly CommentThread[],
   at: FrameLocation,
-  opts: { showResolved: boolean; selectedId: string | null }
+  opts: { filter: ThreadFilter; selectedId: string | null }
 ): BridgePin[] {
+  const numbers = pinNumbers(threads)
   const pins: BridgePin[] = []
-  threads.forEach((t, i) => {
+  for (const t of threads) {
     const { anchor, path, resolvedAt, id } = t.comment
-    if (!anchor || path !== at.path || (anchor.hash ?? '') !== at.hash) return
-    if (resolvedAt !== null && !opts.showResolved) return
+    if (!anchor || path !== at.path || (anchor.hash ?? '') !== at.hash) continue
+    if (!threadMatches(t, opts.filter)) continue
     pins.push({
       id,
-      n: i + 1,
+      n: numbers.get(id) ?? 1,
       anchor,
       selected: id === opts.selectedId,
       resolved: resolvedAt !== null,
     })
-  })
+  }
   return pins
 }
 
-/** The threads to show: one page's (or every page's, `path` null), resolved ones on request. */
+/** The threads to show: one page's (or every page's, `path` null) that pass the filter. */
 export function visibleThreads(
   threads: readonly CommentThread[],
-  opts: { path: string | null; showResolved: boolean }
+  opts: { path: string | null; filter: ThreadFilter }
 ): CommentThread[] {
   return threads.filter(
-    t =>
-      (opts.path === null || t.comment.path === opts.path) &&
-      (opts.showResolved || t.comment.resolvedAt === null)
+    t => (opts.path === null || t.comment.path === opts.path) && threadMatches(t, opts.filter)
   )
+}
+
+/** Where a pin sits down the page: document pixels when it knows them, else its viewport spot. */
+function pageY(t: CommentThread): number {
+  const a = t.comment.anchor
+  if (!a) return Number.NEGATIVE_INFINITY
+  return a.docY ?? (a.y / 100) * (a.vh ?? 800)
+}
+
+/** A thread's latest activity: its newest reply, or itself. */
+export function lastActivity(t: CommentThread): string {
+  let at = t.comment.createdAt
+  for (const r of t.replies) if (r.createdAt > at) at = r.createdAt
+  return at
+}
+
+/**
+ * The threads in the order chosen: `page`, page notes first and then pins from the top of the
+ * page down; `newest`, by latest activity; `unread`, threads with something unread first, newest
+ * first within each. Ties keep the order they came in.
+ */
+export function sortThreads(
+  threads: readonly CommentThread[],
+  sort: ThreadSort,
+  unread: ReadonlySet<string> = new Set()
+): CommentThread[] {
+  const byNewest = (a: CommentThread, b: CommentThread) =>
+    lastActivity(b).localeCompare(lastActivity(a))
+  const list = [...threads]
+  if (sort === 'page') {
+    return list.sort((a, b) => {
+      const [ya, yb] = [pageY(a), pageY(b)]
+      return ya === yb ? 0 : ya < yb ? -1 : 1
+    })
+  }
+  if (sort === 'newest') return list.sort(byNewest)
+  const has = (t: CommentThread) => threadUnread(t, unread)
+  return list.sort((a, b) => Number(has(b)) - Number(has(a)) || byNewest(a, b))
+}
+
+/** One page's threads in the panel: its page notes, then its pinned threads. */
+export interface PageGroup {
+  path: string
+  notes: CommentThread[]
+  pinned: CommentThread[]
+  /** the page's open threads, whatever the filter shows */
+  open: number
+}
+
+/**
+ * Threads grouped by page, pages in path order, each page's notes before its pins, keeping the
+ * order they come in. The open counts are of `all`.
+ */
+export function groupByPage(
+  threads: readonly CommentThread[],
+  all: readonly CommentThread[] = threads
+): PageGroup[] {
+  const counts = openCountsByPath(all)
+  const groups = new Map<string, PageGroup>()
+  for (const t of threads) {
+    const path = t.comment.path
+    let g = groups.get(path)
+    if (!g) {
+      g = { path, notes: [], pinned: [], open: counts.get(path) ?? 0 }
+      groups.set(path, g)
+    }
+    if (isPageNote(t)) g.notes.push(t)
+    else g.pinned.push(t)
+  }
+  return [...groups.values()].sort((a, b) => a.path.localeCompare(b.path))
+}
+
+/** The thread ids in the order the panel lists them, for J and K. */
+export const listedIds = (groups: readonly PageGroup[]) =>
+  groups.flatMap(g => [...g.notes, ...g.pinned].map(t => t.comment.id))
+
+/**
+ * The thread J (`1`) or K (`-1`) moves to from `current`: the next or previous one listed, the
+ * first or last when none is selected, staying put at either end.
+ */
+export function stepThread(
+  ids: readonly string[],
+  current: string | null,
+  dir: 1 | -1
+): string | null {
+  if (ids.length === 0) return null
+  const i = current === null ? -1 : ids.indexOf(current)
+  if (i < 0) return (dir === 1 ? ids[0] : ids[ids.length - 1]) ?? null
+  return ids[Math.min(ids.length - 1, Math.max(0, i + dir))] ?? null
+}
+
+/** The localStorage key of when the reviewer last had a site's review page open. */
+export function seenKey(site: string): string {
+  return `reviewSeen:${site}`
+}
+
+/**
+ * The comments someone else wrote since the reviewer last had the review open (`seenAt`, an ISO
+ * time; null on a first visit, when nothing is marked), less the threads read since (`read`).
+ */
+export function unreadIds(
+  threads: readonly CommentThread[],
+  opts: { seenAt: string | null; me: string | undefined; read?: ReadonlySet<string> }
+): Set<string> {
+  const unread = new Set<string>()
+  const { seenAt } = opts
+  if (seenAt === null) return unread
+  for (const t of threads) {
+    if (opts.read?.has(t.comment.id)) continue
+    for (const c of [t.comment, ...t.replies]) {
+      const mine = c.author.kind === 'user' && c.author.email === opts.me
+      if (!mine && c.createdAt > seenAt) unread.add(c.id)
+    }
+  }
+  return unread
+}
+
+/** Whether a thread, or a reply in it, is unread. */
+export const threadUnread = (t: CommentThread, unread: ReadonlySet<string>) =>
+  unread.has(t.comment.id) || t.replies.some(r => unread.has(r.id))
+
+/** How many threads have something unread. */
+export const unreadThreadCount = (threads: readonly CommentThread[], unread: ReadonlySet<string>) =>
+  threads.reduce((n, t) => (threadUnread(t, unread) ? n + 1 : n), 0)
+
+/** The narrowest the side panel goes, in rem. */
+export const PANEL_MIN_REM = 18
+/** The side panel's width until the reviewer drags it, in rem. */
+export const PANEL_DEFAULT_REM = 22
+/** The share of the review body the frame always keeps beside the panel. */
+export const FRAME_MIN_SHARE = 0.55
+/** The localStorage key of the side panel's width, in CSS px. */
+export const PANEL_WIDTH_KEY = 'reviewPanelWidth'
+
+/** The side panel's width limits in CSS px, beside a review body `body` px wide. */
+export function panelWidthBounds(body: number, rem = 16): { min: number; max: number } {
+  const min = PANEL_MIN_REM * rem
+  return { min, max: Math.max(min, Math.floor(body * (1 - FRAME_MIN_SHARE) + 1e-6)) }
+}
+
+/** A panel width kept within its limits; anything unreadable is the default. */
+export function clampPanelWidth(width: number, body: number, rem = 16): number {
+  const { min, max } = panelWidthBounds(body, rem)
+  const w = Number.isFinite(width) ? width : PANEL_DEFAULT_REM * rem
+  return Math.round(Math.min(max, Math.max(min, w)))
+}
+
+/** The heights the sheet snaps to, as shares of the review body: a peek, half, nearly all. */
+export const SHEET_SNAPS = { peek: 0.3, half: 0.55, full: 0.92 } as const
+export type SheetSnap = keyof typeof SHEET_SNAPS
+const SNAP_ORDER: SheetSnap[] = ['peek', 'half', 'full']
+
+/** The snap nearest a sheet height (a share of the body). */
+export function nearestSnap(share: number): SheetSnap {
+  return SNAP_ORDER.reduce((best, s) =>
+    Math.abs(SHEET_SNAPS[s] - share) < Math.abs(SHEET_SNAPS[best] - share) ? s : best
+  )
+}
+
+/** The next snap up (`1`) or down (`-1`), staying at the ends. */
+export function stepSnap(snap: SheetSnap, dir: 1 | -1): SheetSnap {
+  const i = SNAP_ORDER.indexOf(snap) + dir
+  return SNAP_ORDER[Math.min(SNAP_ORDER.length - 1, Math.max(0, i))] ?? snap
+}
+
+/**
+ * What "Hand to your agent" copies: a prompt that sends an agent to the site's open comments
+ * through the Fling MCP tools or the CLI, whose results say what to do with them.
+ */
+export function agentPrompt(opts: { open: number; name: string; reviewUrl: string }): string {
+  const n = opts.open
+  return (
+    `There ${n === 1 ? 'is 1 open review comment' : `are ${n} open review comments`} on the Fling ` +
+    `site \`${opts.name}\` (${opts.reviewUrl}). Use the Fling MCP tools (\`fling_comments_list\`) ` +
+    `or the CLI (\`fling comments ${opts.name}\`) to read them and follow their guidance.`
+  )
+}
+
+/** A link to one thread: its review page, with `thread=` to select it. */
+export function threadLink(reviewPageUrl: string, id: string): string {
+  const url = new URL(reviewPageUrl)
+  url.searchParams.set('thread', id)
+  return url.toString()
 }
 
 /** Open threads per page path, for the "All pages" counts. */
@@ -150,4 +376,9 @@ export function panelOpen(opts: {
 }): boolean {
   if (opts.revealed) return true
   return opts.choice === 'auto' ? !opts.sheet : opts.choice === 'open'
+}
+
+/** A stored thread order; anything else is page order. */
+export function threadSort(raw: string | null): ThreadSort {
+  return raw === 'newest' || raw === 'unread' ? raw : 'page'
 }

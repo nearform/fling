@@ -59,7 +59,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     label: 'Show or hide the pins',
     group: 'Comment',
   },
-  { keys: ['Enter'], label: 'Post the comment or reply', group: 'Comment' },
+  { keys: ['Enter'], label: 'Post the comment or reply, or save an edit', group: 'Comment' },
   { keys: ['Shift', 'Enter'], label: 'Start a new line', group: 'Comment' },
   {
     action: 'reply',

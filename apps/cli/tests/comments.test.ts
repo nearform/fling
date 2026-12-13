@@ -103,6 +103,23 @@ describe('fling comments / comment / resolve / uncomment', () => {
     )
   })
 
+  it('edits a comment you wrote', async () => {
+    const store = await loggedInStore()
+    const m = mockFetch({
+      'PATCH /api/sites/deck/comments/t1': (_url, init) =>
+        jsonResponse(
+          comment('t1', { body: body(init).body, updatedAt: '2026-10-02T10:00:00.000Z' })
+        ),
+    })
+    const { ctx, log } = await testContext({ store, fetch: m.fetch })
+    await runComment(ctx, 'deck', 'The heading', { edit: 't1' })
+    expect(body(m.calls[0]?.init ?? {})).toEqual({ body: 'The heading' })
+    expect(log.lines.join('\n')).toMatch(/Comment t1 on deck edited/)
+    expect(
+      (await captureError(runComment(ctx, 'deck', 'x', { edit: 't1', reply: 't2' }))).message
+    ).toMatch(/takes no --path or --reply/)
+  })
+
   it('resolves, reopens and deletes (with confirmation)', async () => {
     const store = await loggedInStore()
     const m = mockFetch({
@@ -160,6 +177,7 @@ describe('MCP comment tools', () => {
     expect((await names(await connect(on))).sort()).toEqual([
       'fling_comment_add',
       'fling_comment_delete',
+      'fling_comment_edit',
       'fling_comment_resolve',
       'fling_comments_list',
     ])
@@ -197,5 +215,11 @@ describe('MCP comment tools', () => {
       arguments: { name: 'deck', id: 't1' },
     })
     expect(text(resolved)).toMatch(/^Thread t1 on deck resolved/)
+    const edited = await client.callTool({
+      name: 'fling_comment_edit',
+      arguments: { name: 'deck', id: 't1', body: 'Better words' },
+    })
+    expect(text(edited)).toMatch(/^Comment t1 on deck edited/)
+    expect(body(m.calls.at(-1)?.init ?? {})).toEqual({ body: 'Better words' })
   })
 })

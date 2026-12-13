@@ -108,6 +108,50 @@ describe('comments', () => {
     expect((await add(env, alice.key, { body: 'x', parentId: 'nope' })).status).toBe(404)
   })
 
+  it('authors edit their own comments and replies; nobody edits anyone else’s', async () => {
+    const { env, alice, bob } = await twoUsers()
+    const thread = await json(
+      await add(env, bob.key, { body: 'Teh heading', anchor: { x: 1, y: 2 } })
+    )
+    env.advance(1000)
+    const reply = await json(await add(env, alice.key, { body: 'Which?', parentId: thread.id }))
+    const edit = (key: string, id: string, body: unknown) =>
+      api(env, key, 'PATCH', `/api/sites/hello/comments/${id}`, { body })
+    expect(thread.canEdit).toBe(true)
+    expect(thread).not.toHaveProperty('updatedAt')
+
+    env.advance(60_000)
+    const edited = await json(await edit(bob.key, thread.id, '  The heading  '))
+    expect(edited).toMatchObject({
+      id: thread.id,
+      body: 'The heading',
+      anchor: { x: 1, y: 2 },
+      createdAt: thread.createdAt,
+      updatedAt: '2026-01-01T00:01:01.000Z',
+      canEdit: true,
+    })
+    expect((await json(await edit(alice.key, reply.id, 'Which one?'))).body).toBe('Which one?')
+
+    // The owner may delete Bob's thread, but not put words in his mouth.
+    const refused = await edit(alice.key, thread.id, 'Something else')
+    expect(refused.status).toBe(403)
+    expect((await json(refused)).error.message).toMatch(/Only its author/)
+    const asAlice = await list(env, alice.key)
+    expect(asAlice.comments.map((c: { canEdit: boolean }) => c.canEdit)).toEqual([false, true])
+    expect(asAlice.comments[0].body).toBe('The heading')
+
+    for (const body of ['   ', 'x'.repeat(4001), 42]) {
+      expect((await edit(bob.key, thread.id, body)).status).toBe(400)
+    }
+    // One change at a time: text or resolution.
+    const both = await api(env, bob.key, 'PATCH', `/api/sites/hello/comments/${thread.id}`, {
+      body: 'x',
+      resolved: true,
+    })
+    expect(both.status).toBe(400)
+    expect((await edit(bob.key, 'nope', 'x')).status).toBe(404)
+  })
+
   it('authors delete their own; the owner deletes any (a thread with its replies)', async () => {
     const { env, alice, bob } = await twoUsers()
     const carol = await createUser(env, 'carol@example.test')

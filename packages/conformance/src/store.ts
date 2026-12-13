@@ -1278,6 +1278,20 @@ export function storeConformance(name: string, factory: () => Store | Promise<St
         expect(await store.getComment(s.id, 'missing')).toBeNull()
       })
 
+      it('editComment changes the text and sets updatedAt; null for a missing comment', async () => {
+        const store = await factory()
+        const s = site(email())
+        await store.createSite(s)
+        const c = comment(s.id, 1, { anchor: { x: 1, y: 2 } })
+        await store.createComment(c)
+        const edit = { body: 'The heading is still too big', updatedAt: LATER }
+        const edited = { ...c, ...edit }
+        expect(await store.editComment(s.id, c.id, edit)).toEqual(edited)
+        expect(await store.getComment(s.id, c.id)).toEqual(edited)
+        expect(await store.editComment(s.id, 'missing', edit)).toBeNull()
+        expect(await store.getComment(s.id, 'missing')).toBeNull()
+      })
+
       it('updateResponse changes a response only while it is the respondent’s', async () => {
         const store = await factory()
         const s = site(email())

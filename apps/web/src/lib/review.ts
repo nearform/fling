@@ -58,6 +58,12 @@ export interface ThreadFilter {
   mine: string | null
 }
 
+/**
+ * When a comment's text was last edited; null when it never was. A response's `updatedAt` is when
+ * it was answered again, which is no edit.
+ */
+export const editedAt = (c: Comment): string | null => (c.response ? null : (c.updatedAt ?? null))
+
 /** A page note: a thread on a page with no pin, about the page as a whole. */
 export const isPageNote = (t: CommentThread) => t.comment.anchor === null
 

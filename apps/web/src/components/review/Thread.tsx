@@ -2,14 +2,16 @@
  * A thread in the comments panel, as a row between dividers. Its head row carries the pin's
  * number (a page icon for a page note), the author's avatar, name and time, "Outdated" when it was
  * written on another version than the live one, a dot while something in it is unread, the
- * resolve check and a ⋯ menu.
+ * resolve check and a ⋯ menu (Copy link, and Edit and Delete for whoever may).
  *
  * Not selected, it shows its first comment and "N replies · last by X"; selected, every reply and
  * the reply box (only the selected thread has one). A resolved thread is one line until selected.
- * Clicking anywhere on it that isn't a control selects it.
+ * Clicking anywhere on it that isn't a control selects it. Edit turns a comment's text into a
+ * field in place, until it is saved or cancelled.
  */
 import {
   authorLabel,
+  COMMENT_MAX_CHARS,
   type Comment,
   type CommentAuthor,
   type CommentList,
@@ -24,6 +26,7 @@ import {
   DocumentTextIcon,
   EllipsisHorizontalIcon,
   LinkIcon,
+  PencilSquareIcon,
   TrashIcon,
 } from '@heroicons/react/24/outline'
 import { CheckCircleIcon } from '@heroicons/react/24/solid'
@@ -32,6 +35,7 @@ import { useCommentActions } from '../../hooks/queries'
 import { copyText } from '../../lib/clipboard'
 import { fullDate, shortVersion, timeAgo } from '../../lib/format'
 import { initials } from '../../lib/live'
+import { editedAt } from '../../lib/review'
 import { isSendKey } from '../../lib/review-shortcuts'
 import { showToast } from '../../lib/toast'
 import { ConfirmModal } from '../ConfirmModal'
@@ -78,6 +82,16 @@ export function Thread({
     : null
   const actions = useCommentActions(name)
   const [deleting, setDeleting] = useState<Comment | null>(null)
+  /** the id of the comment being edited */
+  const [editing, setEditing] = useState<string | null>(null)
+  const edit = (c: Comment) => {
+    if (!selected) onSelect()
+    setEditing(c.id)
+  }
+  const editor = (c: Comment) =>
+    editing === c.id ? (
+      <EditBox name={name} comment={c} onDone={() => setEditing(null)} />
+    ) : undefined
   const resolved = comment.resolvedAt !== null
   const current = list.site.currentVersionId
   const label = number === null ? 'page note' : `thread ${number}`
@@ -140,6 +154,17 @@ export function Thread({
             >
               Copy link to thread
             </MenuItem>
+            {comment.canEdit && (
+              <MenuItem
+                icon={<PencilSquareIcon className="h-4 w-4" aria-hidden />}
+                onClick={() => {
+                  close()
+                  edit(comment)
+                }}
+              >
+                Edit
+              </MenuItem>
+            )}
             {comment.canDelete && (
               <MenuItem
                 danger
@@ -196,6 +221,7 @@ export function Thread({
             actions={threadActions}
             clamp={!selected}
             quote={comment.anchor?.quote}
+            editor={editor(comment)}
           />
           {!selected && replies.length > 0 && lastReply && (
             <button type="button" className="review-replies-summary" onClick={onSelect}>
@@ -214,24 +240,40 @@ export function Thread({
                     comment={r}
                     current={current}
                     unread={unread.has(r.id)}
+                    editor={editor(r)}
                     actions={
-                      r.canDelete && (
+                      (r.canEdit || r.canDelete) && (
                         <Menu
                           label="More for this reply"
                           buttonClassName="btn btn-ghost btn-xs btn-square"
                           button={<EllipsisHorizontalIcon className="h-4 w-4" aria-hidden />}
                         >
                           {close => (
-                            <MenuItem
-                              danger
-                              icon={<TrashIcon className="h-4 w-4" aria-hidden />}
-                              onClick={() => {
-                                close()
-                                setDeleting(r)
-                              }}
-                            >
-                              Delete reply
-                            </MenuItem>
+                            <>
+                              {r.canEdit && (
+                                <MenuItem
+                                  icon={<PencilSquareIcon className="h-4 w-4" aria-hidden />}
+                                  onClick={() => {
+                                    close()
+                                    edit(r)
+                                  }}
+                                >
+                                  Edit
+                                </MenuItem>
+                              )}
+                              {r.canDelete && (
+                                <MenuItem
+                                  danger
+                                  icon={<TrashIcon className="h-4 w-4" aria-hidden />}
+                                  onClick={() => {
+                                    close()
+                                    setDeleting(r)
+                                  }}
+                                >
+                                  Delete reply
+                                </MenuItem>
+                              )}
+                            </>
                           )}
                         </Menu>
                       )
@@ -328,6 +370,70 @@ function ReplyBox({ name, thread, label }: { name: string; thread: Comment; labe
   )
 }
 
+/**
+ * A comment's text as a field, in place of the text: Enter or Save saves it (Shift+Enter starts a new line), Esc or Cancel
+ * leaves it as it was. Saving the same text changes nothing.
+ */
+function EditBox({
+  name,
+  comment,
+  onDone,
+}: {
+  name: string
+  comment: Comment
+  onDone: () => void
+}) {
+  const actions = useCommentActions(name)
+  const [text, setText] = useState(comment.body)
+  const save = (e: { preventDefault(): void }) => {
+    e.preventDefault()
+    const body = text.trim()
+    if (!body || actions.edit.isPending) return
+    if (body === comment.body) return onDone()
+    actions.edit.mutate({ id: comment.id, body }, { onSuccess: onDone })
+  }
+  return (
+    <form className="review-reply review-edit" data-expanded onSubmit={save}>
+      <textarea
+        rows={3}
+        className="textarea textarea-sm review-textarea w-full"
+        value={text}
+        onChange={e => setText(e.target.value)}
+        onKeyDown={e => {
+          if (isSendKey({ ...e, isComposing: e.nativeEvent.isComposing })) {
+            e.preventDefault()
+            save(e)
+          }
+          if (e.key === 'Escape') {
+            e.stopPropagation()
+            onDone()
+          }
+        }}
+        onFocus={e => {
+          const end = e.currentTarget.value.length
+          e.currentTarget.setSelectionRange(end, end)
+        }}
+        // biome-ignore lint/a11y/noAutofocus: the reviewer just chose Edit, so the field takes focus
+        autoFocus
+        aria-label="Edit the comment"
+        maxLength={COMMENT_MAX_CHARS}
+      />
+      <div className="flex justify-end gap-2">
+        <button type="button" className="btn btn-ghost btn-xs" onClick={onDone}>
+          Cancel
+        </button>
+        <button
+          type="submit"
+          className="btn btn-primary btn-xs"
+          disabled={!text.trim() || actions.edit.isPending}
+        >
+          Save
+        </button>
+      </div>
+    </form>
+  )
+}
+
 /** How an author is named in the panel: their profile-style name, or a guest's name. */
 const authorName = (author: CommentAuthor) =>
   author.kind === 'user' ? peerName(author.email) : `${author.name} (guest)`
@@ -350,9 +456,10 @@ export function AuthorAvatar({ author }: { author: CommentAuthor }) {
 }
 
 /**
- * A comment: its head row (an optional lead, the avatar, the author, the time, "Outdated", the
- * unread dot and its actions) over its text, or its answers when it is a response to a known form
- * (`form`). `clamp` cuts long text to a few lines.
+ * A comment: its head row (an optional lead, the avatar, the author, the time, "edited",
+ * "Outdated", the unread dot and its actions) over its text, or its answers when it is a response
+ * to a known form (`form`). `clamp` cuts long text to a few lines; `editor`, while the comment is
+ * being edited, takes the text's place.
  */
 export function CommentBody({
   comment,
@@ -363,6 +470,7 @@ export function CommentBody({
   actions,
   clamp = false,
   quote,
+  editor,
 }: {
   comment: Comment
   /** the site's live version */
@@ -373,8 +481,10 @@ export function CommentBody({
   actions?: ReactNode
   clamp?: boolean
   quote?: string
+  editor?: ReactNode
 }) {
   const outdated = comment.versionId !== null && comment.versionId !== current
+  const edited = editedAt(comment)
   return (
     <div className="review-comment">
       <div className="review-comment-head">
@@ -390,6 +500,11 @@ export function CommentBody({
         >
           {timeAgo(comment.createdAt)}
         </time>
+        {edited && (
+          <span className="shrink-0 text-xs text-muted" title={`Edited ${fullDate(edited)}`}>
+            (edited)
+          </span>
+        )}
         {outdated && (
           <span
             className="review-chip"
@@ -402,11 +517,12 @@ export function CommentBody({
         {actions && <span className="review-comment-actions">{actions}</span>}
       </div>
       {quote && <blockquote className="review-quote text-sm text-secondary">{quote}</blockquote>}
-      {form && comment.response ? (
-        <ResponseView form={form} data={comment.response.data} showTitle />
-      ) : (
-        <p className={`review-text text-sm ${clamp ? 'is-clamped' : ''}`}>{comment.body}</p>
-      )}
+      {editor ??
+        (form && comment.response ? (
+          <ResponseView form={form} data={comment.response.data} showTitle />
+        ) : (
+          <p className={`review-text text-sm ${clamp ? 'is-clamped' : ''}`}>{comment.body}</p>
+        ))}
     </div>
   )
 }

@@ -300,6 +300,7 @@ import {
   type BatchPointerRecord,
   type BatchRef,
   type BatchSent,
+  type CommentEdit,
   type CommentRecord,
   type Day,
   type DeletedSiteRecord,
@@ -1450,6 +1451,17 @@ export class Records implements Store {
         { set: update },
         fieldEquals('respondent', respondent)
       )
+      return decode<CommentRecord>('comment', item)
+    } catch (err) {
+      if (err instanceof ConditionFailed) return null
+      throw err
+    }
+  }
+
+  async editComment(siteId: string, id: string, edit: CommentEdit) {
+    const { pk, sk } = key.comment(siteId, id)
+    try {
+      const item = await this.table.update(pk, sk, { set: edit }, ifExists)
       return decode<CommentRecord>('comment', item)
     } catch (err) {
       if (err instanceof ConditionFailed) return null

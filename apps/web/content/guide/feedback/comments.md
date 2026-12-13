@@ -22,7 +22,11 @@ to specific people and teams, that means only them, its owners and its publisher
 site, the review page still needs sign-in. Someone with only a [share link](/guide/share/share-links)
 can open the site but not comment.
 
-Everyone can delete their own comments. A site's owners can delete anyone's.
+Everyone can edit and delete their own comments. A site's owners can delete anyone's, but nobody
+can edit someone else's.
+<!-- requires: forms -->
+A response to a form can't be edited; a form answered once per page is answered again instead.
+<!-- /requires -->
 
 ## In your assistant
 
@@ -31,8 +35,10 @@ Everyone can delete their own comments. A site's owners can delete anyone's.
   review page's **Hand to your agent** button copies a prompt like this)
 - "Reply to the thread about the chart on `q3-report`: the numbers are from March."
 
-The assistant reads comments and resolves the threads it has dealt with. It only posts or deletes a
-comment when you ask, because comments are signed with your name.
+- "Fix the typo in my comment on `q3-report`."
+
+The assistant reads comments and resolves the threads it has dealt with. It only posts, edits or
+deletes a comment when you ask, because comments are signed with your name.
 
 ## On the command line
 
@@ -42,6 +48,7 @@ fling comments q3-report --all               # with resolved ones too
 fling comments q3-report --path /docs/       # only one page
 fling comment q3-report "Typo in the title" --path /docs/
 fling comment q3-report "Fixed now" --reply <id>
+fling comment q3-report "Typo in the subtitle" --edit <id>   # change your own comment
 fling resolve q3-report <id>                 # --reopen to open it again
 fling uncomment q3-report <id>               # delete a comment (asks first unless --yes)
 ```
@@ -67,6 +74,9 @@ shorter. Beside the site, drag their edge to make them wider; your browser remem
 - Click a thread to open it: its replies and a **Reply…** box appear. The check at its top right
   resolves it, or reopens it once resolved. The **⋯** menu copies a link to the thread, or deletes
   it.
+- To change what you wrote, choose **Edit** in its **⋯** menu, change the text, and press
+  **Save** (or Enter); Esc leaves it as it was. An edited comment says **(edited)**; point
+  at it for when.
 - Pointing at a thread raises its pin in the page, and pointing at a pin marks its thread. When
   pins are scrolled out of view, a count at the top or bottom of the page takes you to the nearest.
 - A dot marks what others wrote since you last had the review page open in this browser.

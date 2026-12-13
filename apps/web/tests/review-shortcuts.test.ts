@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  isSendKey,
   isTyping,
   keyLabels,
   SHORTCUT_GROUPS,
@@ -31,8 +32,8 @@ describe('review shortcuts', () => {
 
   it("labels the modifiers as the reader's keyboard does", () => {
     const alt = SHORTCUTS.find(s => s.keys.includes('Alt'))
-    const mod = SHORTCUTS.find(s => s.keys.includes('Mod'))
-    if (!alt || !mod) throw new Error('missing shortcut')
+    if (!alt) throw new Error('missing shortcut')
+    const mod = { keys: ['Mod', 'K'], label: 'An example', group: 'Comment' as const }
     expect(keyLabels(alt, true)[0]).toBe('⌥')
     expect(keyLabels(alt, false)[0]).toBe('Alt')
     expect(keyLabels(mod, true)[0]).toBe('⌘')
@@ -66,5 +67,12 @@ describe('review shortcuts', () => {
     expect(isTyping(el('button'))).toBe(false)
     expect(isTyping(null)).toBe(false)
     expect(isTyping(el('span', {}, el('div', { contenteditable: 'true' })))).toBe(true)
+  })
+
+  it('sends a comment on Enter, but not with Shift or while an input method composes', () => {
+    expect(isSendKey({ key: 'Enter' })).toBe(true)
+    expect(isSendKey({ key: 'Enter', shiftKey: true })).toBe(false)
+    expect(isSendKey({ key: 'Enter', isComposing: true })).toBe(false)
+    expect(isSendKey({ key: 'a' })).toBe(false)
   })
 })

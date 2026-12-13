@@ -74,7 +74,8 @@ shorter. Beside the site, drag their edge to make them wider; your browser remem
   the assistant reads the open comments, fixes the site, replies to each thread and resolves it.
 - Press **?** (or the help button in the header) for every keyboard shortcut: J and K move between
   threads, R replies, E resolves, C starts a comment, Shift+C shows or hides the pins and Esc
-  leaves comment mode. They work whenever you aren't typing.
+  leaves comment mode. They work whenever you aren't typing. In a comment or a reply, Enter posts
+  it and Shift+Enter starts a new line.
 
 <!-- requires: live -->
 The avatars in the header show who else is reviewing now, and their pointers show where. New

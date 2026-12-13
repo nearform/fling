@@ -59,7 +59,8 @@ export const SHORTCUTS: readonly Shortcut[] = [
     label: 'Show or hide the pins',
     group: 'Comment',
   },
-  { keys: ['Mod', 'Enter'], label: 'Post the comment or reply', group: 'Comment' },
+  { keys: ['Enter'], label: 'Post the comment or reply', group: 'Comment' },
+  { keys: ['Shift', 'Enter'], label: 'Start a new line', group: 'Comment' },
   {
     action: 'reply',
     key: 'r',
@@ -90,6 +91,14 @@ export function shortcutFor(e: {
 }): ShortcutAction | null {
   if (e.ctrlKey || e.metaKey || e.altKey) return null
   return SHORTCUTS.find(s => s.action && s.key === e.key)?.action ?? null
+}
+
+/**
+ * Whether a key press in a comment field sends it: Enter, as in a chat, while Shift+Enter starts
+ * a new line. Enter that confirms an input method's composition (Japanese, Chinese…) never sends.
+ */
+export function isSendKey(e: { key: string; shiftKey?: boolean; isComposing?: boolean }): boolean {
+  return e.key === 'Enter' && !e.shiftKey && !e.isComposing
 }
 
 /** Whether the platform is Apple's, whose keyboards say ⌥ and ⌘. */

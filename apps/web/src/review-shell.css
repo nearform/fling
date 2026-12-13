@@ -71,6 +71,8 @@ body {
   cursor: pointer;
   pointer-events: auto;
   translate: 0 -100%;
+  /* The pin's point, its square corner, stays on the spot as it grows on hover. */
+  transform-origin: 0 100%;
 }
 .pin.resolved {
   opacity: 0.55;

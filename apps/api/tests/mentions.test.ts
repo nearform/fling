@@ -1,8 +1,9 @@
 /**
  * Mentions (mentions.ts): who `GET /api/sites/:name/people` suggests on public, members-only,
  * restricted and owner-only sites; which mentions reach someone when a comment is added or edited
- * (`mentionsIgnored` for the rest); and who hears of them (`comment.mention`), with the send-time
- * check that a site narrowed since never reaches someone who can no longer see it.
+ * (`mentionsIgnored` for the rest); the names the comments list carries for them; and who hears of
+ * them (`comment.mention`), with the send-time check that a site narrowed since never reaches
+ * someone who can no longer see it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MailConfig } from '../src/config.ts'
@@ -148,6 +149,20 @@ describe('mentioning people', () => {
     // The list never carries it: it belongs to the answer only.
     const listed = await json(await api(env, alice.key, 'GET', '/api/sites/site/comments'))
     expect(listed.comments.every((c: object) => !('mentionsIgnored' in c))).toBe(true)
+  })
+
+  it('the list names only the people its comments mention, each by their profile name', async () => {
+    const { env, alice, bob } = await world()
+    const nameless = 'nameless@example.test'
+    await person(env, nameless, nameless)
+    await comment(env, alice.key, { body: `@${BOB} and @${OUTSIDER}, see this` })
+    await comment(env, bob.key, { body: `Thanks @${ALICE}, and @${nameless.toUpperCase()}` })
+    const listed = await json(await api(env, bob.key, 'GET', '/api/sites/site/comments'))
+    // Carol and Dan are on the instance but mentioned nowhere; the outsider has no profile, and a
+    // name equal to the address is no name.
+    expect(listed.names).toEqual({ [ALICE]: 'Alice', [BOB]: 'Bob' })
+    const page = await json(await api(env, bob.key, 'GET', '/api/sites/site/comments?path=/other'))
+    expect(page.names).toEqual({})
   })
 
   it('refuses more than 10 mentions in one comment', async () => {

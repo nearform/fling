@@ -7,8 +7,10 @@
  * Not selected, it shows its first comment and "N replies · last by X"; selected, every reply and
  * the reply box (only the selected thread has one). A resolved thread is one line until selected.
  * Clicking anywhere on it that isn't a control selects it. Edit turns a comment's text into a
- * field in place, until it is saved or cancelled. Mentions (`@<email>`) show as chips, the
- * reviewer's own highlighted; typing `@` in a reply or an edit suggests people (MentionField).
+ * field in place, until it is saved or cancelled. Mentions (`@<email>`) show as chips with the
+ * person's name (`CommentList.names`, else the address before the @) and the address as the
+ * tooltip, the reviewer's own highlighted; typing `@` in a reply or an edit suggests people
+ * (MentionField).
  */
 import {
   authorLabel,
@@ -37,7 +39,7 @@ import { useCommentActions } from '../../hooks/queries'
 import { copyText } from '../../lib/clipboard'
 import { fullDate, shortVersion, timeAgo } from '../../lib/format'
 import { initials } from '../../lib/live'
-import { editedAt } from '../../lib/review'
+import { editedAt, mentionName } from '../../lib/review'
 import { isSendKey } from '../../lib/review-shortcuts'
 import { showToast } from '../../lib/toast'
 import { ConfirmModal } from '../ConfirmModal'
@@ -96,7 +98,7 @@ export function Thread({
   }
   const editor = (c: Comment) =>
     editing === c.id ? (
-      <EditBox name={name} comment={c} me={me} onDone={() => setEditing(null)} />
+      <EditBox name={name} comment={c} me={me} names={list.names} onDone={() => setEditing(null)} />
     ) : undefined
   const resolved = comment.resolvedAt !== null
   const current = list.site.currentVersionId
@@ -212,7 +214,7 @@ export function Thread({
           <span className="min-w-0 flex-1 truncate text-sm text-secondary">
             <span className="sr-only">Resolved: </span>
             {comment.anchor?.quote ? `“${comment.anchor.quote}” ` : ''}
-            {comment.body}
+            <CommentText body={comment.body} me={me} names={list.names} />
           </span>
           <span className="review-comment-actions">{threadActions}</span>
         </div>
@@ -229,6 +231,7 @@ export function Thread({
             quote={comment.anchor?.quote}
             editor={editor(comment)}
             me={me}
+            names={list.names}
           />
           {!selected && replies.length > 0 && lastReply && (
             <button type="button" className="review-replies-summary" onClick={onSelect}>
@@ -249,6 +252,7 @@ export function Thread({
                     unread={unread.has(r.id)}
                     editor={editor(r)}
                     me={me}
+                    names={list.names}
                     actions={
                       (r.canEdit || r.canDelete) && (
                         <Menu
@@ -401,11 +405,14 @@ function EditBox({
   comment,
   onDone,
   me,
+  names,
 }: {
   name: string
   comment: Comment
   onDone: () => void
   me?: string | null
+  /** the mentioned people's names, so the field shows them by name */
+  names?: Readonly<Record<string, string>>
 }) {
   const actions = useCommentActions(name)
   const [text, setText] = useState(comment.body)
@@ -425,6 +432,7 @@ function EditBox({
         className="textarea textarea-sm review-textarea w-full"
         value={text}
         onValue={setText}
+        names={names}
         onKeyDown={e => {
           if (isSendKey({ ...e, isComposing: e.nativeEvent.isComposing })) {
             e.preventDefault()
@@ -460,8 +468,19 @@ function EditBox({
   )
 }
 
-/** A comment's text, its mentions as chips; the reviewer's own stands out. */
-export function CommentText({ body, me }: { body: string; me?: string | null }) {
+/**
+ * A comment's text, its mentions as chips showing the person's name (`names`, else the address
+ * before the @) with the address as the tooltip; the reviewer's own stands out.
+ */
+export function CommentText({
+  body,
+  me,
+  names,
+}: {
+  body: string
+  me?: string | null
+  names?: Readonly<Record<string, string>>
+}) {
   const own = me?.toLowerCase()
   return (
     <>
@@ -472,9 +491,9 @@ export function CommentText({ body, me }: { body: string; me?: string | null }) 
             key={i}
             className="review-mention"
             data-me={part.mention === own || undefined}
-            title={part.mention === own ? 'Mentions you' : part.mention}
+            title={part.mention === own ? `${part.mention} (you)` : part.mention}
           >
-            @{peerName(part.mention)}
+            @{mentionName(part.mention, names?.[part.mention])}
           </span>
         ) : (
           part.text
@@ -522,6 +541,7 @@ export function CommentBody({
   quote,
   editor,
   me,
+  names,
 }: {
   comment: Comment
   /** the site's live version */
@@ -535,6 +555,8 @@ export function CommentBody({
   editor?: ReactNode
   /** the reviewer's address: a mention of them is highlighted */
   me?: string | null
+  /** the mentioned people's names (`CommentList.names`) */
+  names?: Readonly<Record<string, string>>
 }) {
   const outdated = comment.versionId !== null && comment.versionId !== current
   const edited = editedAt(comment)
@@ -575,7 +597,7 @@ export function CommentBody({
           <ResponseView form={form} data={comment.response.data} showTitle />
         ) : (
           <p className={`review-text text-sm ${clamp ? 'is-clamped' : ''}`}>
-            <CommentText body={comment.body} me={me} />
+            <CommentText body={comment.body} me={me} names={names} />
           </p>
         ))}
     </div>

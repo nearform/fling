@@ -1,11 +1,13 @@
 /**
- * The new comment: one soft line ("Add a comment…", beside the reviewer's avatar) until it is
- * used, then a field with a focus ring holding the text, the kind of comment, the Shift+Enter hint
- * and Comment. It stays open while it holds text or a pin, or while one is being placed, and closes
+ * The new comment: one soft line ("Add a comment…") until it is used, then a field with a focus
+ * ring holding what it is pinned to (a line above the text: the selected text as a one-line quote,
+ * or "Pinned box" / "Pinned spot", with × to remove the pin), the text, and one row with the kind
+ * of comment on the left and the ✕ and post buttons on the right (FieldButtons), the Shift+Enter
+ * hint under it. The row never wraps: when the field is narrow the kinds show their icons only. It stays open while it holds text or a pin, or while one is being placed, and closes
  * after posting or cancelling. `focusRequest` changing brings it into view and focuses it.
  *
  * It offers two kinds of comment, as chips: **Pin** (comment mode: click a spot, drag a box or
- * select text in the page) and **Note on this page**, a page note with no pin. A placed pin or
+ * select text in the page) and **Note**, a page note with no pin. A placed pin or
  * selected text makes it a Pin.
  *
  * When comment-kind forms apply to the page, a type picker offers them beside "Comment": choosing
@@ -21,9 +23,9 @@ import { useLocalStoragePreference } from '../../hooks/useLocalStoragePreference
 import { ApiError } from '../../lib/api'
 import { commentTypeKey, composerFormId } from '../../lib/review'
 import { isSendKey } from '../../lib/review-shortcuts'
+import { FieldButtons } from './FieldButtons'
 import { LazyResponseForm } from './Forms'
 import { MentionField } from './MentionField'
-import { AuthorAvatar } from './Thread'
 
 export function Composer({
   name,
@@ -122,7 +124,8 @@ export function Composer({
           }}
           title="Click a spot or drag a box in the page, or select text in it: the pin stays on that element as the page scrolls. Shortcut: C, or hold Alt (⌥) and click or drag in the page"
         >
-          <MapPinIcon aria-hidden /> Pin
+          <MapPinIcon aria-hidden />
+          <span className="review-kind-label">Pin</span>
         </button>
         <button
           type="button"
@@ -132,50 +135,41 @@ export function Composer({
             onClearPin()
             if (placing) onPlacing(false)
           }}
-          title="A note about the page as a whole, with no pin"
+          title="A note on this page, with no pin"
         >
-          <DocumentTextIcon aria-hidden /> Note on this page
+          <DocumentTextIcon aria-hidden />
+          <span className="review-kind-label">Note</span>
         </button>
       </span>
-      {pin && (
-        <span className="review-kind review-pinned" data-quote={pin.quote ? true : undefined}>
-          {pin.quote ? (
-            <span className="truncate" title={pin.quote}>
-              “{pin.quote}”
-            </span>
-          ) : (
-            <span>{pin.ew !== undefined || pin.docW !== undefined ? 'Pinned box' : 'Pinned'}</span>
-          )}
-          <button
-            type="button"
-            className="btn btn-ghost btn-xs btn-square h-4 min-h-4 w-4"
-            aria-label="Remove the pin"
-            onClick={onClearPin}
-          >
-            <XMarkIcon className="h-3 w-3" aria-hidden />
-          </button>
+    </>
+  )
+  // What the comment is pinned to, on its own line above the text: the selected text as a quote,
+  // else a box or a spot; while a pin is being placed, how to place it.
+  const context = pin ? (
+    <div className="review-pin-context">
+      {pin.quote ? (
+        <q className="review-quote review-pin-quote" title={pin.quote}>
+          {pin.quote}
+        </q>
+      ) : (
+        <span className="review-field-hint">
+          {pin.ew !== undefined || pin.docW !== undefined ? 'Pinned box' : 'Pinned spot'}
         </span>
       )}
-      {placing && !pin && (
-        <span className="review-field-hint">Click, drag or select text in the page</span>
-      )}
-    </>
-  )
-  const footer = (submitLabel: string, disabled: boolean, hint: boolean) => (
-    <>
-      {hint && (
-        <span className="review-field-hint review-field-hint-line">Shift+Enter for a new line</span>
-      )}
-      <span className="review-field-actions">
-        <button type="button" className="btn btn-ghost btn-xs font-normal" onClick={cancel}>
-          Cancel
-        </button>
-        <button type="submit" className="btn btn-primary btn-xs px-3" disabled={disabled}>
-          {submitLabel}
-        </button>
-      </span>
-    </>
-  )
+      <button
+        type="button"
+        className="review-field-cancel review-pin-remove"
+        aria-label="Remove the pin"
+        title="Remove the pin"
+        onClick={onClearPin}
+      >
+        <XMarkIcon aria-hidden />
+      </button>
+    </div>
+  ) : placing ? (
+    <p className="review-field-hint">Click, drag or select text in the page</p>
+  ) : null
+  const hint = <p className="review-field-hint review-field-note">Shift+Enter for a new line</p>
   return (
     <div
       ref={box}
@@ -217,6 +211,7 @@ export function Composer({
       )}
       {form ? (
         <>
+          {context}
           <div className="review-field-row">{kind}</div>
           <LazyResponseForm
             key={`${form.id}\u0000${round}`}
@@ -228,14 +223,18 @@ export function Composer({
             onSubmit={respond}
           >
             <div className="review-field-row">
-              {footer('Post', actions.respond.isPending, false)}
+              <FieldButtons
+                submitLabel="Post"
+                disabled={actions.respond.isPending}
+                onCancel={cancel}
+              />
             </div>
           </LazyResponseForm>
         </>
       ) : (
         <form className="review-field" data-expanded={expanded || undefined} onSubmit={submit}>
+          {expanded && context}
           <div className="review-field-line">
-            {!expanded && me && <AuthorAvatar author={{ kind: 'user', email: me }} size="sm" />}
             <MentionField
               ref={field}
               site={name}
@@ -260,10 +259,17 @@ export function Composer({
             />
           </div>
           {expanded && (
-            <div className="review-field-row">
-              {kind}
-              {footer('Comment', !body.trim() || actions.add.isPending, true)}
-            </div>
+            <>
+              <div className="review-field-row">
+                {kind}
+                <FieldButtons
+                  submitLabel="Post comment"
+                  disabled={!body.trim() || actions.add.isPending}
+                  onCancel={cancel}
+                />
+              </div>
+              {hint}
+            </>
           )}
         </form>
       )}

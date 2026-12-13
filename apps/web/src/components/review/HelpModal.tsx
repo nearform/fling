@@ -37,8 +37,8 @@ export function HelpModal({ open, onClose }: { open: boolean; onClose: () => voi
             </li>
             <li>
               A <strong>page note</strong> is about the page as a whole: choose{' '}
-              <strong>Note on this page</strong> in the new comment. Page notes are listed at the
-              top of their page, with a page icon instead of a number.
+              <strong>Note</strong> in the new comment. Page notes are listed at the top of their
+              page, with a page icon instead of a number.
             </li>
             <li>
               To change what you wrote, choose <strong>Edit</strong> in the comment's{' '}

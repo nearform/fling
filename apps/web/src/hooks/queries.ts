@@ -22,7 +22,7 @@ import {
 } from '@tanstack/react-query'
 import { ADMIN_USERS_PATH } from '../lib/admin'
 import { ApiError, api, errorMessage } from '../lib/api'
-import { withReaction } from '../lib/review'
+import { withPinAt, withReaction } from '../lib/review'
 import { LOGS_FOLLOW_MS, LOGS_SINCE } from '../lib/servers'
 import { showToast } from '../lib/toast'
 import { useInstance } from './instance'
@@ -486,6 +486,23 @@ export function useCommentActions(name: string) {
         await queryClient.cancelQueries({ queryKey: key })
         const before = queryClient.getQueryData<CommentList>(key)
         if (before && me) queryClient.setQueryData(key, withReaction(before, id, emoji, me, on))
+        return { before }
+      },
+      onError: (error: unknown, _vars, context) => {
+        if (context?.before) queryClient.setQueryData(queryKeys.comments(name), context.before)
+        options.onError(error)
+      },
+      onSettled: options.onSuccess,
+    }),
+    /** Shown at once where it was dropped (`withPinAt`); put back if it fails. */
+    movePin: useMutation({
+      mutationFn: ({ id, anchor }: { id: string; anchor: CommentAnchor }) =>
+        api.moveCommentPin(name, id, anchor),
+      onMutate: async ({ id, anchor }) => {
+        const key = queryKeys.comments(name)
+        await queryClient.cancelQueries({ queryKey: key })
+        const before = queryClient.getQueryData<CommentList>(key)
+        if (before) queryClient.setQueryData(key, withPinAt(before, id, anchor))
         return { before }
       },
       onError: (error: unknown, _vars, context) => {

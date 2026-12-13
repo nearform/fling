@@ -296,11 +296,15 @@ export type CreateCommentRequest = z.infer<typeof CreateCommentRequestSchema>
 /**
  * PATCH /api/sites/:name/comments/:id → CommentSchema. `{ resolved }` resolves or reopens a thread
  * (threads only); `{ body }` changes the text of a comment the caller wrote (a thread or a reply,
- * never a response: 400) and sets its `updatedAt`.
+ * never a response: 400) and sets its `updatedAt`; `{ anchor }` moves or resizes the pin of a
+ * thread the caller wrote (a spot or a box: 400 for a reply, a response, a thread without a pin,
+ * a pin on selected text or an anchor with a `quote`). Moving a pin leaves `updatedAt` alone: it
+ * is no edit of the text.
  */
 export const UpdateCommentRequestSchema = z.union([
   z.object({ resolved: z.boolean() }).strict(),
   z.object({ body: commentText }).strict(),
+  z.object({ anchor: CommentAnchorSchema }).strict(),
 ])
 export type UpdateCommentRequest = z.infer<typeof UpdateCommentRequestSchema>
 

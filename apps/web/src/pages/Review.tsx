@@ -590,6 +590,18 @@ function ReviewSession({
         setRevealed(true)
         setComposeRequest(n => n + 1)
         break
+      case 'pinAdjusted': {
+        // The new comment's pin, moved or resized before it is posted: the composer keeps focus.
+        if (m.id === NEW_PIN) {
+          setPin(p => (p && !p.anchor.quote ? { ...p, anchor: m.anchor } : p))
+          break
+        }
+        // A thread of the reviewer's own: moved at once, put back if the server refuses.
+        const thread = threads.find(t => t.comment.id === m.id)
+        if (!thread?.comment.canEdit || !thread.comment.anchor || thread.comment.anchor.quote) break
+        actions.movePin.mutate({ id: m.id, anchor: m.anchor })
+        break
+      }
       case 'pinCancelled':
         setPlacing(false)
         break
@@ -638,14 +650,18 @@ function ReviewSession({
   // What the shell draws, sent whenever it changes (and when the shell says it is ready).
   const pins = useMemo(() => {
     if (!showPins) return []
-    const drawn = pinsFor(threads, at, { filter, selectedId })
-    if (pin && pin.at.path === at.path && pin.at.hash === at.hash) {
+    const draft = pin && pin.at.path === at.path && pin.at.hash === at.hash ? pin : null
+    // One pin is adjustable at a time: the new comment's, else the selected thread's if it's ours.
+    const adjustDraft = draft !== null && !draft.anchor.quote
+    const drawn = pinsFor(threads, at, { filter, selectedId, adjust: !adjustDraft })
+    if (draft) {
       drawn.push({
         id: NEW_PIN,
         n: numbers.size + 1,
-        anchor: pin.anchor,
+        anchor: draft.anchor,
         selected: true,
         resolved: false,
+        ...(adjustDraft ? { adjustable: true } : {}),
       })
     }
     return drawn

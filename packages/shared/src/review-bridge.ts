@@ -2,9 +2,10 @@
 // shell (`/_fling/review.html` on the site's own origin). The shell frames the site same-origin,
 // so it sees what the review page can't: the page and hash route the frame is on, its scroll, the
 // element under a click, the text the reviewer selects, the shortcut keys pressed in the frame. It
-// keeps the frame on the site, places and draws pins and cursors, and reports to the page. The
-// page owns the data (comments, the live room) and tells the shell what to draw, and which pin
-// the pointer is over in the panel. Browser-safe (zod only).
+// keeps the frame on the site, places, draws and adjusts pins, draws cursors, and reports to the
+// page. The page owns the data (comments, the live room) and tells the shell what to draw, which
+// pin the reviewer may adjust, and which pin the pointer is over in the panel. Browser-safe (zod
+// only).
 //
 // Each side accepts a message only from the other's origin (the shell: the app origin its meta
 // names; the page: the site URL's origin) and parses it with these schemas; anything else is
@@ -30,13 +31,19 @@ const tag = { fling: z.literal('review') }
 const path = z.string().max(COMMENT_PATH_MAX)
 const hash = z.string().max(COMMENT_PATH_MAX)
 
-/** A pin as the shell draws it: the thread's number in the list and where it is. */
+/**
+ * A pin as the shell draws it: the thread's number in the list and where it is. `adjustable`: the
+ * reviewer may move it, and resize it when it is a box (the new comment's pin, or a selected
+ * thread of their own; never a pin on selected text). The shell draws handles on it and reports
+ * where it ends up (`pinAdjusted`).
+ */
 export const BridgePinSchema = z.object({
   id: z.string(),
   n: z.number().int().min(1),
   anchor: CommentAnchorSchema,
   selected: z.boolean(),
   resolved: z.boolean(),
+  adjustable: z.boolean().optional(),
 })
 export type BridgePin = z.infer<typeof BridgePinSchema>
 
@@ -56,6 +63,11 @@ export const ShellMessageSchema = z.discriminatedUnion('type', [
   z.object({ ...tag, type: z.literal('location'), path, hash, title: z.string().max(300) }),
   /** a pin placed while placing: a click (a spot) or a drag (a box) */
   z.object({ ...tag, type: z.literal('pinPlaced'), anchor: CommentAnchorSchema }),
+  /**
+   * the reviewer moved or resized an adjustable pin (`id`: its thread's, or the new comment's): its
+   * anchor, made as when it was placed. Sent once a drag ends, or once arrow keys pause.
+   */
+  z.object({ ...tag, type: z.literal('pinAdjusted'), id: z.string(), anchor: CommentAnchorSchema }),
   /** the reviewer selected text in the page: an anchor on it, with its quote */
   z.object({ ...tag, type: z.literal('textSelected'), anchor: CommentAnchorSchema }),
   z.object({ ...tag, type: z.literal('pinCancelled') }),

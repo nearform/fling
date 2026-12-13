@@ -153,6 +153,41 @@ describe('comments', () => {
     expect((await edit(bob.key, 'nope', 'x')).status).toBe(404)
   })
 
+  it('authors move or resize their own thread’s pin; not a quote, a reply or anyone else’s', async () => {
+    const { env, alice, bob } = await twoUsers()
+    const box = { x: 10, y: 20, docX: 100, docY: 200, docW: 50, docH: 40 }
+    const thread = await json(await add(env, bob.key, { body: 'This box', anchor: box }))
+    const reply = await json(await add(env, alice.key, { body: 'Which?', parentId: thread.id }))
+    const move = (key: string, id: string, anchor: unknown) =>
+      api(env, key, 'PATCH', `/api/sites/hello/comments/${id}`, { anchor })
+    const moved = { ...box, docX: 140, docY: 260, docW: 80 }
+
+    env.advance(60_000)
+    const res = await move(bob.key, thread.id, moved)
+    expect(res.status).toBe(200)
+    const after = await json(res)
+    expect(after).toMatchObject({ id: thread.id, body: 'This box', anchor: moved })
+    // A pin move is no edit of the text: the comment is not marked edited.
+    expect(after).not.toHaveProperty('updatedAt')
+    expect((await list(env, bob.key)).comments[0].anchor).toEqual(moved)
+
+    // The owner may delete Bob's thread, but not move his pin.
+    const refused = await move(alice.key, thread.id, box)
+    expect(refused.status).toBe(403)
+    expect((await json(refused)).error.message).toMatch(/Only its author/)
+    // A reply has no pin; a pin can't become a quote; a thread without a pin doesn't gain one.
+    expect((await move(alice.key, reply.id, box)).status).toBe(400)
+    expect((await move(bob.key, thread.id, { ...box, quote: 'words' })).status).toBe(400)
+    const unpinned = await json(await add(env, bob.key, { body: 'The whole page' }))
+    expect((await move(bob.key, unpinned.id, box)).status).toBe(400)
+    const quoted = await json(
+      await add(env, bob.key, { body: 'These words', anchor: { ...box, quote: 'Hello' } })
+    )
+    expect((await move(bob.key, quoted.id, box)).status).toBe(400)
+    expect((await move(bob.key, thread.id, { x: 500, y: 1 })).status).toBe(400)
+    expect((await move(bob.key, 'nope', box)).status).toBe(404)
+  })
+
   it('anyone taking part reacts: once per emoji each, taken back, shown on every comment', async () => {
     const { env, alice, bob } = await twoUsers()
     const thread = await json(await add(env, bob.key, { body: 'Ship it?' }))

@@ -16,6 +16,10 @@
  *   one tells the page, and so does the pointer going over one (`pinHovered`), while the page
  *   names the pin whose thread the pointer is over in the panel (`hoverPin`); chips at the top and
  *   bottom edges count the pins scrolled out of view, and a click on one scrolls to the nearest;
+ * - the pin the page marks adjustable (the new comment's, or a selected thread of the reviewer's
+ *   own; never one on quoted text): dragging it moves it, its box's corner handles resize it,
+ *   arrow keys move it (Alt: resize), drawn live and reported once it lets go (`pinAdjusted`),
+ *   with its anchor made afresh as when it was placed;
  * - review mode's shortcut keys pressed in the page (lib/review-shortcuts.ts), unless the reviewer
  *   is typing, forwarded to the page (`shortcut`) without taking them from the site;
  * - text the reviewer selects in the page, as an anchor with its quote (`textSelected`; the page
@@ -51,13 +55,17 @@ import { SITE_SEEN_PATH } from '@fling/shared/route-keys'
 import { notFoundAppOrigin } from './lib/app-origin'
 import { frameAt, type Loaded, loadAtVersion, servedVersion } from './lib/preview-version'
 import {
+  adjustBox,
   anchorFor,
   type Box,
   buildSelector,
   countsView,
   framedPath,
+  type Grip,
+  holdsBox,
   leavesSite,
   locateQuote,
+  nudge,
   offscreenPins,
   resolveAnchor,
   type Viewport,
@@ -185,17 +193,11 @@ function anchorAt(win: Window, clientX: number, clientY: number) {
   )
 }
 
-const holds = (outer: Box, inner: Box) =>
-  outer.left <= inner.left &&
-  outer.top <= inner.top &&
-  outer.left + outer.width >= inner.left + inner.width &&
-  outer.top + outer.height >= inner.top + inner.height
-
 /** The anchor for a box drawn in the frame's viewport: on the innermost element that holds it. */
 function anchorForBox(win: Window, box: Box) {
   const doc = win.document
   let el = doc.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
-  while (el && el !== doc.body && !holds(boxOf(el), box)) el = el.parentElement
+  while (el && el !== doc.body && !holdsBox(boxOf(el), box)) el = el.parentElement
   return anchorFor(
     { clientX: box.left, clientY: box.top, width: box.width, height: box.height },
     viewOf(win),
@@ -499,6 +501,7 @@ function draw() {
     for (const el of [...pinEls.values(), ...areaEls.values(), ...cursorEls.values()]) {
       el.hidden = true
     }
+    drawGrips(null)
     drawEdges(null)
     return
   }
@@ -509,6 +512,7 @@ function draw() {
 
   const seen = new Set<string>()
   const points: { id: string; y: number; inDocument: boolean }[] = []
+  let gripsAt: Box | null = null
   for (const pin of pins) {
     seen.add(pin.id)
     let el = pinEls.get(pin.id)
@@ -517,7 +521,20 @@ function draw() {
       el.type = 'button'
       el.className = 'pin'
       const id = pin.id
-      el.addEventListener('click', () => post({ type: 'pinClicked', id }))
+      const button = el
+      el.addEventListener('click', () => {
+        if (dragged) dragged = false
+        else post({ type: 'pinClicked', id })
+      })
+      el.addEventListener('pointerdown', e => {
+        if (adjustable()?.id === id) startAdjust(e, 'move', button)
+      })
+      el.addEventListener('mousedown', e => {
+        if (adjustable()?.id === id) keepFocus(e)
+      })
+      el.addEventListener('keydown', e => {
+        if (adjustable()?.id === id) adjustByKey(e)
+      })
       el.addEventListener('pointerenter', () => post({ type: 'pinHovered', id }))
       el.addEventListener('pointerleave', () => post({ type: 'pinHovered', id: null }))
       overlay.append(el)
@@ -528,12 +545,16 @@ function draw() {
     el.classList.toggle('resolved', pin.resolved)
     el.classList.toggle('hovered', pin.id === hovered)
     el.setAttribute('aria-label', `Comment ${pin.n}`)
-    const at = resolveAnchor(pin.anchor, view, find, findQuote)
+    const at = whereIs(pin, view, find, findQuote)
+    const canAdjust = pin.id === adjustable()?.id
+    el.classList.toggle('adjustable', canAdjust)
     place(el, at.x, at.y, view)
     points.push({ id: pin.id, y: at.y, inDocument: at.inDocument })
     // Only the selected pin shows its area: a page full of boxes and highlights hides the site.
     drawArea(pin, pin.selected ? at.rects : undefined)
+    if (canAdjust) gripsAt = at.rects?.[0] ?? null
   }
+  drawGrips(gripsAt)
   for (const [id, el] of pinEls) {
     if (!seen.has(id)) {
       el.remove()
@@ -581,6 +602,204 @@ function draw() {
     }
   }
 }
+
+// --- adjusting a pin ----------------------------------------------------------------------------
+
+/**
+ * The page marks at most one pin adjustable: the new comment's, or a selected thread of the
+ * reviewer's own. A drag inside its box moves it and a corner handle resizes it; a spot's pin is
+ * dragged by the pin. Arrow keys on the focused box or pin move it (Shift: 1 px; Alt: resize from
+ * the bottom-right). It is drawn live from `adjusted` and reported once: when the drag lets go,
+ * or when the keys pause. A drag here is the shell's own: the site under it sees nothing, so it
+ * places no pin, selects no text and moves no shared pointer.
+ */
+
+/** How far the pointer moves, in CSS px, before a press on an adjustable pin becomes a drag. */
+const ADJUST_MIN = 3
+/** How long the arrow keys pause before the pin's new place is reported. */
+const NUDGE_SETTLE_MS = 400
+
+const grips = document.createElement('div')
+grips.className = 'grips'
+grips.hidden = true
+grips.tabIndex = 0
+grips.setAttribute('aria-label', 'Comment box: drag to move, drag a corner or Alt+arrows to resize')
+for (const corner of ['nw', 'ne', 'sw', 'se'] as const) {
+  const handle = document.createElement('i')
+  handle.dataset.grip = corner
+  grips.append(handle)
+}
+overlay.append(grips)
+
+/** The pin being moved or resized: its box in document px (a spot: no size), until it's reported. */
+let adjusted: { id: string; box: Box; spot: boolean } | null = null
+let drag: {
+  pointerId: number
+  grip: Grip
+  from: { x: number; y: number }
+  start: Box
+  moved: boolean
+} | null = null
+/** A drag just ended on a pin: the click that follows it is not a click on the pin. */
+let dragged = false
+let nudgeTimer: ReturnType<typeof setTimeout> | undefined
+
+const adjustable = () => pins.find(p => p.adjustable && !p.anchor.quote)
+
+/** Where a pin is drawn now: where it is being dragged to, else where its anchor resolves. */
+function whereIs(
+  pin: BridgePin,
+  view: Viewport,
+  find: ReturnType<typeof finder>,
+  findQuote: ReturnType<typeof quoteFinder>
+) {
+  if (adjusted?.id !== pin.id) return resolveAnchor(pin.anchor, view, find, findQuote)
+  const { box, spot } = adjusted
+  const [x, y] = [box.left - view.scrollX, box.top - view.scrollY]
+  return {
+    x,
+    y,
+    inDocument: true,
+    rects: spot ? undefined : [{ left: x, top: y, width: box.width, height: box.height }],
+  }
+}
+
+function drawGrips(rect: Box | null) {
+  grips.hidden = !rect
+  if (!rect) return
+  grips.style.transform = `translate(${Math.round(rect.left)}px, ${Math.round(rect.top)}px)`
+  grips.style.width = `${Math.round(rect.width)}px`
+  grips.style.height = `${Math.round(rect.height)}px`
+}
+
+/** The adjustable pin's box now, in document px (a spot: no size), with the document's bounds. */
+function adjustableBox(win: Window) {
+  const pin = adjustable()
+  if (!pin) return null
+  const doc = win.document
+  const view = viewOf(win)
+  const at = whereIs(pin, view, finder(doc), quoteFinder(doc))
+  const r = at.rects?.[0]
+  const box = r
+    ? { left: r.left + view.scrollX, top: r.top + view.scrollY, width: r.width, height: r.height }
+    : { left: at.x + view.scrollX, top: at.y + view.scrollY, width: 0, height: 0 }
+  const root = doc.documentElement
+  const bounds = {
+    left: 0,
+    top: 0,
+    width: Math.max(root.scrollWidth, view.width),
+    height: Math.max(root.scrollHeight, view.height),
+  }
+  return { id: pin.id, box, spot: !r, bounds }
+}
+
+function startAdjust(e: PointerEvent, grip: Grip, target: HTMLElement) {
+  const win = site()
+  if (e.button !== 0 || placing || drag || !win) return
+  const now = adjustableBox(win)
+  if (!now || (now.spot && grip !== 'move')) return
+  // Not the site's, and not a click on the pin yet.
+  e.preventDefault()
+  e.stopPropagation()
+  clearTimeout(nudgeTimer)
+  drag = {
+    pointerId: e.pointerId,
+    grip,
+    from: { x: e.clientX, y: e.clientY },
+    start: now.box,
+    moved: false,
+  }
+  adjusted = { id: now.id, box: now.box, spot: now.spot }
+  target.setPointerCapture(e.pointerId)
+}
+
+function moveAdjust(e: PointerEvent) {
+  const win = site()
+  if (!drag || e.pointerId !== drag.pointerId || !adjusted || !win) return
+  const [dx, dy] = [e.clientX - drag.from.x, e.clientY - drag.from.y]
+  if (!drag.moved && Math.abs(dx) < ADJUST_MIN && Math.abs(dy) < ADJUST_MIN) return
+  drag.moved = true
+  const bounds = adjustableBox(win)?.bounds
+  if (!bounds) return
+  adjusted = { ...adjusted, box: adjustBox(drag.start, drag.grip, dx, dy, bounds) }
+  scheduleDraw()
+}
+
+function endAdjust(e: PointerEvent) {
+  if (!drag || e.pointerId !== drag.pointerId) return
+  const moved = drag.moved
+  drag = null
+  if (moved) {
+    dragged = true
+    // A click follows a pointerup only on the element it began on; this one may not come.
+    setTimeout(() => {
+      dragged = false
+    })
+    commitAdjust()
+  } else {
+    adjusted = null
+  }
+}
+
+function cancelAdjust(e: PointerEvent) {
+  if (!drag || e.pointerId !== drag.pointerId) return
+  drag = null
+  adjusted = null
+  scheduleDraw()
+}
+
+/**
+ * Report where the adjusted pin is now: its anchor made afresh, as when it was placed (the element
+ * under a spot, or the one holding a box). The shell draws it there at once; the page's next pins
+ * say the same.
+ */
+function commitAdjust() {
+  const win = site()
+  const done = adjusted
+  adjusted = null
+  if (!win || !done) return
+  const view = viewOf(win)
+  const at = { ...done.box, left: done.box.left - view.scrollX, top: done.box.top - view.scrollY }
+  const anchor = done.spot ? anchorAt(win, at.left, at.top) : anchorForBox(win, at)
+  pins = pins.map(p => (p.id === done.id ? { ...p, anchor } : p))
+  post({ type: 'pinAdjusted', id: done.id, anchor })
+  draw()
+}
+
+/**
+ * A mouse press on the pin leaves focus where it was (the new comment's text, as a rule): dragging
+ * the box is no reason to stop typing. The keyboard reaches it with Tab.
+ */
+function keepFocus(e: MouseEvent) {
+  if (e.button === 0) e.preventDefault()
+}
+
+function adjustByKey(e: KeyboardEvent) {
+  const step = nudge(e)
+  const win = site()
+  if (!step || drag || !win) return
+  const now = adjustableBox(win)
+  if (!now || (now.spot && step.grip !== 'move')) return
+  // The keys are the pin's: they scroll nothing, and are no review shortcut.
+  e.preventDefault()
+  e.stopPropagation()
+  const box = adjustBox(now.box, step.grip, step.dx, step.dy, now.bounds)
+  adjusted = { id: now.id, box, spot: now.spot }
+  draw()
+  clearTimeout(nudgeTimer)
+  nudgeTimer = setTimeout(commitAdjust, NUDGE_SETTLE_MS)
+}
+
+grips.addEventListener('pointerdown', e => {
+  const grip = (e.target as HTMLElement).dataset.grip as Grip | undefined
+  startAdjust(e, grip ?? 'move', grips)
+})
+grips.addEventListener('keydown', adjustByKey)
+grips.addEventListener('mousedown', e => keepFocus(e))
+// Captured pointers' events reach their element, and bubble here.
+overlay.addEventListener('pointermove', moveAdjust)
+overlay.addEventListener('pointerup', endAdjust)
+overlay.addEventListener('pointercancel', cancelAdjust)
 
 // --- pins out of view ---------------------------------------------------------------------------
 
@@ -757,6 +976,12 @@ window.addEventListener('message', e => {
       break
     case 'pins':
       pins = m.pins
+      // The pin being adjusted went (posted, cancelled, deselected): so does what was in hand.
+      if (adjusted && adjustable()?.id !== adjusted.id) {
+        clearTimeout(nudgeTimer)
+        adjusted = null
+        drag = null
+      }
       draw()
       if (pendingFocus && focusPin(pendingFocus)) pendingFocus = null
       break

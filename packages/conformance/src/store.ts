@@ -1293,6 +1293,22 @@ export function storeConformance(name: string, factory: () => Store | Promise<St
         expect(await store.getComment(s.id, 'missing')).toBeNull()
       })
 
+      it('moveCommentPin changes only the anchor; null for a missing comment', async () => {
+        const store = await factory()
+        const s = site(email())
+        await store.createSite(s)
+        const c = comment(s.id, 1, {
+          anchor: { x: 1, y: 2, docX: 10, docY: 20, docW: 30, docH: 40 },
+        })
+        await store.createComment(c)
+        const anchor = { x: 3, y: 4, docX: 50, docY: 60, docW: 70, docH: 80 }
+        const moved = { ...c, anchor }
+        expect(await store.moveCommentPin(s.id, c.id, anchor)).toEqual(moved)
+        expect(await store.getComment(s.id, c.id)).toEqual(moved)
+        expect(await store.moveCommentPin(s.id, 'missing', anchor)).toBeNull()
+        expect(await store.getComment(s.id, 'missing')).toBeNull()
+      })
+
       it('updateResponse changes a response only while it is the respondent’s', async () => {
         const store = await factory()
         const s = site(email())

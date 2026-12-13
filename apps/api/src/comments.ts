@@ -415,6 +415,37 @@ export async function editComment(
 }
 
 /**
+ * Move or resize the pin of a thread the actor wrote: a spot or a box, never a pin on selected
+ * text (it belongs to its words) nor a reply's or a response's (400), and only where there is a
+ * pin already (a thread without one doesn't gain one this way). Only its author (`canEditComment`,
+ * the same rule as editing its text). It changes no text, so `updatedAt` stays (the comment is not
+ * "edited") and nobody is notified; the live room hears it.
+ */
+export async function moveCommentPin(
+  deps: Deps,
+  actor: Actor,
+  name: string,
+  id: string,
+  anchor: CommentAnchor
+): Promise<Comment> {
+  const { site, actor: who } = await commentSite(deps, actor, name, 'comment.read')
+  const comment = await findComment(deps, who, site, id, name)
+  if (comment.parentId !== null) throw badRequest('A reply has no pin: move its thread’s')
+  if (comment.response) throw badRequest('A response’s pin stays where it was answered')
+  if (!canEditComment(who, site, comment)) {
+    throw forbidden('Only its author can move a comment’s pin')
+  }
+  if (!comment.anchor) throw badRequest('This comment has no pin to move')
+  if (comment.anchor.quote || anchor.quote) {
+    throw badRequest('A pin on selected text stays on its text')
+  }
+  const updated = await deps.store.moveCommentPin(site.id, id, anchor)
+  if (!updated) throw notFound(`No comment ${id} on "${name}"`)
+  await publishQuietly(deps, site.id, { type: 'comments' })
+  return withReactions(deps, who, site, updated)
+}
+
+/**
  * Who a comment on the site named `name` may mention (mentions.ts), for an actor who may read its
  * comments: sorted by address, at most SITE_PEOPLE_MAX. With `check`, which of those addresses
  * (at most MENTIONS_MAX) a mention would not reach.

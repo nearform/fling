@@ -11,7 +11,7 @@
  *   version served follows → versions (who published) → rollback to v1 → open to
  *   members: anonymous redirect to sign-in, member view (with a site cookie) → share link (its answers send no Referer) → a new
  *   site with no `--access` (the instance's default; only you: the member is refused, the share
- *   link serves it; then open to members, the member sees it) → comments (owner and member, each editing only their own; the owner mentions the member, not an outsider; anonymous refused) → forms (a site
+ *   link serves it; then open to members, the member sees it) → comments (owner and member, each editing only their own text and pins; the owner mentions the member, not an outsider; anonymous refused) → forms (a site
  *   deployed with fling.forms.json, which is not served; a page-kind response answered twice is one
  *   row, a bad one a 400, a comment-kind one a pinned thread; on an `own` form the member sees only
  *   their own responses and the owner everyone's; the CSV export; the config comes back with a pull
@@ -1346,6 +1346,34 @@ async function commentsStep(ctx: {
   const unpinned = await call(opts.session, 'DELETE', `/${pinnedId}`)
   check(unpinned.status === 204, `deleting the pinned comment: ${unpinned.status}`)
   step('a thread pinned to selected text keeps its quote and area')
+
+  // The author moves and resizes a box they drew; nobody else may, and a move is no edit.
+  const drawn = { x: 5, y: 5, docX: 40, docY: 60, docW: 120, docH: 80 }
+  const boxed = await call(opts.session, 'POST', '', {
+    body: 'This box',
+    path: '/docs/',
+    anchor: drawn,
+  })
+  check(boxed.status === 201, `comment pinned to a box: ${boxed.status}`)
+  const boxedId = ((await boxed.json()) as CommentJson).id
+  const movedTo = { ...drawn, docX: 90, docY: 140, docW: 60 }
+  const moved = await call(opts.session, 'PATCH', `/${boxedId}`, { anchor: movedTo })
+  const movedBody = (await moved.json()) as CommentJson & { anchor: unknown }
+  check(
+    moved.status === 200 &&
+      sorted(movedBody.anchor) === sorted(movedTo) &&
+      movedBody.updatedAt === undefined,
+    `moving the pin: ${moved.status} ${JSON.stringify(movedBody)}`
+  )
+  if (opts.member) {
+    const notTheirPin = await call(opts.member, 'PATCH', `/${boxedId}`, { anchor: drawn })
+    check(notTheirPin.status === 403, `member moving the owner's pin: ${notTheirPin.status}`)
+  }
+  const unboxed = await call(opts.session, 'DELETE', `/${boxedId}`)
+  check(unboxed.status === 204, `deleting the boxed comment: ${unboxed.status}`)
+  step(
+    `the owner moves and resizes their box (not marked edited)${opts.member ? '; the member may not move it' : ''}`
+  )
 
   let replyId: string | null = null
   if (opts.member) {

@@ -29,7 +29,8 @@ export function HelpModal({ open, onClose }: { open: boolean; onClose: () => voi
             <li>
               Press <strong>Comment</strong> (or <kbd>C</kbd>), then click a spot, drag a box or
               select text in the page. Without comment mode, hold <kbd>{apple ? '⌥' : 'Alt'}</kbd>{' '}
-              and click or drag, or just select text.
+              and click or drag, or just select text. Drag your box or pin to move it, or a corner
+              to resize it.
             </li>
             <li>
               Each comment pinned to the page gets a numbered pin, and its thread the same number.

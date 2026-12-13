@@ -638,17 +638,37 @@
     block-size: 100%;
     border: 0;
   }
+  /* The panel: one white surface. Its heading and tools sit above one hairline; the composer and
+     the threads scroll below it. Its own tones are mixed from the theme's, so they follow the
+     brand and the light and dark themes: `--rp-faint` for insets (the count, the segmented
+     control, a quote), `--rp-hover` under the pointer, `--rp-sel` behind the selected thread,
+     `--rp-chip` behind a mention, a pressed chip or the reviewer's reaction (`--rp-chip-ink` its
+     text), and `--rp-pin`, the colour of the selected pin in the page (review-shell.css), for the
+     selected thread's badge and mentions of the reviewer. */
   .review-aside {
+    --rp-pad: 1rem;
+    --rp-line: var(--border-subtle);
+    --rp-faint: color-mix(in oklch, var(--text-primary) 7%, var(--surface-panel));
+    --rp-hover: color-mix(in oklch, var(--text-primary) 3.5%, var(--surface-panel));
+    --rp-sel: color-mix(in oklch, var(--color-primary) 7%, var(--surface-panel));
+    --rp-chip: color-mix(in oklch, var(--color-primary) 12%, var(--surface-panel));
+    --rp-chip-ink: color-mix(in oklch, var(--color-primary) 80%, var(--text-primary));
+    --rp-pin: #ff9f0a;
     container: review-panel / inline-size;
     position: relative;
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
     inline-size: var(--review-panel-w, 22rem);
     min-block-size: 0;
-    padding: 0.75rem;
     border-inline-start: 1px solid var(--border-default);
-    background: var(--surface-app);
+    background: var(--surface-panel);
+    color: var(--text-primary);
+    font-size: 0.84375rem;
+  }
+  [data-theme="fling-dark"] .review-aside {
+    --rp-sel: color-mix(in oklch, var(--color-primary) 16%, var(--surface-panel));
+    --rp-chip: color-mix(in oklch, var(--color-primary) 28%, var(--surface-panel));
+    --rp-chip-ink: color-mix(in oklch, var(--color-primary) 30%, var(--text-primary));
   }
   .review-aside > :not(.review-threads) {
     flex: none;
@@ -658,6 +678,23 @@
     align-items: center;
     gap: 0.5rem;
     min-inline-size: 0;
+    padding: 0.75rem var(--rp-pad) 0.5rem;
+  }
+  .review-panel-head:has(+ .review-panel-tools[hidden]) {
+    border-block-end: 1px solid var(--rp-line);
+  }
+  .review-panel-title {
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+  .review-panel-count {
+    padding: 0.0625rem 0.4375rem;
+    border-radius: 999px;
+    background: var(--rp-faint);
+    color: var(--text-muted);
+    font-size: 0.71875rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
   }
   @container review-panel (width < 20rem) {
     .review-handoff-label {
@@ -668,6 +705,98 @@
       clip-path: inset(50%);
       white-space: nowrap;
     }
+  }
+  /* The panel's own buttons: "Hand to your agent" bordered, the close button an icon, the
+     segmented scope and the Filter summary quiet. */
+  .review-handoff,
+  .review-icon-button,
+  .review-segmented button,
+  .review-filter-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    border-radius: 0.4375rem;
+    color: var(--text-muted);
+    font-size: 0.78125rem;
+    cursor: pointer;
+    transition: background-color var(--dur-panel) ease-out, color var(--dur-panel) ease-out;
+  }
+  .review-handoff {
+    padding: 0.25rem 0.5625rem;
+    border: 1px solid var(--rp-line);
+    background: var(--surface-panel);
+    color: var(--text-primary);
+    font-weight: 500;
+  }
+  .review-handoff svg {
+    inline-size: 0.875rem;
+    block-size: 0.875rem;
+    color: var(--color-accent);
+  }
+  .review-icon-button {
+    inline-size: 1.75rem;
+    block-size: 1.75rem;
+  }
+  .review-icon-button svg {
+    inline-size: 1rem;
+    block-size: 1rem;
+  }
+  .review-panel-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0 var(--rp-pad) 0.625rem;
+    border-block-end: 1px solid var(--rp-line);
+  }
+  .review-segmented {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 0.5rem;
+    background: var(--rp-faint);
+  }
+  .review-segmented button {
+    padding: 0.1875rem 0.625rem;
+    border-radius: 0.375rem;
+  }
+  .review-segmented button[aria-pressed="true"] {
+    background: var(--surface-panel);
+    color: var(--text-primary);
+    font-weight: 500;
+    box-shadow: 0 1px 2px oklch(0% 0 none / 0.08);
+  }
+  .review-filter-menu {
+    min-inline-size: 0;
+    margin-inline-start: auto;
+  }
+  .review-filter-button {
+    max-inline-size: 100%;
+    padding: 0.25rem 0.375rem;
+  }
+  .review-filter-button svg {
+    flex: none;
+    inline-size: 0.875rem;
+    block-size: 0.875rem;
+  }
+  .review-filter-button.is-changed {
+    color: var(--color-accent);
+    font-weight: 500;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .review-handoff:hover,
+    .review-icon-button:hover,
+    .review-segmented button:not([aria-pressed="true"]):hover,
+    .review-filter-button:hover {
+      background: var(--rp-hover);
+      color: var(--text-primary);
+    }
+  }
+  .review-handoff:active,
+  .review-icon-button:active,
+  .review-segmented button:active,
+  .review-filter-button:active {
+    background: var(--rp-faint);
   }
 
   /* The panel's handle: its leading edge beside the frame, its top edge as a sheet. A hairline
@@ -698,38 +827,163 @@
   .review-resizer:focus-visible {
     outline: none;
   }
-  /* The new comment scrolls with the threads, one line until it is used; while it has focus it
-     stays in view as the threads scroll under it. */
-  /* One column that may shrink below its content's width: a long quote, path or type name
-     truncates or wraps inside the panel instead of widening it. */
+  /* The new comment scrolls with the threads, one soft line until it is used; while it has focus
+     it stays in view as the threads scroll under it. One column that may shrink below its
+     content's width: a long quote, path or type name truncates or wraps inside the panel instead
+     of widening it. */
   .review-composer {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 0.5rem;
-    margin-block-end: 0.75rem;
+    padding: 0.75rem var(--rp-pad);
+    border-block-end: 1px solid var(--rp-line);
+    background: var(--surface-panel);
   }
   .review-composer:focus-within {
     position: sticky;
-    /* Flush with the scroller's edge, over its padding. */
-    inset-block-start: -0.25rem;
-    z-index: 1;
-    box-shadow: var(--shadow-popover);
+    inset-block-start: 0;
+    z-index: 2;
   }
-  .review-reply {
+  /* A comment field (the composer, a reply, an edit): a soft box that takes a focus ring as a
+     whole, the text inside it borderless. */
+  .review-field {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 0.5rem;
+    padding: 0.5rem 0.625rem;
+    border: 1px solid var(--rp-line);
+    border-radius: 0.625rem;
+    background: var(--rp-hover);
+    color: var(--text-primary);
+  }
+  .review-field[data-expanded],
+  .review-field:focus-within {
+    background: var(--surface-panel);
+  }
+  .review-field:focus-within {
+    border-color: color-mix(in oklch, var(--color-primary) 55%, var(--rp-line));
+    box-shadow: 0 0 0 3px color-mix(in oklch, var(--color-primary) 14%, transparent);
+  }
+  .review-field-line {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    min-inline-size: 0;
+  }
+  .review-field-line > .review-mention-field {
+    flex: 1;
+    min-inline-size: 0;
+  }
+  .review-field-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem;
+    min-inline-size: 0;
+  }
+  .review-field-hint {
+    color: var(--text-muted);
+    font-size: 0.6875rem;
+    white-space: nowrap;
+  }
+  .review-field-line > .review-field-hint {
+    flex: none;
+  }
+  .review-reply .review-field-row > .review-field-hint {
+    margin-inline-end: auto;
+  }
+  .review-field-hint-line {
+    order: 3;
+    flex-basis: 100%;
+  }
+  .review-field-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin-inline-start: auto;
+  }
+  .review-reply {
+    margin-block-start: 0.625rem;
+    padding-block: 0.375rem;
+    background: var(--surface-panel);
+  }
+  .review-textarea {
+    display: block;
+    inline-size: 100%;
+    min-block-size: 0;
+    max-block-size: 12lh;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    line-height: 1.45;
+    field-sizing: content;
+    resize: none;
+  }
+  .review-textarea::placeholder {
+    color: var(--text-muted);
+  }
+  /* The box around the field shows its focus; the transparent outline still draws in forced
+     colours. */
+  .review-textarea:focus-visible {
+    outline: 2px solid transparent;
+  }
+  .review-field[data-expanded] .review-textarea {
+    min-block-size: 2lh;
+  }
+  /* The kinds of comment, and the pin a comment is on, as chips. */
+  .review-kinds {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+  }
+  .review-kind {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    padding: 0.125rem 0.5625rem;
+    border: 1px solid var(--rp-line);
+    border-radius: 999px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .review-kind svg {
+    flex: none;
+    inline-size: 0.75rem;
+    block-size: 0.75rem;
+  }
+  .review-kind[aria-pressed="true"],
+  .review-pinned {
+    border-color: transparent;
+    background: var(--rp-chip);
+    color: var(--rp-chip-ink);
+  }
+  .review-pinned {
+    padding-inline-end: 0.25rem;
+    cursor: default;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .review-kind:not([aria-pressed="true"], .review-pinned):hover {
+      background: var(--rp-hover);
+      color: var(--text-primary);
+    }
+  }
+  .review-kind:not(.review-pinned):active {
+    background: var(--rp-faint);
   }
 
-
   /* The one scroller. Positioned, so the screen-reader text inside its threads scrolls with them
-     instead of stretching the page; padded so a selected thread's outline isn't clipped. */
+     instead of stretching the page. */
   .review-threads {
     position: relative;
     flex: 1;
     min-block-size: 0;
-    margin: -0.25rem;
-    padding: 0.25rem;
+    padding-block-end: 0.5rem;
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-gutter: stable;
@@ -753,6 +1007,9 @@
       border-start-start-radius: var(--radius-panel);
       border-start-end-radius: var(--radius-panel);
       box-shadow: var(--shadow-popover);
+    }
+    .review-panel-head {
+      padding-block-start: 0.25rem;
     }
     .review-resizer {
       inset-block: 0 auto;
@@ -888,163 +1145,306 @@
     }
   }
 
-  /* Threads are rows between dividers. The selected one is tinted, with a bar on its leading
-     edge; the one whose pin the pointer is over, or under the pointer itself, is lightly tinted. */
+  /* Threads: the author's avatar in a column of its own, everything else aligned under their name,
+     a divider from that column on between them. The thread under the pointer, or whose pin the
+     pointer is over, is lightly tinted; the selected one is a card set in from the panel's edges,
+     faintly tinted with a hairline outline, the dividers beside it hidden. */
   .review-thread-list {
     display: grid;
   }
   .review-thread {
     position: relative;
     display: grid;
-    gap: 0.375rem;
-    padding: 0.625rem 0.5rem;
-    border-block-end: 1px solid var(--border-subtle);
+    grid-template-columns: 1.75rem minmax(0, 1fr);
+    align-items: start;
+    column-gap: 0.625rem;
+    padding: 0.625rem var(--rp-pad) 0.75rem;
     scroll-margin-block: 2.5rem 0.75rem;
     cursor: default;
+  }
+  .review-thread + .review-thread::before {
+    content: "";
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline: calc(var(--rp-pad) + 2.375rem) var(--rp-pad);
+    border-block-start: 1px solid var(--rp-line);
   }
   .review-thread:not([data-selected]) {
     cursor: pointer;
   }
-  .review-thread:hover,
   .review-thread[data-hovered] {
-    background: color-mix(in oklch, var(--tone-primary-surface) 45%, transparent);
+    background: var(--rp-hover);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .review-thread:hover {
+      background: var(--rp-hover);
+    }
   }
   .review-thread[data-selected] {
-    background: var(--tone-primary-surface);
+    margin: 0.25rem 0.5rem;
+    padding-inline: 0.5rem;
+    border-radius: var(--radius-panel);
+    background: var(--rp-sel);
+    box-shadow:
+      inset 0 0 0 1px color-mix(in oklch, var(--color-primary) 22%, transparent),
+      0 1px 2px oklch(0% 0 none / 0.04);
   }
-  .review-thread[data-selected]::before {
-    content: "";
-    position: absolute;
-    inset-block: 0;
-    inset-inline-start: 0;
-    inline-size: 3px;
-    background: var(--color-primary);
+  .review-thread[data-selected]::before,
+  .review-thread[data-selected] + .review-thread::before {
+    display: none;
   }
   .review-thread[data-resolved]:not([data-selected]) {
-    padding-block: 0.375rem;
-    opacity: 0.75;
+    padding-block: 0.5rem;
+  }
+  .review-thread[data-resolved]:not([data-selected]) .review-thread-avatar {
+    opacity: 0.6;
+  }
+  .review-thread-avatar {
+    position: relative;
+    display: grid;
+  }
+  .review-thread-main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-inline-size: 0;
+  }
+  .review-avatar.review-author-avatar {
+    flex: none;
+    inline-size: 1.75rem;
+    block-size: 1.75rem;
+    border: 0;
+    font-size: 0.6875rem;
+  }
+  .review-avatar.review-author-avatar[data-size="sm"] {
+    inline-size: 1.25rem;
+    block-size: 1.25rem;
+    font-size: 0.5625rem;
+  }
+  .review-avatar.review-author-avatar[data-size="xs"] {
+    inline-size: 1.125rem;
+    block-size: 1.125rem;
+    font-size: 0.53125rem;
+    box-shadow: 0 0 0 2px var(--surface-panel);
+  }
+  /* The pin's number as a badge on the avatar's corner, shaped like the pin; the selected
+     thread's in the selected pin's colour. A page note's badge is a page icon. */
+  .review-number {
+    position: absolute;
+    inset-block-end: -0.25rem;
+    inset-inline-end: -0.3125rem;
+    display: grid;
+    place-items: center;
+    min-inline-size: 1rem;
+    block-size: 1rem;
+    padding-inline: 0.25rem;
+    border-radius: 999px 999px 999px 2px;
+    background: var(--text-primary);
+    color: var(--surface-panel);
+    box-shadow: 0 0 0 2px var(--surface-panel);
+    font-size: 0.59375rem;
+    font-weight: 700;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+  }
+  .review-thread[data-selected] .review-number {
+    background: var(--rp-pin);
+    color: var(--ink);
+    box-shadow: 0 0 0 2px var(--rp-sel);
+  }
+  .review-number.review-note-icon,
+  .review-thread[data-selected] .review-number.review-note-icon {
+    padding: 0;
+    border-radius: 0.25rem;
+    background: var(--surface-panel);
+    color: var(--text-muted);
+    box-shadow: 0 0 0 1px var(--rp-line);
   }
   .review-comment {
     display: grid;
-    gap: 0.25rem;
+    grid-template-columns: minmax(0, 1fr);
     min-inline-size: 0;
+  }
+  .review-comment[data-avatar] {
+    grid-template-columns: 1.25rem minmax(0, 1fr);
+    column-gap: 0.5rem;
+  }
+  .review-comment[data-avatar] > * {
+    grid-column: 2;
+  }
+  .review-comment[data-avatar] > .review-author-avatar {
+    grid-column: 1;
+    grid-row: 1;
+    align-self: center;
   }
   .review-comment-head {
     display: flex;
     align-items: center;
     gap: 0.375rem;
     min-inline-size: 0;
-    font-size: 0.75rem;
+    min-block-size: 1.75rem;
+  }
+  .review-comment[data-avatar] .review-comment-head {
+    min-block-size: 1.25rem;
   }
   .review-author {
     min-inline-size: 0;
-    overflow: hidden;
+    overflow: clip;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-weight: 500;
-    color: var(--text-primary);
+    font-size: 0.8125rem;
+    font-weight: 600;
   }
+  .review-meta {
+    flex: none;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    white-space: nowrap;
+  }
+  /* The resolve check, the ⋯ and the add-a-reaction button show on hover, focus or selection
+     where there is a pointer to hover with, and always where there isn't. */
   .review-comment-actions {
     display: flex;
     align-items: center;
     gap: 0.125rem;
     margin-inline-start: auto;
     flex: none;
+    color: var(--text-muted);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .review-comment-actions,
+    .review-reaction-add {
+      opacity: 0;
+    }
+    .review-thread:is(:hover, :focus-within, [data-selected], [data-hovered])
+      :is(.review-comment-actions, .review-reaction-add) {
+      opacity: 1;
+    }
+  }
+  @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+    .review-comment-actions,
+    .review-reaction-add {
+      transition: opacity 0.12s ease-out;
+    }
   }
   .review-resolve.is-resolved {
     color: var(--color-success);
   }
   .review-chip {
     flex: none;
-    padding: 0 0.375rem;
-    border-radius: 999px;
-    background: var(--tone-warning-surface);
-    color: var(--text-primary);
-    font-size: 0.6875rem;
-    line-height: 1.125rem;
+    padding: 0 0.25rem;
+    border: 1px solid var(--rp-line);
+    border-radius: 0.25rem;
+    color: var(--text-muted);
+    font-size: 0.65625rem;
+    font-weight: 500;
+    line-height: 1rem;
   }
   .review-unread-dot {
     flex: none;
     display: inline-block;
-    inline-size: 0.5rem;
-    block-size: 0.5rem;
+    inline-size: 0.4375rem;
+    block-size: 0.4375rem;
     border-radius: 999px;
     background: var(--color-primary);
   }
-  .review-avatar.review-avatar-sm {
-    flex: none;
-    inline-size: 1.375rem;
-    block-size: 1.375rem;
-    border: 0;
-    font-size: 0.5625rem;
-  }
+  /* A collapsed thread's replies: the repliers' avatars, "N replies" in the accent, the last. */
   .review-replies-summary {
-    display: inline-flex;
+    display: flex;
     align-items: center;
     gap: 0.375rem;
     justify-self: start;
-    padding-inline-start: 1.75rem;
+    max-inline-size: 100%;
+    margin-block-start: 0.375rem;
+    color: var(--text-muted);
     font-size: 0.75rem;
-    color: var(--text-secondary);
+    text-align: start;
     cursor: pointer;
   }
-  .review-replies-summary:hover {
-    text-decoration: underline;
-  }
-
-  /* All pages: each page's threads under a heading that stays at the top while they scroll. */
-  .review-group-head {
-    position: sticky;
-    inset-block-start: -0.25rem;
-    z-index: 1;
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    margin-inline: -0.25rem;
-    padding: 0.375rem 0.5rem;
-    background: var(--surface-app);
-    border-block-end: 1px solid var(--border-default);
-    font-size: 0.8125rem;
-  }
-  .review-subhead {
-    display: flex;
-    align-items: center;
-    gap: 0.375rem;
-    padding: 0.5rem 0.5rem 0.25rem;
-    font-size: 0.6875rem;
-    font-weight: 600;
-    letter-spacing: 0.02em;
-    text-transform: uppercase;
-    color: var(--text-secondary);
-  }
-
-  .review-number {
+  .review-replies-count {
     flex: none;
-    cursor: pointer;
-    display: inline-grid;
-    place-items: center;
-    min-inline-size: 1.25rem;
-    block-size: 1.25rem;
-    padding-inline: 0.25rem;
-    border-radius: 999px 999px 999px 0;
-    background: var(--tone-primary-surface);
-    color: var(--text-primary);
+    color: var(--color-accent);
     font-weight: 600;
-    font-variant-numeric: tabular-nums;
   }
-  .review-thread[data-selected] .review-number {
-    background: var(--color-primary);
-    color: var(--color-primary-content);
+  @media (hover: hover) and (pointer: fine) {
+    .review-replies-summary:hover .review-replies-count {
+      text-decoration: underline;
+    }
   }
-  .review-number.review-note-icon {
-    border-radius: 0.25rem;
+  .review-avatar-stack {
+    display: flex;
+    flex: none;
+  }
+  .review-avatar-stack > * + * {
+    margin-inline-start: -0.3125rem;
   }
   .review-replies {
     display: grid;
     gap: 0.625rem;
-    margin-block-start: 0.25rem;
-    padding-inline-start: 0.75rem;
-    border-inline-start: 2px solid var(--border-subtle);
+    margin-block-start: 0.625rem;
+  }
+  /* A resolved thread, collapsed: one muted line. */
+  .review-resolved-line {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    min-inline-size: 0;
+    min-block-size: 1.75rem;
+    color: var(--text-muted);
+    font-size: 0.78125rem;
+  }
+  .review-resolved-icon {
+    flex: none;
+    inline-size: 0.875rem;
+    block-size: 0.875rem;
+    color: var(--color-success);
+  }
+
+  /* Section headings (each page in All pages, its page notes and its pins): small, uppercase,
+     with a count, staying at the top while their threads scroll; a page's under its page's. */
+  .review-group-head,
+  .review-subhead {
+    --rp-group-head: 2.25rem;
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.875rem var(--rp-pad) 0.375rem;
+    background: var(--surface-panel);
+    color: var(--text-muted);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .review-group-head {
+    block-size: var(--rp-group-head);
+    padding-block: 0.5rem 0;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+  .review-group-head button {
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .review-group-head button:hover {
+      color: var(--color-accent);
+      text-decoration: underline;
+    }
+  }
+  .review-group:has(> .review-group-head) .review-subhead {
+    inset-block-start: var(--rp-group-head);
+    padding-block-start: 0.5rem;
+  }
+  .review-section-count {
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
   }
 
   /* The panel's menus (a thread's ⋯, Filter): a popover below the button. */
@@ -1097,12 +1497,6 @@
     gap: 0.5rem;
     cursor: pointer;
   }
-  .review-filter-dot {
-    inline-size: 0.375rem;
-    block-size: 0.375rem;
-    border-radius: 999px;
-    background: var(--color-primary);
-  }
 
   /* The help: how review mode works, then the shortcuts, a key column beside what each does. */
   .review-help {
@@ -1142,23 +1536,34 @@
     font: 500 0.75rem/1.25rem ui-monospace, monospace;
     text-align: center;
   }
-  /* The text a thread is pinned to, quoted above it. */
+  /* The text a thread is pinned to, quoted above it in a soft inset. */
   .review-quote {
-    padding-inline-start: 0.625rem;
-    border-inline-start: 3px solid var(--tone-primary-surface);
-    font-style: italic;
+    margin-block: 0.125rem 0.375rem;
+    padding: 0.25rem 0.5rem;
+    border-radius: 0.375rem;
+    background: var(--rp-faint);
+    color: var(--text-muted);
+    font-size: 0.78125rem;
     overflow-wrap: break-word;
     display: -webkit-box;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
     overflow: hidden;
   }
+  .review-quote::before {
+    content: "“";
+  }
+  .review-quote::after {
+    content: "”";
+  }
   .review-text {
+    margin: 0;
+    line-height: 1.45;
     white-space: pre-wrap;
     overflow-wrap: break-word;
   }
-  .review-text.is-clamped {
+  .review-text[data-clamped] {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 4;
@@ -1166,55 +1571,106 @@
     overflow: hidden;
   }
 
-  /* Reactions: a pill per emoji under a comment (pressed when the reviewer's is among them), and
-     the button that offers the six. */
+  /* Reactions: a pill per emoji under a comment (tinted when the reviewer's is among them), and
+     the button that offers the six, the pills' height; among a comment's actions (one with no
+     reactions yet) it is borderless like them. */
   .review-reactions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 0.25rem;
-    margin-block-start: 0.25rem;
+    margin-block-start: 0.375rem;
   }
   .review-reaction {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 0.25rem;
-    padding: 0 0.5rem;
-    border: 1px solid var(--border-subtle);
+    block-size: 1.5rem;
+    padding-inline: 0.4375rem 0.5rem;
+    border: 1px solid var(--rp-line);
     border-radius: 999px;
-    font-size: 0.75rem;
-    line-height: 1.375rem;
+    background: var(--surface-panel);
+    color: var(--text-muted);
+    line-height: 1;
     cursor: pointer;
   }
-  .review-reaction:hover {
-    background: var(--surface-hover);
+  .review-reaction-emoji {
+    font-size: 0.9375rem;
+  }
+  .review-reaction-count {
+    font-size: 0.75rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
   }
   .review-reaction[aria-pressed="true"] {
-    background: var(--surface-active);
-    border-color: var(--tone-primary-border);
+    border-color: color-mix(in oklch, var(--color-primary) 35%, transparent);
+    background: var(--rp-chip);
+    color: var(--rp-chip-ink);
+  }
+  .review-reaction-add-button {
+    inline-size: 1.75rem;
+    padding: 0;
+  }
+  .review-reaction-add-button svg {
+    inline-size: 1rem;
+    block-size: 1rem;
+  }
+  .review-comment-actions .review-reaction-add-button {
+    border-color: transparent;
+    background: transparent;
   }
   .review-reaction-add .review-menu-panel {
     min-inline-size: auto;
   }
   .review-reaction-picker {
     display: flex;
-    gap: 0.125rem;
+    gap: 2px;
   }
-  .review-reaction-picker [aria-pressed="true"] {
-    background: var(--surface-active);
+  .review-reaction-option {
+    display: grid;
+    place-items: center;
+    inline-size: 2.125rem;
+    block-size: 2.125rem;
+    border-radius: 0.5rem;
+    font-size: 1.25rem;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .review-reaction-option[aria-pressed="true"] {
+    background: var(--rp-chip);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .review-reaction:not([aria-pressed="true"]):hover,
+    .review-reaction-option:not([aria-pressed="true"]):hover {
+      background: var(--rp-hover);
+    }
+  }
+  .review-reaction:active,
+  .review-reaction-option:active {
+    background: var(--rp-faint);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .review-reaction-option:active {
+      scale: 0.92;
+    }
+    .review-reaction-option {
+      transition: scale 0.12s ease-out;
+    }
   }
 
-  /* Mentions: a chip in a comment's text (the reviewer's own in the primary tone), and the @
-     suggestions under a comment field. */
+  /* Mentions: a chip in a comment's text (the reviewer's own in the selected pin's colour), and
+     the @ suggestions under a comment field. */
   .review-mention {
     padding: 0 0.25rem;
     border-radius: 0.25rem;
-    background: color-mix(in oklch, currentColor 10%, transparent);
+    background: var(--rp-chip);
+    color: var(--rp-chip-ink);
     font-weight: 500;
   }
   .review-mention[data-me] {
-    background: var(--surface-active);
-    box-shadow: inset 0 0 0 1px var(--tone-primary-border);
+    background: color-mix(in oklch, var(--rp-pin) 22%, var(--surface-panel));
+    color: inherit;
   }
   .review-mention-field {
     position: relative;
@@ -1254,18 +1710,7 @@
 }
 
 /* Review mode's sizes for daisyUI controls. daisyUI's layers come after `components`, so these
-   are unlayered to apply. A comment field is one line until it is used, then at least three (two
-   in the sheet, which shares the site's height), growing with its text. */
-.review-textarea {
-  field-sizing: content;
-  min-block-size: 3lh;
-  max-block-size: 12lh;
-  resize: none;
-}
-.review-composer:not([data-expanded]) .review-textarea,
-.review-reply:not([data-expanded]) .review-textarea {
-  min-block-size: 0;
-}
+   are unlayered to apply. */
 .review-header-row > .review-tools-button {
   display: none;
 }
@@ -1328,11 +1773,6 @@
 .response-view dt {
   color: var(--text-secondary);
   font-size: 0.75rem;
-}
-@container review-body (width < 55rem) {
-  .review-composer[data-expanded] .review-textarea {
-    min-block-size: 2lh;
-  }
 }
 @container review-header (width < 52rem) {
   .review-header-row > .review-tools-button {

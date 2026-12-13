@@ -1,11 +1,12 @@
 /**
- * The new comment: one line ("Add a comment…") until it is used, then the full composer. It stays
- * open while it holds text or a pin, or while one is being placed, and closes after posting or
- * cancelling. `focusRequest` changing brings it into view and focuses it.
+ * The new comment: one soft line ("Add a comment…", beside the reviewer's avatar) until it is
+ * used, then a field with a focus ring holding the text, the kind of comment, the Shift+Enter hint
+ * and Comment. It stays open while it holds text or a pin, or while one is being placed, and closes
+ * after posting or cancelling. `focusRequest` changing brings it into view and focuses it.
  *
- * It offers two kinds of comment: **Pin** (comment mode: click a spot, drag a box or select text
- * in the page) and **Note on this page**, a page note with no pin. A placed pin or selected text
- * makes it a Pin.
+ * It offers two kinds of comment, as chips: **Pin** (comment mode: click a spot, drag a box or
+ * select text in the page) and **Note on this page**, a page note with no pin. A placed pin or
+ * selected text makes it a Pin.
  *
  * When comment-kind forms apply to the page, a type picker offers them beside "Comment": choosing
  * one puts the form where the text was, and the response is posted with the pin like a comment.
@@ -22,6 +23,7 @@ import { commentTypeKey, composerFormId } from '../../lib/review'
 import { isSendKey } from '../../lib/review-shortcuts'
 import { LazyResponseForm } from './Forms'
 import { MentionField } from './MentionField'
+import { AuthorAvatar } from './Thread'
 
 export function Composer({
   name,
@@ -108,11 +110,11 @@ export function Composer({
     close()
   }
   const kind = (
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="join" role="group" aria-label="Kind of comment">
+    <>
+      <span className="review-kinds" role="group" aria-label="Kind of comment">
         <button
           type="button"
-          className={`btn btn-xs join-item ${pinned ? 'btn-active' : ''}`}
+          className="review-kind"
           aria-pressed={pinned}
           onClick={() => {
             if (pin) return
@@ -120,11 +122,11 @@ export function Composer({
           }}
           title="Click a spot or drag a box in the page, or select text in it: the pin stays on that element as the page scrolls. Shortcut: C, or hold Alt (⌥) and click or drag in the page"
         >
-          <MapPinIcon className="h-3.5 w-3.5" aria-hidden /> Pin
+          <MapPinIcon aria-hidden /> Pin
         </button>
         <button
           type="button"
-          className={`btn btn-xs join-item ${pinned ? '' : 'btn-active'}`}
+          className="review-kind"
           aria-pressed={!pinned}
           onClick={() => {
             onClearPin()
@@ -132,11 +134,11 @@ export function Composer({
           }}
           title="A note about the page as a whole, with no pin"
         >
-          <DocumentTextIcon className="h-3.5 w-3.5" aria-hidden /> Note on this page
+          <DocumentTextIcon aria-hidden /> Note on this page
         </button>
-      </div>
+      </span>
       {pin && (
-        <span className="badge badge-sm tone-primary h-auto min-w-0 max-w-full gap-1">
+        <span className="review-kind review-pinned" data-quote={pin.quote ? true : undefined}>
           {pin.quote ? (
             <span className="truncate" title={pin.quote}>
               “{pin.quote}”
@@ -155,40 +157,40 @@ export function Composer({
         </span>
       )}
       {placing && !pin && (
-        <span className="text-xs text-secondary">Click, drag or select text in the page</span>
+        <span className="review-field-hint">Click, drag or select text in the page</span>
       )}
-    </div>
+    </>
   )
-  const footer = (submitLabel: string, disabled: boolean) => (
-    <div className="flex items-center justify-end gap-1">
-      <button type="button" className="btn btn-ghost btn-sm" onClick={cancel}>
-        Cancel
-      </button>
-      <button type="submit" className="btn btn-primary btn-sm" disabled={disabled}>
-        {submitLabel}
-      </button>
-    </div>
+  const footer = (submitLabel: string, disabled: boolean, hint: boolean) => (
+    <>
+      {hint && (
+        <span className="review-field-hint review-field-hint-line">Shift+Enter for a new line</span>
+      )}
+      <span className="review-field-actions">
+        <button type="button" className="btn btn-ghost btn-xs font-normal" onClick={cancel}>
+          Cancel
+        </button>
+        <button type="submit" className="btn btn-primary btn-xs px-3" disabled={disabled}>
+          {submitLabel}
+        </button>
+      </span>
+    </>
   )
   return (
     <div
       ref={box}
       role="group"
       aria-label="New comment"
-      className="review-composer surface-panel !p-2"
+      className="review-composer"
       data-expanded={expanded || undefined}
       onFocus={() => setActive(true)}
       onBlur={e => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setActive(false)
       }}
     >
-      <label
-        htmlFor={form ? undefined : 'review-new'}
-        className={expanded ? 'min-w-0 truncate text-sm text-secondary' : 'sr-only'}
-      >
-        {form ? form.title : pinned ? 'Comment' : 'Page note'} on{' '}
-        <span className="font-mono">{path}</span>
+      <label htmlFor={form ? undefined : 'review-new'} className="sr-only">
+        {form ? form.title : pinned ? 'Comment' : 'Page note'} on {path}
       </label>
-      {expanded && kind}
       {expanded && forms.length > 0 && (
         // The comment types side by side, so the forms are seen before anyone types; a long
         // list wraps onto more rows instead of widening the panel.
@@ -214,42 +216,55 @@ export function Composer({
         </div>
       )}
       {form ? (
-        <LazyResponseForm
-          key={`${form.id}\u0000${round}`}
-          form={form}
-          idPrefix={`new-${form.id}`}
-          errors={errors}
-          disabled={actions.respond.isPending}
-          onChange={() => setErrors(e => (e.length ? [] : e))}
-          onSubmit={respond}
-        >
-          {footer('Post', actions.respond.isPending)}
-        </LazyResponseForm>
+        <>
+          <div className="review-field-row">{kind}</div>
+          <LazyResponseForm
+            key={`${form.id}\u0000${round}`}
+            form={form}
+            idPrefix={`new-${form.id}`}
+            errors={errors}
+            disabled={actions.respond.isPending}
+            onChange={() => setErrors(e => (e.length ? [] : e))}
+            onSubmit={respond}
+          >
+            <div className="review-field-row">
+              {footer('Post', actions.respond.isPending, false)}
+            </div>
+          </LazyResponseForm>
+        </>
       ) : (
-        <form className="grid grid-cols-[minmax(0,1fr)] gap-2" onSubmit={submit}>
-          <MentionField
-            ref={field}
-            site={name}
-            me={me}
-            id="review-new"
-            rows={1}
-            className="textarea review-textarea w-full"
-            value={body}
-            onValue={setBody}
-            onKeyDown={e => {
-              if (isSendKey({ ...e, isComposing: e.nativeEvent.isComposing })) {
-                e.preventDefault()
-                submit(e)
-              }
-              if (e.key === 'Escape' && !body.trim()) {
-                e.stopPropagation()
-                cancel()
-              }
-            }}
-            placeholder={expanded ? 'What should change?' : 'Add a comment…'}
-            maxLength={4000}
-          />
-          {expanded && footer('Comment', !body.trim() || actions.add.isPending)}
+        <form className="review-field" data-expanded={expanded || undefined} onSubmit={submit}>
+          <div className="review-field-line">
+            {!expanded && me && <AuthorAvatar author={{ kind: 'user', email: me }} size="sm" />}
+            <MentionField
+              ref={field}
+              site={name}
+              me={me}
+              id="review-new"
+              rows={1}
+              className="review-textarea"
+              value={body}
+              onValue={setBody}
+              onKeyDown={e => {
+                if (isSendKey({ ...e, isComposing: e.nativeEvent.isComposing })) {
+                  e.preventDefault()
+                  submit(e)
+                }
+                if (e.key === 'Escape' && !body.trim()) {
+                  e.stopPropagation()
+                  cancel()
+                }
+              }}
+              placeholder={expanded ? 'What should change?' : 'Add a comment…'}
+              maxLength={4000}
+            />
+          </div>
+          {expanded && (
+            <div className="review-field-row">
+              {kind}
+              {footer('Comment', !body.trim() || actions.add.isPending, true)}
+            </div>
+          )}
         </form>
       )}
     </div>

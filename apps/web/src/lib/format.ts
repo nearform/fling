@@ -42,6 +42,29 @@ export function timeAgo(iso: string, now: number = Date.now()): string {
   return 'just now'
 }
 
+const SHORT_UNITS: [string, number][] = [
+  ['y', 365 * 24 * 3600],
+  ['mo', 30 * 24 * 3600],
+  ['w', 7 * 24 * 3600],
+  ['d', 24 * 3600],
+  ['h', 3600],
+  ['m', 60],
+]
+
+/**
+ * "now", "53m", "2h", "3d", "5w", "4mo", "2y": how long ago, for tight rows such as a comment's
+ * head; a time in the future (another clock) counts as now. Pair it with `fullDate` as a `title`.
+ */
+export function shortTimeAgo(iso: string, now: number = Date.now()): string {
+  const then = Date.parse(iso)
+  if (Number.isNaN(then)) return '—'
+  const seconds = Math.floor((now - then) / 1000)
+  for (const [unit, size] of SHORT_UNITS) {
+    if (seconds >= size) return `${Math.floor(seconds / size)}${unit}`
+  }
+  return 'now'
+}
+
 const DAY_MS = 24 * 60 * 60 * 1000
 const utcDay = (t: number) => Math.floor(t / DAY_MS)
 

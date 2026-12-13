@@ -9,6 +9,7 @@ import {
   type CommentList,
   type CommentReaction,
   type CommentThread,
+  MENTIONS_MAX,
   mentionParts,
   mentionsIn,
   normalizeCommentPath,
@@ -192,6 +193,25 @@ export function insertMention(
  * `@<that name>`, so two people with one name never share it: the second keeps the address.
  */
 export type MentionNames = ReadonlyMap<string, string>
+
+/**
+ * The mentioned addresses whose reach the panel asks the server about (`GET …/people?check=`), so
+ * that a mention which reached no one doesn't show as a chip: those in comments (not responses,
+ * whose text the server writes), less the reader and the people the list names (`CommentList.names`),
+ * sorted, at most MENTIONS_MAX.
+ */
+export function mentionsToCheck(
+  comments: readonly Comment[],
+  names: Readonly<Record<string, string>> | undefined,
+  me?: string | null
+): string[] {
+  const own = me?.toLowerCase()
+  const all = new Set(comments.filter(c => !c.response).flatMap(c => mentionsIn(c.body)))
+  return [...all]
+    .filter(e => e !== own && !names?.[e])
+    .sort()
+    .slice(0, MENTIONS_MAX)
+}
 
 /** The name a mention of `email` shows: the profile name, else the address's local part. */
 export function mentionName(email: string, name?: string | null): string {

@@ -1,4 +1,7 @@
-/** Comments on a site: comments (list), comment (add or reply), resolve (or reopen), uncomment. */
+/**
+ * Comments on a site: comments (list), comment (add, reply or edit your own), resolve (or reopen),
+ * uncomment.
+ */
 import {
   ADDRESS_COMMENTS,
   authorLabel,
@@ -13,6 +16,7 @@ import {
   addComment,
   commentsEnabled,
   deleteComment,
+  editComment,
   listComments,
   resolveComment,
 } from '../sites.ts'
@@ -83,9 +87,18 @@ export async function runComment(
   ctx: CommandContext,
   name: string,
   text: string,
-  opts: { path?: string; reply?: string }
+  opts: { path?: string; reply?: string; edit?: string }
 ): Promise<void> {
   if (!text.trim()) throw new CliError('The comment is empty')
+  if (opts.edit !== undefined) {
+    if (opts.path !== undefined || opts.reply !== undefined) {
+      throw new CliError('--edit changes only the text: it takes no --path or --reply')
+    }
+    const edited = await editComment(commentsClient(ctx), name, opts.edit, text)
+    ctx.log.success(`Comment ${edited.id} on ${name} edited`)
+    ctx.out.data(edited, () => reviewPage(ctx, name, edited.path))
+    return
+  }
   const comment = await addComment(commentsClient(ctx), name, {
     body: text,
     path: opts.path,

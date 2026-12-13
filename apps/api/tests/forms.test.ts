@@ -235,6 +235,12 @@ describe('responses', () => {
     const reply = await respond(env, alice.key, { body: 'On it', parentId: a.id })
     expect(reply.status).toBe(201)
     expect((await comments(env, alice.key)).comments).toHaveLength(3)
+    // Its text is the response's summary: it is never edited, not even by its author.
+    expect(a.canEdit).toBe(false)
+    const edit = await api(env, bob.key, 'PATCH', `/api/sites/evals/comments/${a.id}`, {
+      body: 'Something else',
+    })
+    expect(edit.status).toBe(400)
   })
 
   it('refuses the wrong form, page or kind, and data that does not fit', async () => {

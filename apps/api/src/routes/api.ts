@@ -564,14 +564,17 @@ apiRoutes.post('/sites/:name/comments', async c => {
 })
 
 apiRoutes.patch('/sites/:name/comments/:id', async c => {
-  const { resolved } = await jsonBody(c, UpdateCommentRequestSchema)
-  const comment = await comments.resolveComment(
+  const input = await jsonBody(c, UpdateCommentRequestSchema)
+  const [deps, actor, name, id] = [
     c.get('deps'),
     userActor(c.get('user')),
     c.req.param('name'),
     c.req.param('id'),
-    resolved
-  )
+  ] as const
+  const comment =
+    'body' in input
+      ? await comments.editComment(deps, actor, name, id, input.body)
+      : await comments.resolveComment(deps, actor, name, id, input.resolved)
   return c.json(CommentSchema.parse(comment))
 })
 

@@ -419,6 +419,10 @@ export function useCommentActions(name: string) {
       }) => api.addComment(name, body),
       ...options,
     }),
+    edit: useMutation({
+      mutationFn: ({ id, body }: { id: string; body: string }) => api.editComment(name, id, body),
+      ...options,
+    }),
     resolve: useMutation({
       mutationFn: ({ id, resolved }: { id: string; resolved: boolean }) =>
         api.resolveComment(name, id, resolved),

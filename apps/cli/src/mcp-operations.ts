@@ -30,6 +30,7 @@ import {
   deleteComment,
   deleteGroup,
   deleteSite,
+  editComment,
   getGroup,
   getNotifications,
   getPath,
@@ -189,6 +190,7 @@ export function httpOperations(opts: {
     listComments: (name, { path }) => listComments(client, name, { path }),
     addComment: (name, input) =>
       client.request('POST', `${sitePath(name)}/comments`, { schema: CommentSchema, body: input }),
+    editComment: (name, id, body) => editComment(client, name, id, body),
     resolveComment: (name, id, resolved) => resolveComment(client, name, id, resolved),
     async deleteComment(name, id) {
       await deleteComment(client, name, id)

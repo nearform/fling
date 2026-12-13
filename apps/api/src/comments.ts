@@ -1,6 +1,6 @@
 /**
  * Comments on a site, for the API routes and the remote MCP tools: list, add (a thread or a reply),
- * resolve/reopen a thread, delete. The site is found by name and every operation asks policy.ts
+ * edit your own, resolve/reopen a thread, delete. The site is found by name and every operation asks policy.ts
  * (`comment.*`); a refusal is the same 404 as a site nobody holds. With comments turned off
  * (config `comments`, the `comments` capability) every operation is a 404 too.
  *
@@ -8,7 +8,7 @@
  * and the version being served when it was made. Comments outlive versions; deleting the site
  * deletes them with its partition.
  *
- * Every change (add, resolve, reopen, delete) tells the site's live room `comments`, so open
+ * Every change (add, edit, resolve, reopen, delete) tells the site's live room `comments`, so open
  * review pages refetch the list (through policy) at once.
  *
  * A comment may be a **response** to one of the live version's forms (forms.ts): `addComment` with
@@ -39,7 +39,14 @@ import { ApiError, badRequest, forbidden, notFound } from './lib/errors.ts'
 import { newCommentId } from './lib/ids.ts'
 import { publishQuietly } from './live.ts'
 import { type Acting, notifyComment } from './notifications/notify.ts'
-import { type Action, type Actor, can, canDeleteComment, isAuthor } from './policy.ts'
+import {
+  type Action,
+  type Actor,
+  can,
+  canDeleteComment,
+  canEditComment,
+  isAuthor,
+} from './policy.ts'
 import { serversOn } from './servers/index.ts'
 import { auditAdmin, resolveSite } from './sites.ts'
 import type { CommentRecord, SiteRecord } from './store/types.ts'
@@ -77,6 +84,7 @@ export function toComment(actor: Actor, site: SiteRecord, c: CommentRecord): Com
     resolvedAt: c.resolvedAt,
     resolvedBy: c.resolvedBy,
     canDelete: canDeleteComment(actor, site, c),
+    canEdit: !c.response && canEditComment(actor, site, c),
     ...(c.response ? { response: c.response } : {}),
     ...(c.updatedAt ? { updatedAt: c.updatedAt } : {}),
   }
@@ -263,6 +271,38 @@ export async function addComment(
   await publishQuietly(deps, site.id, { type: 'comments' })
   await notifyComment(deps, site, record, acting)
   return toComment(who, site, record)
+}
+
+/**
+ * Change the text of a comment the actor wrote (a thread or a reply) and set its `updatedAt`.
+ * A response's text is its summary, so a response is never edited (400): a page-kind one is
+ * answered again instead. Nobody is notified.
+ */
+export async function editComment(
+  deps: Deps,
+  actor: Actor,
+  name: string,
+  id: string,
+  body: string
+): Promise<Comment> {
+  const { site, actor: who } = await commentSite(deps, actor, name, 'comment.read')
+  const comment = await findComment(deps, who, site, id, name)
+  if (comment.response) {
+    throw badRequest('A response is changed by answering its form again, not by editing it')
+  }
+  // Someone who may read but not edit it is told so: the comment is visible to them anyway.
+  if (!canEditComment(who, site, comment)) {
+    throw forbidden('Only its author can edit a comment')
+  }
+  const text = body.trim()
+  if (text === '') throw badRequest('A comment needs some text')
+  const updated = await deps.store.editComment(site.id, id, {
+    body: text,
+    updatedAt: deps.clock.now().toISOString(),
+  })
+  if (!updated) throw notFound(`No comment ${id} on "${name}"`)
+  await publishQuietly(deps, site.id, { type: 'comments' })
+  return toComment(who, site, updated)
 }
 
 /** Resolve (or, `resolved: false`, reopen) a thread. */

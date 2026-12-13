@@ -384,8 +384,10 @@ copies a prompt that does): pull the live version (`fling_pull`), change what ea
 asks for, deploy on the pulled base (`fling_deploy`), then reply to each thread
 (`fling_comment_add` with `replyTo`) saying what changed, and resolve it. Leave open any thread you
 did not address, and say why.
-- `fling_comment_add { name, body, path?, replyTo? }` and `fling_comment_delete { name, id }` —
-  only when the user asks: comments are signed with their name.
+- `fling_comment_add { name, body, path?, replyTo? }`, `fling_comment_edit { name, id, body }`
+  and `fling_comment_delete { name, id }` — only when the user asks: comments are signed with
+  their name. Only a comment's author can edit it (the comment is marked edited); a response to a
+  form is never edited (a page-kind form is answered again with `fling_response_submit`).
 
 ## Structured feedback (forms)
 

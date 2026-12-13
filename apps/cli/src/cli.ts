@@ -674,12 +674,16 @@ program
 program
   .command('comment <name> <text>')
   .helpGroup('Comments:')
-  .description('comment on a page of a site (default: its home page), or reply to a thread')
+  .description(
+    'comment on a page of a site (default: its home page), reply to a thread, or edit your own comment'
+  )
   .option('-p, --path <path>', 'the page, e.g. /docs/ or about.html')
   .option('-r, --reply <id>', 'reply to this thread')
+  .option('-e, --edit <id>', 'replace the text of a comment you wrote')
   .action(
-    action((ctx, name: string, text: string, opts: { path?: string; reply?: string }) =>
-      runComment(ctx, name, text, opts)
+    action(
+      (ctx, name: string, text: string, opts: { path?: string; reply?: string; edit?: string }) =>
+        runComment(ctx, name, text, opts)
     )
   )
 program

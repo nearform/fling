@@ -673,6 +673,19 @@ export function addComment(
   })
 }
 
+/** Change the text of a comment you wrote. */
+export function editComment(
+  client: ApiClient,
+  name: string,
+  id: string,
+  body: string
+): Promise<Comment> {
+  return client.request('PATCH', `${sitePath(name)}/comments/${encodeURIComponent(id)}`, {
+    schema: CommentSchema,
+    body: { body },
+  })
+}
+
 /** Resolve a thread, or reopen it. */
 export function resolveComment(
   client: ApiClient,

@@ -663,12 +663,15 @@ export interface CommentRecord {
   response?: CommentResponse
   /** a response's author, by email (page-kind responses: what `updateResponse` checks) */
   respondent?: string
-  /** when a page-kind response was last answered again */
+  /** when its text was last edited (`Store.editComment`), or a page-kind response answered again */
   updatedAt?: string
 }
 
 /** What answering a page-kind form again changes. */
 export type ResponseUpdate = Required<Pick<CommentRecord, 'response' | 'body' | 'updatedAt'>>
+
+/** What editing a comment changes. */
+export type CommentEdit = Required<Pick<CommentRecord, 'body' | 'updatedAt'>>
 
 /**
  * A connection to a site's live room (live.ts), kept for hubs whose connections outlive any one
@@ -1185,6 +1188,8 @@ export interface Store extends NotificationStore {
     respondent: string,
     update: ResponseUpdate
   ): Promise<CommentRecord | null>
+  /** Change a comment's text and `updatedAt`; null when the comment is gone. */
+  editComment(siteId: string, id: string, edit: CommentEdit): Promise<CommentRecord | null>
   /** Set or clear a comment's resolution; null when the comment is gone. */
   resolveComment(
     siteId: string,

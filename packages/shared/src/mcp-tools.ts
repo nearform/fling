@@ -16,6 +16,7 @@ import type { PathDetail, SitePath, VersionFiles } from './api.ts'
 import { ADMIN_ARCHIVE_POLICY_PATH, ARCHIVE_PREVIEW_DAYS } from './archive-policy.ts'
 import { AUDIENCE_EMAILS_MAX, AUDIENCE_GROUPS_MAX } from './audience.ts'
 import {
+  ADDRESS_COMMENTS,
   ANCHOR_QUOTE_MAX,
   authorLabel,
   COMMENT_MAX_CHARS,
@@ -1335,9 +1336,12 @@ export function mcpToolsFor(w: McpWording) {
       description:
         `List the comments people left on a site while reviewing it (${w.reviewPattern}), as threads: each ` +
         'has the page path it is about, the version the site was serving when it was written, its replies, and ' +
-        `whether it is resolved. Anyone signed in to ${w.name} can comment on a site they can open. Resolved threads ` +
-        'are left out unless `includeResolved`. Use it to act on feedback: fix the site, republish, then resolve ' +
-        'the threads with fling_comment_resolve.',
+        'whether it is resolved; a thread with no `anchor` (no pin) is a page note, about the page as a whole. ' +
+        `Anyone signed in to ${w.name} can comment on a site they can open. Resolved threads are left out unless ` +
+        '`includeResolved`. To act on feedback: pull the live version (fling_pull, or fling_read_files), change ' +
+        'what each thread asks for, publish on the pulled base (fling_deploy, or fling_publish with `base`), ' +
+        'reply to each thread (fling_comment_add with `replyTo`) saying what changed, then resolve it ' +
+        '(fling_comment_resolve). Leave open any thread you did not address.',
       inputSchema: {
         name: siteName,
         path: commentPath.optional().describe('Only this page, e.g. "/" or "/docs/"'),
@@ -1808,5 +1812,6 @@ export function describeComments(
     ].join('\n')
   )
   const note = opts.suggestForms && looksLikeCodedLabels(threads) ? [CODED_LABELS_NOTE] : []
-  return [head, ...blocks, ...note].join('\n')
+  const open = threads.some(t => t.comment.resolvedAt === null) ? [ADDRESS_COMMENTS] : []
+  return [head, ...blocks, ...open, ...note].join('\n')
 }

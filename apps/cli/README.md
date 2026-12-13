@@ -484,6 +484,11 @@ feedback (`reviewUrl` in `--json`); reviewers sign in to use it.
 | `fling resolve <name> <id> [--reopen]` | resolve a thread, or reopen it |
 | `fling uncomment <name> <id> [--yes]` | delete a comment (a thread with its replies): your own, or any on your site |
 
+`fling comments` ends, while threads are open, with what to do to address them: pull the live
+version, change what each thread asks for, deploy on the pulled base, reply to each thread saying
+what changed, and resolve it. The review page's **Hand to your agent** button copies a prompt that
+sends an AI assistant there.
+
 ## Forms
 
 A form collects structured feedback on a site's review page: a label per page, rubric scores, an

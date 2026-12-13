@@ -1,4 +1,4 @@
-import type { Comment, CommentList } from '@fling/shared'
+import { ADDRESS_COMMENTS, type Comment, type CommentList } from '@fling/shared'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -69,6 +69,7 @@ describe('fling comments / comment / resolve / uncomment', () => {
     expect(text).not.toContain('t2')
     expect(text).toContain('1 open thread (1 resolved')
     expect(text).toContain(`review: ${SERVER}/review/deck`)
+    expect(text).toContain(ADDRESS_COMMENTS)
 
     await runComments(ctx, 'deck', { all: true, path: '/docs/' })
     expect(m.calls.at(-1)?.url.searchParams.get('path')).toBe('/docs/')

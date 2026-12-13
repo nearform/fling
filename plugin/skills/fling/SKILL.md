@@ -374,9 +374,16 @@ People review a site on its review page (`<their Fling>/review/<name>`) and leav
 pages. When the Fling has comments, these tools exist:
 
 - `fling_comments_list { name, path?, includeResolved? }` — open threads with replies, the page and
-  the version each was written on. Use it to act on feedback.
+  the version each was written on. A thread with no `anchor` is a page note, about the page as a
+  whole. Use it to act on feedback.
 - `fling_comment_resolve { name, id, reopen? }` — after fixing what a thread asks for (and
   republishing), resolve it.
+
+When the user asks you to address the comments (the review page's **Hand to your agent** button
+copies a prompt that does): pull the live version (`fling_pull`), change what each open thread
+asks for, deploy on the pulled base (`fling_deploy`), then reply to each thread
+(`fling_comment_add` with `replyTo`) saying what changed, and resolve it. Leave open any thread you
+did not address, and say why.
 - `fling_comment_add { name, body, path?, replyTo? }` and `fling_comment_delete { name, id }` —
   only when the user asks: comments are signed with their name.
 

@@ -230,6 +230,16 @@ export function commentThreads(comments: readonly Comment[]): CommentThread[] {
   return [...threads.values()]
 }
 
+/**
+ * What to do with a site's open comments when the user asks for them to be addressed, as
+ * fling_comments_list and `fling comments` say after the threads (the review page's "Hand to your
+ * agent" prompt sends an agent there).
+ */
+export const ADDRESS_COMMENTS =
+  'To address them (when the user asks): pull the live version, change what each open thread ' +
+  'asks for, and deploy on the pulled base; then reply to each thread saying what changed, and ' +
+  'resolve it. Leave open any thread you did not address.'
+
 /** How an author is shown: their email, or a guest's name marked as such. */
 export function authorLabel(author: CommentAuthor): string {
   return author.kind === 'user' ? author.email : `${author.name} (guest)`

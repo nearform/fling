@@ -10,7 +10,9 @@
  * role already reached them. A new thread goes to every owner of the site, the members of its owner groups
  * included; one on a page of a live Path (paths.ts) goes to the Path's owners instead, as it is
  * theirs to answer. Replies go to the thread's author and everyone who replied before, not to the site's
- * owners as such, so an owner in the thread gets `comment.reply` only. The archive policy's warnings
+ * owners as such, so an owner in the thread gets `comment.reply` only. The people a comment
+ * mentions (`comment.mention`: those who could see the site when it was written) hear of it only
+ * as a mention, never also as `comment.created` or `comment.reply`. The archive policy's warnings
  * (`site.archive_due`, `site.delete_due`) go to every owner of the site, its owner groups' members
  * included.
  */
@@ -47,8 +49,12 @@ export async function recipientsOf(
   event: NotificationEventRecord
 ): Promise<Recipient[]> {
   const out = new Map<string, Recipient>()
+  // The people a comment mentions hear of it as `comment.mention` alone.
+  const mentioned = new Set(
+    (event.data as { mentioned?: unknown }).mentioned as string[] | undefined
+  )
   const add = (email: string, data: Record<string, unknown>) => {
-    if (email !== event.actor && email.includes('@') && !out.has(email)) {
+    if (email !== event.actor && email.includes('@') && !out.has(email) && !mentioned.has(email)) {
       out.set(email, { email, data })
     }
   }
@@ -92,7 +98,7 @@ export async function recipientsOf(
       break
     }
     case 'comment.created': {
-      const data = event.data as unknown as CommentEventData
+      const { mentioned: _, ...data } = event.data as unknown as CommentEventData
       const site = await deps.store.findSite(data.siteName)
       if (site?.id !== event.siteId) break
       const owners = (await pathOwning(deps, site.id, site.paths, data.path)) ?? site.owners
@@ -113,8 +119,14 @@ export async function recipientsOf(
       }
       break
     }
+    case 'comment.mention': {
+      const { mentions, ...data } = event.data as unknown as EventData['comment.mention']
+      if (!event.siteId) break
+      for (const email of mentions) add(email, { ...data })
+      break
+    }
     case 'comment.reply': {
-      const data = event.data as unknown as CommentEventData
+      const { mentioned: _, ...data } = event.data as unknown as CommentEventData
       if (!event.siteId) break
       const comments = await deps.store.listComments(event.siteId)
       const thread = comments.find(c => c.id === data.threadId)

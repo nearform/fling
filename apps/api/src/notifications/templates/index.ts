@@ -52,7 +52,9 @@ export function actorsPhrase(actors: readonly ActorView[], full = true): string 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
 /** ", on /docs/": the comment's page, unless a guest wrote it (a path is text they chose). */
-const onPage = (item: DeliveryItem<'comment.created' | 'comment.reply'>) => {
+type CommentKey = 'comment.created' | 'comment.reply' | 'comment.mention'
+
+const onPage = (item: DeliveryItem<CommentKey>) => {
   const { path } = item.details.comment
   return item.actor.kind === 'guest' || path === '/' ? '' : `, on ${path}`
 }
@@ -65,7 +67,7 @@ function siteLinks(sites: SiteView[]) {
   return sites.slice(0, LIST_MAX).map(s => ({ text: s.name, url: s.url }))
 }
 
-function commentQuotes(items: DeliveryItem<'comment.created' | 'comment.reply'>[]) {
+function commentQuotes(items: DeliveryItem<CommentKey>[]) {
   return items
     .filter(i => i.details.comment.excerpt !== null)
     .slice(0, LIST_MAX)
@@ -312,6 +314,36 @@ const commentReply = (items: DeliveryItem<'comment.reply'>[], ctx: TemplateConte
   }
 }
 
+const commentMention = (
+  items: DeliveryItem<'comment.mention'>[],
+  ctx: TemplateContext
+): Section => {
+  const who = actorsPhrase(items.map(i => i.actor))
+  const first = items[0] as DeliveryItem<'comment.mention'>
+  const { site, comment } = first.details
+  const short = actorsPhrase(
+    items.map(i => i.actor),
+    false
+  )
+  if (items.length === 1) {
+    return {
+      subject: `${short} mentioned you on ${site.name}`,
+      lead: `${who} mentioned you in a comment on ${site.name}${onPage(first)}${comment.excerpt ? ':' : '.'}`,
+      quotes: commentQuotes(items),
+      action: { label: 'Open the thread', url: comment.url },
+      why: `someone mentioned you on ${site.name} on ${ctx.instance}`,
+    }
+  }
+  return {
+    subject: `${short} mentioned you in ${plural(items.length, 'comment')} on ${site.name}`,
+    lead: `${who} mentioned you in ${plural(items.length, 'comment')} on ${site.name}${onlyGuests(items) ? '.' : ':'}`,
+    quotes: commentQuotes(items),
+    lines: moreLine(items.filter(i => i.details.comment.excerpt).length, 'comments'),
+    action: { label: 'Open the review page', url: site.url },
+    why: `people mentioned you on ${site.name} on ${ctx.instance}`,
+  }
+}
+
 /** A date as an email gives it: `2 December 2026` (UTC, the day the policy works to). */
 export const dateInWords = (iso: string) =>
   new Date(iso).toLocaleDateString('en-GB', {
@@ -385,6 +417,7 @@ export const TEMPLATES: Templates = {
   'group.member_added': { email: groupMemberAdded },
   'comment.created': { email: commentCreated },
   'comment.reply': { email: commentReply },
+  'comment.mention': { email: commentMention },
   'site.archive_due': { email: policyDue },
   'site.delete_due': { email: policyDue },
 }

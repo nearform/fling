@@ -35,7 +35,7 @@ Goals:
 Non-goals (for now):
 
 - Marketing or bulk mail, localisation, per-user time zones.
-- Inbound email (reply-by-email to comment).
+- @mentions in comments (added after it: `comment.mention`, §2).
 - @mentions in comments (the catalogue has room; §2).
 - An in-app inbox, webhooks, Slack (designed for, built later; §12).
 - Notifying share-link reviewers (`docs/design/guest-reviews.md`; not the invited **guests** of
@@ -71,7 +71,7 @@ type checker refuses an event without a template for every channel.
 | `group.member_added` | A group's owner adds people (`createGroup`, `changeMembers`, `groups.ts`) | Each address added, not the owner | "Ana added you to *Design team*", plus the sites it opens to you that you can see | Group page `/groups/<slug>` | on | 1 |
 | `comment.created` | A thread is started on a site (`addComment`, `comments.ts`) | The site's owner, unless they wrote it | "Ben commented on *q3-report* /docs/: <first 300 characters>" | Review page at the thread, `/review/<name>?path=…&thread=<id>` | on | 1 |
 | `comment.reply` | A reply is added to a thread | The thread's author and everyone who replied in it, except the replier | "Ben replied in a thread on *q3-report*: …" | Review page at the thread | on | 1 |
-| `comment.mention` | Later: `@address` in a body | The address mentioned, if it can read the comments | — | Review page at the thread | on | later |
+| `comment.mention` | A comment or reply mentions someone (`@<email>`), or an edit adds a mention (`mentions.ts`) | Each person mentioned who can see the site (policy, at send and again at delivery), except the author; they get no `comment.created` or `comment.reply` for it | "Ben mentioned you on *q3-report*: …" | Review page at the thread | on | 1 |
 
 Rules that hold for every event:
 

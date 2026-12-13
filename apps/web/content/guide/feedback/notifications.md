@@ -23,6 +23,10 @@ checking. You choose what you hear about, one kind of event at a time, or mute e
 - **Someone comments on your site**: the site's owners, when a new thread starts. On the page of a
   [Path](/guide/team-sites/paths), the Path's owners instead.
 - **Someone replies in your thread**: whoever started the thread and everyone who replied in it.
+- **Someone mentions you in a comment**: the people a comment or reply mentions with @ and their
+  address, if they can open the site. They hear of that comment only as a mention, not also as a
+  new thread or a reply. An edit tells only the people it newly mentions, and if the site is
+  closed to you before the email goes, it doesn't go.
 <!-- /requires -->
 <!-- requires: archivePolicy -->
 - Under **Your sites**, **Your site is about to be archived**: nobody has viewed or published a site

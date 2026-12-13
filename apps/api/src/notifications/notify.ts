@@ -5,6 +5,7 @@
  * error is logged, without addresses, and swallowed). The drainer (drain.ts) does the rest.
  *
  * Event ids are derived from the cause (`comment.created:<siteId>:<commentId>`,
+ * `comment.mention:<siteId>:<commentId>`, or `…:<commentId>:<updatedAt>` for an edit's mentions,
  * `site.shared:<siteId>:<site updatedAt>`, `site.owner_added:<siteId>:<site updatedAt>`, `group.member_added:<groupId>:<group updatedAt>`,
  * `site.archive_due:<siteId>:<since>`: the activity the warning is about, so its due date), so a
  * retried request (or maintenance run) records the event once.
@@ -48,6 +49,8 @@ export interface EventData {
   'group.member_added': { groupId: string; emails: string[] }
   'comment.created': CommentEventData
   'comment.reply': CommentEventData
+  /** `mentions`: the people it mentions who could see the site when it was written */
+  'comment.mention': CommentEventData & { mentions: string[] }
   'site.archive_due': PolicyEventData
   'site.delete_due': PolicyEventData
 }
@@ -83,6 +86,11 @@ export interface CommentEventData {
   path: string
   /** written by a guest (no address, unverified): no name or excerpt in the email */
   guest: boolean
+  /**
+   * the people it mentions, who hear of it as `comment.mention` and so not as `comment.created`
+   * or `comment.reply` too
+   */
+  mentioned?: string[]
 }
 
 /** An event as an action reports it. */
@@ -248,21 +256,33 @@ export async function notifyMembersAdded(
   )
 }
 
-/** A comment was added: a new thread (`comment.created`) or a reply (`comment.reply`). */
+const commentData = (site: SiteRecord, comment: CommentRecord): CommentEventData => ({
+  siteName: site.name,
+  commentId: comment.id,
+  threadId: comment.parentId ?? comment.id,
+  path: comment.path,
+  guest: comment.author.kind !== 'user',
+})
+
+const authorOf = (comment: CommentRecord) =>
+  comment.author.kind === 'user' ? comment.author.email : 'guest'
+
+/**
+ * A comment was added: a new thread (`comment.created`) or a reply (`comment.reply`), and
+ * `comment.mention` for the people it mentions who can see the site (`mentioned`, checked by the
+ * caller), who are left out of the other event.
+ */
 export async function notifyComment(
   deps: Deps,
   site: SiteRecord,
   comment: CommentRecord,
+  mentioned: readonly string[] = [],
   acting: Acting = {}
 ) {
-  const guest = comment.author.kind !== 'user'
-  const actor = comment.author.kind === 'user' ? comment.author.email : 'guest'
+  const actor = authorOf(comment)
   const data: CommentEventData = {
-    siteName: site.name,
-    commentId: comment.id,
-    threadId: comment.parentId ?? comment.id,
-    path: comment.path,
-    guest,
+    ...commentData(site, comment),
+    ...(mentioned.length > 0 ? { mentioned: [...mentioned] } : {}),
   }
   const cause = `${site.id}:${comment.id}`
   await notify(
@@ -270,6 +290,34 @@ export async function notifyComment(
     comment.parentId === null
       ? { key: 'comment.created', cause, actor, siteId: site.id, data }
       : { key: 'comment.reply', cause, actor, siteId: site.id, data },
+    acting
+  )
+  await notifyMentions(deps, site, comment, mentioned, comment.id, acting)
+}
+
+/**
+ * The comment mentions people who can see the site (checked by the caller): `comment.mention`.
+ * `cause`: the comment's id, or for an edit its id and `updatedAt`, so each edit's new mentions
+ * are an event of their own.
+ */
+export async function notifyMentions(
+  deps: Deps,
+  site: SiteRecord,
+  comment: CommentRecord,
+  mentions: readonly string[],
+  cause: string,
+  acting: Acting = {}
+) {
+  if (mentions.length === 0) return
+  await notify(
+    deps,
+    {
+      key: 'comment.mention',
+      cause: `${site.id}:${cause}`,
+      actor: authorOf(comment),
+      siteId: site.id,
+      data: { ...commentData(site, comment), mentions: [...mentions] },
+    },
     acting
   )
 }

@@ -11,6 +11,10 @@
  * Every change (add, edit, resolve, reopen, delete) tells the site's live room `comments`, so open
  * review pages refetch the list (through policy) at once.
  *
+ * A comment's text may mention people (`@<email>`, mentions.ts): adding it, or editing in a new
+ * mention, tells each one who can see the site now (`comment.mention`), and the answer lists the
+ * rest as `mentionsIgnored`. `sitePeople` is who the review page suggests.
+ *
  * A comment may be a **response** to one of the live version's forms (forms.ts): `addComment` with
  * `response` checks that the form applies to the page and that the comment fits its kind, then
  * validates the data against its schema (400 `invalid_response` with each field's error). A
@@ -27,9 +31,14 @@ import {
   type CommentAuthor,
   type CommentList,
   formsForPath,
+  MENTIONS_MAX,
+  mentionsIn,
   normalizeCommentPath,
   RESPONSES_PER_SITE_MAX,
   responseSummary,
+  SITE_PEOPLE_MAX,
+  type SitePeople,
+  type SitePerson,
   siteLabel,
   siteUrl,
   validateResponse,
@@ -38,7 +47,8 @@ import { byCreatedAt, pageResponseId, readForms, responseFilter } from './forms.
 import { ApiError, badRequest, forbidden, notFound } from './lib/errors.ts'
 import { newCommentId } from './lib/ids.ts'
 import { publishQuietly } from './live.ts'
-import { type Acting, notifyComment } from './notifications/notify.ts'
+import { siteCandidates, sortMentions } from './mentions.ts'
+import { type Acting, notifyComment, notifyMentions } from './notifications/notify.ts'
 import {
   type Action,
   type Actor,
@@ -223,6 +233,7 @@ export async function addComment(
     }
   }
   if (!response && body === '') throw badRequest('A comment needs some text')
+  if (!response) checkMentionCount(body)
   const existing = await deps.store.listComments(site.id)
   if (response) {
     if (existing.filter(c => c.response).length >= RESPONSES_PER_SITE_MAX) {
@@ -269,21 +280,33 @@ export async function addComment(
     throw new Error('comment id collision')
   }
   await publishQuietly(deps, site.id, { type: 'comments' })
-  await notifyComment(deps, site, record, acting)
-  return toComment(who, site, record)
+  const mentions = response ? null : await sortMentions(deps, site, mentionsIn(body))
+  await notifyComment(deps, site, record, mentions?.allowed ?? [], acting)
+  return withIgnored(toComment(who, site, record), mentions?.ignored ?? [])
+}
+
+const withIgnored = (comment: Comment, ignored: readonly string[]): Comment =>
+  ignored.length > 0 ? { ...comment, mentionsIgnored: [...ignored] } : comment
+
+/** 400 unless the text mentions at most MENTIONS_MAX people. */
+function checkMentionCount(body: string) {
+  if (mentionsIn(body).length > MENTIONS_MAX) {
+    throw badRequest(`A comment mentions at most ${MENTIONS_MAX} people`)
+  }
 }
 
 /**
  * Change the text of a comment the actor wrote (a thread or a reply) and set its `updatedAt`.
  * A response's text is its summary, so a response is never edited (400): a page-kind one is
- * answered again instead. Nobody is notified.
+ * answered again instead. Only the people the edit newly mentions are told (`comment.mention`).
  */
 export async function editComment(
   deps: Deps,
   actor: Actor,
   name: string,
   id: string,
-  body: string
+  body: string,
+  acting: Acting = {}
 ): Promise<Comment> {
   const { site, actor: who } = await commentSite(deps, actor, name, 'comment.read')
   const comment = await findComment(deps, who, site, id, name)
@@ -296,13 +319,44 @@ export async function editComment(
   }
   const text = body.trim()
   if (text === '') throw badRequest('A comment needs some text')
-  const updated = await deps.store.editComment(site.id, id, {
-    body: text,
-    updatedAt: deps.clock.now().toISOString(),
-  })
+  checkMentionCount(text)
+  const updatedAt = deps.clock.now().toISOString()
+  const updated = await deps.store.editComment(site.id, id, { body: text, updatedAt })
   if (!updated) throw notFound(`No comment ${id} on "${name}"`)
   await publishQuietly(deps, site.id, { type: 'comments' })
-  return toComment(who, site, updated)
+  const before = new Set(mentionsIn(comment.body))
+  const mentions = await sortMentions(deps, site, mentionsIn(text))
+  const added = mentions.allowed.filter(email => !before.has(email))
+  await notifyMentions(deps, site, updated, added, `${updated.id}:${updatedAt}`, acting)
+  return withIgnored(toComment(who, site, updated), mentions.ignored)
+}
+
+/**
+ * Who a comment on the site named `name` may mention (mentions.ts), for an actor who may read its
+ * comments: sorted by address, at most SITE_PEOPLE_MAX. With `check`, which of those addresses
+ * (at most MENTIONS_MAX) a mention would not reach.
+ */
+export async function sitePeople(
+  deps: Deps,
+  actor: Actor,
+  name: string,
+  check: readonly string[] = []
+): Promise<SitePeople> {
+  const { site } = await commentSite(deps, actor, name, 'comment.read')
+  const { allowed } = await sortMentions(deps, site, await siteCandidates(deps, site))
+  const emails = allowed.slice(0, SITE_PEOPLE_MAX)
+  const people: SitePerson[] = await Promise.all(
+    emails.map(async email => {
+      const user = await deps.store.getUser(email)
+      return { email, name: user?.name && user.name !== email ? user.name : null }
+    })
+  )
+  const listed = new Set(allowed)
+  const asked = [...new Set(check.map(e => e.trim().toLowerCase()))]
+    .filter(e => e.includes('@') && !listed.has(e))
+    .slice(0, MENTIONS_MAX)
+  if (check.length === 0) return { people }
+  return { people, cannotSee: (await sortMentions(deps, site, asked)).ignored }
 }
 
 /** Resolve (or, `resolved: false`, reopen) a thread. */

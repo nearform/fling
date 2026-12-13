@@ -44,6 +44,11 @@ export function HelpModal({ open, onClose }: { open: boolean; onClose: () => voi
               <strong>⋯</strong> menu. An edited comment says so.
             </li>
             <li>
+              Type <kbd>@</kbd> in a comment to mention someone: pick from the people who can see
+              the site, and they get an email. Mentions of you are highlighted, and{' '}
+              <strong>Filter</strong> can show only the threads that mention you.
+            </li>
+            <li>
               When a thread has been dealt with, resolve it with its check (<kbd>E</kbd>). Resolved
               threads are hidden until you show them in <strong>Filter</strong>.
             </li>

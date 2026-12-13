@@ -9,6 +9,8 @@
  *
  * When comment-kind forms apply to the page, a type picker offers them beside "Comment": choosing
  * one puts the form where the text was, and the response is posted with the pin like a comment.
+ *
+ * Typing `@` suggests people to mention (MentionField).
  */
 import type { CommentAnchor, FieldError, FormDefinition } from '@fling/shared'
 import { DocumentTextIcon, MapPinIcon, XMarkIcon } from '@heroicons/react/24/outline'
@@ -18,6 +20,7 @@ import { useLocalStoragePreference } from '../../hooks/useLocalStoragePreference
 import { ApiError } from '../../lib/api'
 import { commentTypeKey, composerFormId } from '../../lib/review'
 import { LazyResponseForm } from './Forms'
+import { MentionField } from './MentionField'
 
 export function Composer({
   name,
@@ -29,6 +32,7 @@ export function Composer({
   onPlacing,
   onClearPin,
   forms,
+  me,
 }: {
   name: string
   path: string
@@ -40,6 +44,8 @@ export function Composer({
   onClearPin: () => void
   /** the comment-kind forms that apply to this page */
   forms: FormDefinition[]
+  /** the reviewer's address */
+  me?: string | null
 }) {
   const actions = useCommentActions(name)
   const [body, setBody] = useState('')
@@ -220,13 +226,15 @@ export function Composer({
         </LazyResponseForm>
       ) : (
         <form className="grid grid-cols-[minmax(0,1fr)] gap-2" onSubmit={submit}>
-          <textarea
+          <MentionField
             ref={field}
+            site={name}
+            me={me}
             id="review-new"
             rows={1}
             className="textarea review-textarea w-full"
             value={body}
-            onChange={e => setBody(e.target.value)}
+            onValue={setBody}
             onKeyDown={e => {
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit(e)
               if (e.key === 'Escape' && !body.trim()) {

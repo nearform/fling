@@ -618,7 +618,7 @@ new-comment box, one line until it is used: the page's, or every page's under a 
 each page's **page notes** first and then its pins, numbered as their pins are. A thread is a row
 showing its first comment and its reply count until selected; only the selected thread shows its
 replies and a reply box, and a resolved one is a single line. One Filter menu picks open, resolved
-or all threads, only the reviewer's own, and the order (page order, newest, unread first). What
+or all threads, only the reviewer's own, only those that mention them, and the order (page order, newest, unread first). What
 others wrote since the reviewer last had the review open in this browser is marked unread. The
 pointer over a thread marks its pin and over a pin its thread, and the shell counts the pins
 scrolled out of view at the frame's edges. The keyboard shortcuts are defined once
@@ -632,6 +632,19 @@ domain under the app's registrable domain: the `fling_site` cookie is on that pa
 frame sends it (and a restricted site's pass is set within the frame), and nothing in front of the sites may forbid framing (the e2e checks).
 `COMMENTS=false` turns comments off (the `comments` capability). Publish results (CLI, both MCP
 servers) lead with the review page as the link to share for feedback (`reviewUrl`).
+
+**Mention** — `@<email>` in a comment's text (`mentionsIn`, `packages/shared/src/comments.ts`; at
+most `MENTIONS_MAX` a comment): it emails that person (`comment.mention`, and not also
+`comment.created` or `comment.reply`) if they can see the site and its comments as its access
+stands now, asked of policy as a request of theirs would be (`canBeMentioned`,
+`apps/api/src/mentions.ts`). A mention of anyone else stays plain text, nobody is told, and the
+answer lists it as `mentionsIgnored`; delivery asks again, so a site narrowed meanwhile tells
+nobody. An edit tells only the people it newly mentions. Review mode suggests the site's
+**people** as `@` is typed (`GET /api/sites/<name>/people`, `sitePeople` in
+`apps/api/src/comments.ts`): its owners and publishers (its live Paths' too), its audience, the
+members of the groups those name and its commenters, each kept only if they can see it, so the
+list never names anyone the site doesn't. Mentions show as chips, the reviewer's own
+highlighted, and the Filter menu has **Mentions me**.
 
 **Page note** — a thread with no pin (`anchor: null`): about a page as a whole rather than a
 spot on it. The comments panel lists a page's notes above its pins, with a page icon in place of a

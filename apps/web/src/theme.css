@@ -1165,6 +1165,54 @@
     line-clamp: 4;
     overflow: hidden;
   }
+
+  /* Mentions: a chip in a comment's text (the reviewer's own in the primary tone), and the @
+     suggestions under a comment field. */
+  .review-mention {
+    padding: 0 0.25rem;
+    border-radius: 0.25rem;
+    background: color-mix(in oklch, currentColor 10%, transparent);
+    font-weight: 500;
+  }
+  .review-mention[data-me] {
+    background: var(--surface-active);
+    box-shadow: inset 0 0 0 1px var(--tone-primary-border);
+  }
+  .review-mention-field {
+    position: relative;
+    display: grid;
+    gap: 0.25rem;
+  }
+  .review-mentions {
+    position: absolute;
+    inset-block-start: calc(100% + 0.25rem);
+    inset-inline: 0;
+    z-index: 30;
+    max-block-size: 14rem;
+    overflow-y: auto;
+    padding: 0.25rem;
+    border-radius: var(--radius-box);
+    box-shadow: var(--shadow-popover);
+  }
+  .review-mention-option {
+    display: grid;
+    padding: 0.25rem 0.5rem;
+    border-radius: var(--radius-field);
+    font-size: 0.8125rem;
+    cursor: pointer;
+  }
+  .review-mention-option[aria-selected="true"] {
+    background: var(--surface-active);
+  }
+  .review-mention-warning {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.25rem;
+    color: var(--text-secondary);
+  }
+  .review-mention-warning svg {
+    color: var(--color-warning);
+  }
 }
 
 /* Review mode's sizes for daisyUI controls. daisyUI's layers come after `components`, so these

@@ -1,5 +1,11 @@
 /** Comments on a site: comments (list), comment (add or reply), resolve (or reopen), uncomment. */
-import { authorLabel, type Comment, commentThreads, reviewUrl } from '@fling/shared'
+import {
+  ADDRESS_COMMENTS,
+  authorLabel,
+  type Comment,
+  commentThreads,
+  reviewUrl,
+} from '@fling/shared'
 import chalk from 'chalk'
 import { type CommandContext, requireClient } from '../context.ts'
 import { CliError } from '../errors.ts'
@@ -67,7 +73,9 @@ export async function runComments(
         (hidden ? ` (${hidden} resolved — \`--all\` shows them)` : '') +
         ` · review: ${reviewPage(ctx, name)}`
     )
-    return [...lines, '', summary].join('\n').replace(/^\n/, '')
+    const open = threads.some(t => t.comment.resolvedAt === null)
+    const guidance = open ? ['', chalk.dim(ADDRESS_COMMENTS)] : []
+    return [...lines, '', summary, ...guidance].join('\n').replace(/^\n/, '')
   })
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import type { Comment, CommentList } from '../src/comments.ts'
+import { ADDRESS_COMMENTS, type Comment, type CommentList } from '../src/comments.ts'
 import {
   ACCESS_NOTE,
   describeComments,
@@ -163,6 +163,7 @@ describe('describeComments', () => {
         '  two',
         '  lines',
         '  - [r1] Pat (guest), 2026-01-01T00:00:00.000Z: body r1',
+        ADDRESS_COMMENTS,
       ].join('\n')
     )
     expect(

@@ -1,5 +1,6 @@
 import {
   type AccessLevel,
+  type Comment,
   type CommentAnchor,
   type CreateCommentRequest,
   type CreateGroupRequest,
@@ -40,6 +41,9 @@ export const queryKeys = {
   paths: (name: string) => ['site', name, 'paths'] as const,
   path: (name: string, folder: string) => ['site', name, 'paths', folder] as const,
   comments: (name: string) => ['comments', name] as const,
+  people: (name: string) => ['comments', name, 'people'] as const,
+  mentionCheck: (name: string, emails: readonly string[]) =>
+    ['comments', name, 'people', 'check', ...emails] as const,
   // Under the comments' key, so whatever refetches the comments (the live room, a new comment or
   // response) refetches these too.
   forms: (name: string) => ['comments', name, 'forms'] as const,
@@ -402,6 +406,38 @@ export function useComments(name: string, opts: { live?: boolean } = {}) {
   })
 }
 
+/**
+ * Who a comment on the site may mention, for the @ suggestions: fetched once a field asks for it
+ * (`enabled`), and again whenever the comments are.
+ */
+export function useSitePeople(name: string, enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.people(name),
+    queryFn: () => api.sitePeople(name),
+    enabled,
+    staleTime: 60_000,
+  })
+}
+
+/** Which of `emails` (mentioned, but not among the people suggested) cannot see the site. */
+export function useMentionCheck(name: string, emails: readonly string[]) {
+  return useQuery({
+    queryKey: queryKeys.mentionCheck(name, emails),
+    queryFn: () => api.sitePeople(name, emails),
+    enabled: emails.length > 0,
+    staleTime: 60_000,
+    select: p => p.cannotSee ?? [],
+  })
+}
+
+/** Mentions of people who can't see the site stay plain text: say so after posting. */
+const toastIgnored = (comment: Comment) => {
+  const ignored = comment.mentionsIgnored ?? []
+  if (ignored.length > 0) {
+    showToast(`Not mentioned: ${ignored.join(', ')} can't see this site`, 'warning', 6000)
+  }
+}
+
 /** Add, resolve and delete comments on one site; each refetches the list, failures are toasted. */
 export function useCommentActions(name: string) {
   const queryClient = useQueryClient()
@@ -418,10 +454,18 @@ export function useCommentActions(name: string) {
         anchor?: CommentAnchor
       }) => api.addComment(name, body),
       ...options,
+      onSuccess: (comment: Comment) => {
+        toastIgnored(comment)
+        return options.onSuccess()
+      },
     }),
     edit: useMutation({
       mutationFn: ({ id, body }: { id: string; body: string }) => api.editComment(name, id, body),
       ...options,
+      onSuccess: (comment: Comment) => {
+        toastIgnored(comment)
+        return options.onSuccess()
+      },
     }),
     resolve: useMutation({
       mutationFn: ({ id, resolved }: { id: string; resolved: boolean }) =>

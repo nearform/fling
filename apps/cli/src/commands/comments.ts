@@ -1,12 +1,13 @@
 /**
- * Comments on a site: comments (list), comment (add, reply or edit your own), resolve (or reopen),
- * uncomment.
+ * Comments on a site: comments (list), comment (add, reply or edit your own; `@<email>` in the text
+ * mentions someone), resolve (or reopen), uncomment.
  */
 import {
   ADDRESS_COMMENTS,
   authorLabel,
   type Comment,
   commentThreads,
+  mentionsIgnoredNote,
   reviewUrl,
 } from '@fling/shared'
 import chalk from 'chalk'
@@ -83,6 +84,12 @@ export async function runComments(
   })
 }
 
+/** Mentions of people who can't see the site stay plain text: say so. */
+function warnIgnored(ctx: CommandContext, comment: Comment) {
+  const note = mentionsIgnoredNote(comment).trim()
+  if (note) ctx.log.warn(note)
+}
+
 export async function runComment(
   ctx: CommandContext,
   name: string,
@@ -96,6 +103,7 @@ export async function runComment(
     }
     const edited = await editComment(commentsClient(ctx), name, opts.edit, text)
     ctx.log.success(`Comment ${edited.id} on ${name} edited`)
+    warnIgnored(ctx, edited)
     ctx.out.data(edited, () => reviewPage(ctx, name, edited.path))
     return
   }
@@ -109,6 +117,7 @@ export async function runComment(
       ? `Replied to ${comment.parentId} on ${name}`
       : `Comment added on ${name} ${comment.path}`
   )
+  warnIgnored(ctx, comment)
   ctx.out.data(comment, () => reviewPage(ctx, name, comment.path))
 }
 

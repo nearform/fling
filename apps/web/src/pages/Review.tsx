@@ -110,6 +110,7 @@ import {
   involves,
   linkHost,
   listedIds,
+  mentions,
   openCountsByPath,
   openThreadCount,
   PANEL_CHOICE_KEY,
@@ -256,6 +257,7 @@ function ReviewSession({
   const [scope, setScope] = useState<'page' | 'all'>('page')
   const [status, setStatus] = useState<ThreadStatus>('open')
   const [onlyMine, setOnlyMine] = useState(false)
+  const [mentionsMe, setMentionsMe] = useState(false)
   const [sort, setSort] = useLocalStoragePreference<ThreadSort>(
     SORT_KEY,
     'page',
@@ -316,8 +318,12 @@ function ReviewSession({
 
   const threads = useMemo(() => commentThreads(split.comments), [split.comments])
   const filter = useMemo<ThreadFilter>(
-    () => ({ status, mine: onlyMine && email ? email : null }),
-    [status, onlyMine, email]
+    () => ({
+      status,
+      mine: onlyMine && email ? email : null,
+      mentions: mentionsMe && email ? email : null,
+    }),
+    [status, onlyMine, mentionsMe, email]
   )
   const unread = useMemo(
     () => unreadIds(threads, { seenAt, me: email, read }),
@@ -457,6 +463,7 @@ function ReviewSession({
       if (thread.comment.resolvedAt !== null) setStatus(s => (s === 'open' ? 'all' : s))
       else setStatus(s => (s === 'resolved' ? 'all' : s))
       if (email && !involves(thread, email)) setOnlyMine(false)
+      if (email && !mentions(thread, email)) setMentionsMe(false)
       setTab('comments')
       setRevealed(true)
     },
@@ -982,10 +989,12 @@ function ReviewSession({
             <FilterMenu
               status={status}
               mine={onlyMine}
+              mentionsMe={mentionsMe}
               sort={sort}
               canMine={email !== undefined}
               onStatus={setStatus}
               onMine={setOnlyMine}
+              onMentionsMe={setMentionsMe}
               onSort={setSort}
             />
             {config && !pageForms && (
@@ -1026,6 +1035,7 @@ function ReviewSession({
                   onPlacing={setPlacing}
                   onClearPin={() => setPin(null)}
                   forms={formsOfKind(config, at.path, 'comment')}
+                  me={email}
                 />
                 {groups.length === 0 ? (
                   <div className="space-y-2 py-6 text-center text-sm text-secondary">
@@ -1112,6 +1122,7 @@ function ReviewSession({
                                     onSelect={() => select(t.comment.id)}
                                     onHover={on => hoverPin(on ? t.comment.id : null)}
                                     config={config}
+                                    me={email}
                                   />
                                 ))}
                               </ol>

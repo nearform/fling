@@ -4,8 +4,14 @@ import {
   authorLabel,
   type Comment,
   CommentAnchorSchema,
+  CreateCommentRequestSchema,
   commentThreads,
+  MENTIONS_MAX,
+  mentionParts,
+  mentionsIgnoredNote,
+  mentionsIn,
   normalizeCommentPath,
+  UpdateCommentRequestSchema,
 } from '../src/comments.ts'
 
 describe('normalizeCommentPath', () => {
@@ -118,5 +124,64 @@ describe('CommentAnchorSchema', () => {
     ]) {
       expect(CommentAnchorSchema.safeParse(bad).success).toBe(false)
     }
+  })
+})
+
+describe('mentionsIn', () => {
+  it('finds each @address once, lower-cased, in order', () => {
+    expect(mentionsIn('@Ana@Example.com and @bob@x.co.uk, then @ana@example.com again')).toEqual([
+      'ana@example.com',
+      'bob@x.co.uk',
+    ])
+  })
+
+  it('leaves out trailing punctuation and wrapping', () => {
+    expect(mentionsIn('Thanks @ana@example.com. (@bo.b+tag@x-y.io) "@cy@z.dev"!')).toEqual([
+      'ana@example.com',
+      'bo.b+tag@x-y.io',
+      'cy@z.dev',
+    ])
+  })
+
+  it('is not a bare address, an @ inside a word, or an address without a domain', () => {
+    for (const text of [
+      'mail ana@example.com',
+      'x@ana@example.com',
+      '@ana',
+      '@ana@localhost',
+      '@@ana@example.com',
+      'a.@ana@example.com',
+    ]) {
+      expect({ text, found: mentionsIn(text) }).toEqual({ text, found: [] })
+    }
+  })
+
+  it('splits text into runs that join back to it', () => {
+    const body = 'Hi @ana@example.com, see @Bob@x.io.'
+    const parts = mentionParts(body)
+    expect(parts.map(p => p.text).join('')).toBe(body)
+    expect(parts.filter(p => 'mention' in p)).toEqual([
+      { mention: 'ana@example.com', text: '@ana@example.com' },
+      { mention: 'bob@x.io', text: '@Bob@x.io' },
+    ])
+    expect(mentionParts('plain')).toEqual([{ text: 'plain' }])
+  })
+
+  it(`allows at most ${MENTIONS_MAX} people in a comment, added or edited`, () => {
+    const body = (n: number) => Array.from({ length: n }, (_, i) => `@p${i}@example.com`).join(' ')
+    expect(CreateCommentRequestSchema.safeParse({ body: body(MENTIONS_MAX) }).success).toBe(true)
+    expect(CreateCommentRequestSchema.safeParse({ body: body(MENTIONS_MAX + 1) }).success).toBe(
+      false
+    )
+    expect(UpdateCommentRequestSchema.safeParse({ body: body(MENTIONS_MAX + 1) }).success).toBe(
+      false
+    )
+  })
+
+  it('says which mentions reached nobody', () => {
+    expect(mentionsIgnoredNote({})).toBe('')
+    expect(mentionsIgnoredNote({ mentionsIgnored: ['a@x.io', 'b@x.io'] })).toContain(
+      'a@x.io, b@x.io'
+    )
   })
 })

@@ -43,6 +43,7 @@ import {
   SiteKeepRequestSchema,
   SiteListSchema,
   SitePathSchema,
+  SitePeopleSchema,
   SiteSchema,
   SiteSecretsResponseSchema,
   SiteWithAudienceSchema,
@@ -573,9 +574,22 @@ apiRoutes.patch('/sites/:name/comments/:id', async c => {
   ] as const
   const comment =
     'body' in input
-      ? await comments.editComment(deps, actor, name, id, input.body)
+      ? await comments.editComment(deps, actor, name, id, input.body, acting(c))
       : await comments.resolveComment(deps, actor, name, id, input.resolved)
   return c.json(CommentSchema.parse(comment))
+})
+
+// Who a comment may mention: the site's people who can see it (mentions.ts).
+apiRoutes.get('/sites/:name/people', async c => {
+  const check = c.req.query('check')
+  const people = await comments.sitePeople(
+    c.get('deps'),
+    userActor(c.get('user')),
+    c.req.param('name'),
+    check ? check.split(',') : []
+  )
+  c.header('Cache-Control', 'private, no-store')
+  return c.json(SitePeopleSchema.parse(people))
 })
 
 apiRoutes.delete('/sites/:name/comments/:id', async c => {

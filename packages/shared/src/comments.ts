@@ -8,6 +8,11 @@
 // when it was made. An optional `anchor` is the spot the reviewer pinned (a point, a box they drew
 // or text they selected), with enough context (element, document point, scroll, viewport, SPA hash
 // route, the quoted text) to find it again on another screen.
+//
+// A comment may mention people by writing `@<email>` in its text (`mentionsIn`). Only people who
+// can see the site, as its access stands, are mentioned (the API checks each through policy and
+// returns the rest as `mentionsIgnored`); a mention is plain text, so every client shows it as
+// written.
 
 import { z } from 'zod'
 import { isMarkdownPath } from './markdown-path.ts'
@@ -24,6 +29,52 @@ export const FORM_ID_MAX = 40
 export const RESPONSE_DATA_MAX_BYTES = 16 * 1024
 /** Responses one site may hold, counted apart from its comments. */
 export const RESPONSES_PER_SITE_MAX = 10_000
+/** People one comment may mention. */
+export const MENTIONS_MAX = 10
+/** People `GET /api/sites/:name/people` lists at most. */
+export const SITE_PEOPLE_MAX = 200
+
+/**
+ * `@<email>`: not inside a word or an address (so `ana@example.com` alone is no mention), and
+ * without a trailing full stop or other punctuation.
+ */
+const MENTION =
+  /(?<![\w.+%@-])@([a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})(?![a-z0-9-])/gi
+
+/** The addresses a comment's text mentions (`@ana@example.com`): lower-cased, each once, in order. */
+export function mentionsIn(body: string): string[] {
+  const out: string[] = []
+  for (const m of body.matchAll(MENTION)) {
+    const email = (m[1] as string).toLowerCase()
+    if (!out.includes(email)) out.push(email)
+  }
+  return out
+}
+
+/** A comment's text as runs of plain text and mentions, for clients that show mentions apart. */
+export function mentionParts(
+  body: string
+): ({ text: string } | { mention: string; text: string })[] {
+  const parts: ({ text: string } | { mention: string; text: string })[] = []
+  let at = 0
+  for (const m of body.matchAll(MENTION)) {
+    const start = m.index as number
+    if (start > at) parts.push({ text: body.slice(at, start) })
+    parts.push({ mention: (m[1] as string).toLowerCase(), text: m[0] })
+    at = start + m[0].length
+  }
+  if (at < body.length) parts.push({ text: body.slice(at) })
+  return parts
+}
+
+const commentText = z
+  .string()
+  .trim()
+  .min(1)
+  .max(COMMENT_MAX_CHARS)
+  .refine(body => mentionsIn(body).length <= MENTIONS_MAX, {
+    message: `a comment mentions at most ${MENTIONS_MAX} people`,
+  })
 
 /**
  * Who wrote a comment: a signed-in user, or (later) a guest who opened a share link and gave a
@@ -134,6 +185,11 @@ export const CommentSchema = z.object({
    * either happens)
    */
   updatedAt: z.string().optional(),
+  /**
+   * only in the answer to adding or editing it: the addresses its text mentions of people who
+   * cannot see the site. They stay plain text and are not notified.
+   */
+  mentionsIgnored: z.array(z.string()).optional(),
 })
 export type Comment = z.infer<typeof CommentSchema>
 
@@ -172,7 +228,7 @@ export type CommentList = z.infer<typeof CommentListSchema>
  */
 export const CreateCommentRequestSchema = z
   .object({
-    body: z.string().trim().min(1).max(COMMENT_MAX_CHARS).optional(),
+    body: commentText.optional(),
     path: z.string().max(COMMENT_PATH_MAX).optional(),
     parentId: z.string().min(1).max(100).optional(),
     anchor: CommentAnchorSchema.optional(),
@@ -191,9 +247,26 @@ export type CreateCommentRequest = z.infer<typeof CreateCommentRequestSchema>
  */
 export const UpdateCommentRequestSchema = z.union([
   z.object({ resolved: z.boolean() }).strict(),
-  z.object({ body: z.string().trim().min(1).max(COMMENT_MAX_CHARS) }).strict(),
+  z.object({ body: commentText }).strict(),
 ])
 export type UpdateCommentRequest = z.infer<typeof UpdateCommentRequestSchema>
+
+/** Someone a comment on the site may mention: their address and, once they have signed in, name. */
+export const SitePersonSchema = z.object({ email: z.string(), name: z.string().nullable() })
+export type SitePerson = z.infer<typeof SitePersonSchema>
+
+/**
+ * GET /api/sites/:name/people[?check=a@x,b@y] — who a comment on the site may mention: its owners
+ * and publishers (a Path's owners too), its audience, the members of the groups those name, and
+ * whoever has commented on it, each only if they can see the site and its comments now; sorted by
+ * address, at most SITE_PEOPLE_MAX. `cannotSee`: of the `check` addresses (at most MENTIONS_MAX),
+ * those a mention would not reach. 404 as for the comments.
+ */
+export const SitePeopleSchema = z.object({
+  people: z.array(SitePersonSchema),
+  cannotSee: z.array(z.string()).optional(),
+})
+export type SitePeople = z.infer<typeof SitePeopleSchema>
 
 /**
  * A page path as comments store it: site-relative with a leading slash, without the query or
@@ -255,6 +328,16 @@ export const ADDRESS_COMMENTS =
   'To address them (when the user asks): pull the live version, change what each open thread ' +
   'asks for, and deploy on the pulled base; then reply to each thread saying what changed, and ' +
   'resolve it. Leave open any thread you did not address.'
+
+/**
+ * What the CLI and the MCP tools say after adding or editing a comment whose mentions did not all
+ * reach someone (`mentionsIgnored`); '' when they did.
+ */
+export function mentionsIgnoredNote(comment: Pick<Comment, 'mentionsIgnored'>): string {
+  const ignored = comment.mentionsIgnored ?? []
+  if (ignored.length === 0) return ''
+  return ` Not mentioned: ${ignored.join(', ')} can't see this site, so they were not told.`
+}
 
 /** How an author is shown: their email, or a guest's name marked as such. */
 export function authorLabel(author: CommentAuthor): string {

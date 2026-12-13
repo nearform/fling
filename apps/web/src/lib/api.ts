@@ -91,6 +91,8 @@ import {
   SiteListSchema,
   type SitePath,
   SitePathSchema,
+  type SitePeople,
+  SitePeopleSchema,
   type SiteRoleInput,
   SiteSchema,
   type SiteSecretsResponse,
@@ -358,6 +360,15 @@ export const api = {
     request(`${site(name)}/comments`, CommentListSchema),
   addComment: (name: string, body: CreateCommentRequest): Promise<Comment> =>
     request(`${site(name)}/comments`, CommentSchema, { method: 'POST', body }),
+  /**
+   * Who a comment on the site may mention (its people who can see it); with `check`, which of
+   * those addresses a mention would not reach.
+   */
+  sitePeople: (name: string, check: readonly string[] = []): Promise<SitePeople> =>
+    request(
+      `${site(name)}/people${check.length ? `?check=${encodeURIComponent(check.join(','))}` : ''}`,
+      SitePeopleSchema
+    ),
   /** Change the text of a comment the caller wrote. */
   editComment: (name: string, id: string, body: string): Promise<Comment> =>
     request(`${site(name)}/comments/${encodeURIComponent(id)}`, CommentSchema, {

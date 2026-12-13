@@ -485,6 +485,10 @@ feedback (`reviewUrl` in `--json`); reviewers sign in to use it.
 | `fling resolve <name> <id> [--reopen]` | resolve a thread, or reopen it |
 | `fling uncomment <name> <id> [--yes]` | delete a comment (a thread with its replies): your own, or any on your site |
 
+To mention someone, write `@` and their email in the text (`"@ana@example.com can you check
+this?"`, at most 10 a comment): they are emailed if they can see the site. A mention of someone who
+can't stays plain text, and `fling comment` says so (`mentionsIgnored` in `--json`).
+
 `fling comments` ends, while threads are open, with what to do to address them: pull the live
 version, change what each thread asks for, deploy on the pulled base, reply to each thread saying
 what changed, and resolve it. The review page's **Hand to your agent** button copies a prompt that

@@ -388,6 +388,10 @@ did not address, and say why.
   and `fling_comment_delete { name, id }` — only when the user asks: comments are signed with
   their name. Only a comment's author can edit it (the comment is marked edited); a response to a
   form is never edited (a page-kind form is answered again with `fling_response_submit`).
+- To mention someone in a comment, write `@` and their email in its text (`@ana@example.com can
+  you check the chart?`, at most 10 a comment). They are emailed only if they can see the site;
+  the result names anyone who can't (`mentionsIgnored`), whose mention stays plain text: tell the
+  user, who may share the site with them first. An edit emails only the people it newly mentions.
 
 ## Structured feedback (forms)
 
@@ -512,7 +516,8 @@ up.
 ## Notifications
 
 When the Fling has notifications (it emails people when a site is shared with them, they are added
-to a group, or someone comments on their site or replies in their thread), these tools exist:
+to a group, or someone comments on their site, replies in their thread or mentions them), these
+tools exist:
 
 - `fling_notifications` — each event (by key, e.g. `comment.created`) with, per channel (`email`),
   whether it is on or off, `(yours)` where the user chose it, and whether everything is muted. Use

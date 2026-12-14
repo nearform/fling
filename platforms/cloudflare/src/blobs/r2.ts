@@ -4,19 +4,40 @@
  * (the scheme in @fling/api/blobs/signed-url, the same one FsBlobs uses in dev):
  *
  * - `PUT /blob-upload/<key>?exp=&sig=` (`handleUpload`) verifies the signature, then streams the
- *   body into R2 with the signed SHA-256, which R2 checks before it stores anything.
+ *   body into R2 with the signed SHA-256, which R2 checks before it stores anything. A sized
+ *   upload (`?exp=&size=&sig=`, a site file) streams when it declares exactly the signed
+ *   Content-Length, which the runtime holds the body to, and is otherwise read up to that size;
+ *   either way an object of any other length is refused, or deleted again if R2 stored one.
  * - `GET /blob-download/<key>?exp=&sig=` (`handleDownload`) verifies the signature, then streams
- *   the object out of R2.
+ *   the object out of R2 with the signed Content-Type and Content-Disposition, if any.
+ *
+ * A site's page reaches both from its own origin, so they answer CORS for the sites domain
+ * (`sites`, @fling/api/blobs/cors). R2 itself is never reached by a browser, so the bucket needs
+ * no CORS rule.
  */
 import type { R2Bucket, R2ObjectBody } from '@cloudflare/workers-types'
-import type { Blobs, PresignedPut, PresignPutOptions } from '@fling/api/blobs'
+import type {
+  BlobListPage,
+  Blobs,
+  PresignedPut,
+  PresignGetOptions,
+  PresignPutOptions,
+  PresignSizedPutOptions,
+} from '@fling/api/blobs'
+import { preflight, type SiteOrigins, withCors } from '@fling/api/blobs/cors'
 import {
+  downloadHeaders,
+  downloadOf,
   keyFromPath,
   signDownload,
+  signSizedUpload,
   signUpload,
+  sizedUploadOf,
   verifyDownload,
+  verifySizedUpload,
   verifyUpload,
 } from '@fling/api/blobs/signed-url'
+import { bodyUpTo } from '@fling/api/lib/body'
 
 /** Where the Worker mounts `handleUpload` and `handleDownload`. */
 export const UPLOAD_ROUTE = '/blob-upload'
@@ -47,6 +68,8 @@ export class R2Blobs implements Blobs {
       secret: string
       /** the origin the Worker serves `UPLOAD_ROUTE` on (the app origin) */
       baseUrl: string
+      /** where sites are served, whose pages may reach the routes (CORS) */
+      sites?: SiteOrigins
       now?: () => number
     }
   ) {}
@@ -55,38 +78,44 @@ export class R2Blobs implements Blobs {
     return signUpload({ ...this.signer, route: UPLOAD_ROUTE }, key, opts)
   }
 
-  async presignGet(key: string, opts: { expiresIn?: number } = {}): Promise<string> {
+  async presignSizedPut(key: string, opts: PresignSizedPutOptions): Promise<PresignedPut> {
+    return signSizedUpload({ ...this.signer, route: UPLOAD_ROUTE }, key, opts)
+  }
+
+  async presignGet(key: string, opts: PresignGetOptions = {}): Promise<string> {
     return signDownload({ ...this.signer, route: DOWNLOAD_ROUTE }, key, opts)
   }
 
   /** The download route: `GET <DOWNLOAD_ROUTE>/<key>?exp=&sig=` from a `presignGet` URL. */
   async handleDownload(request: Request): Promise<Response> {
-    const url = new URL(request.url)
-    const key = keyFromPath(url.pathname, DOWNLOAD_ROUTE)
-    if (request.method !== 'GET' || key === null) return forbidden('Not a download', 404)
-    const signed = {
-      key,
-      exp: url.searchParams.get('exp') ?? undefined,
-      sig: url.searchParams.get('sig') ?? undefined,
-    }
+    if (request.method === 'OPTIONS') return preflight(request, this.signer.sites)
+    return withCors(request, await this.download(request), this.signer.sites)
+  }
+
+  private async download(request: Request): Promise<Response> {
+    const signed = downloadOf(request, DOWNLOAD_ROUTE)
+    if (request.method !== 'GET' || signed === null) return forbidden('Not a download', 404)
     if (!verifyDownload(this.signer, signed)) return forbidden('Bad signature')
-    const object = await this.bucket.get(key)
+    const object = await this.bucket.get(signed.key)
     if (!object) return forbidden('No such object', 404)
     return new Response(object.body as never, {
       status: 200,
-      headers: {
-        'content-type': 'application/octet-stream',
-        'content-length': String(object.size),
-        'cache-control': 'private, no-store',
-      },
+      headers: downloadHeaders(signed, object.size),
     })
   }
 
   /** The upload route: `PUT <UPLOAD_ROUTE>/<key>?exp=&sig=` from a `presignPut` URL. */
   async handleUpload(request: Request): Promise<Response> {
+    if (request.method === 'OPTIONS') return preflight(request, this.signer.sites)
+    return withCors(request, await this.upload(request), this.signer.sites)
+  }
+
+  private async upload(request: Request): Promise<Response> {
     const url = new URL(request.url)
     const key = keyFromPath(url.pathname, UPLOAD_ROUTE)
     if (request.method !== 'PUT' || key === null) return forbidden('Not an upload', 404)
+    const sized = sizedUploadOf(request, UPLOAD_ROUTE)
+    if (sized) return this.sizedUpload(request, sized)
     const signed = {
       key,
       exp: url.searchParams.get('exp') ?? undefined,
@@ -118,9 +147,52 @@ export class R2Blobs implements Blobs {
     return new Response(null, { status: 200 })
   }
 
+  /** A sized upload: the declared length is the signed one, and so is what R2 stored. */
+  private async sizedUpload(
+    request: Request,
+    sized: NonNullable<ReturnType<typeof sizedUploadOf>>
+  ): Promise<Response> {
+    if (!verifySizedUpload(this.signer, sized)) return forbidden('Bad signature')
+    const declared = request.headers.get('content-length')
+    if (declared !== null && declared !== String(sized.size)) {
+      return forbidden('Not the size signed', 400)
+    }
+    // Without a Content-Length, R2 can't stream the body: read it, no further than the size.
+    const body = declared === null ? await bodyUpTo(request, sized.size) : request.body
+    if (body === null && declared === null) return forbidden('Not the size signed', 400)
+    const stored = await this.bucket.put(
+      sized.key,
+      (body ?? new Uint8Array()) as unknown as Parameters<R2Bucket['put']>[1],
+      { httpMetadata: { contentType: sized.contentType } }
+    )
+    if (!stored || stored.size !== sized.size) {
+      await this.bucket.delete(sized.key)
+      return forbidden('Not the size signed', 400)
+    }
+    return new Response(null, { status: 200 })
+  }
+
   async head(key: string) {
     const object = await this.bucket.head(key)
-    return object ? { size: object.size } : null
+    if (!object) return null
+    return {
+      size: object.size,
+      ...(object.httpMetadata?.contentType ? { contentType: object.httpMetadata.contentType } : {}),
+      updated: object.uploaded.toISOString(),
+    }
+  }
+
+  async list(
+    prefix: string,
+    opts: { cursor?: string; limit?: number } = {}
+  ): Promise<BlobListPage> {
+    const page = await this.bucket.list({ prefix, cursor: opts.cursor, limit: opts.limit ?? PAGE })
+    const items = page.objects.map(o => ({
+      key: o.key,
+      size: o.size,
+      updated: o.uploaded.toISOString(),
+    }))
+    return page.truncated ? { items, cursor: page.cursor } : { items }
   }
 
   async put(

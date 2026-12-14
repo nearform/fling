@@ -54,11 +54,17 @@ export function buildAzureDeps(config: Config, clients: AzureClients): AzureDeps
   const blobs = new AzureBlobs(
     clients.blobService,
     clients.blobService.getContainerClient(clients.sitesContainer),
-    { uploads: { presignPut: (key, opts) => (uploads as HostUploads).presignPut(key, opts) } }
+    {
+      uploads: {
+        presignPut: (key, opts) => (uploads as HostUploads).presignPut(key, opts),
+        presignSizedPut: (key, opts) => (uploads as HostUploads).presignSizedPut(key, opts),
+      },
+    }
   )
   uploads = new HostUploads(blobs, {
     secret: config.secrets.sessionSecret,
     baseUrl: config.appOrigin,
+    sites: { sitesDomain: config.sitesDomain, siteScheme: config.siteScheme },
   })
   const live =
     config.live && clients.pubsub ? new WebPubSubLiveHub(store, clients.pubsub) : undefined

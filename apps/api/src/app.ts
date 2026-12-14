@@ -7,8 +7,9 @@ import {
   SITE_SEEN_PATH,
 } from '@fling/shared'
 import { Hono } from 'hono'
+import { preflight, withCors } from './blobs/cors.ts'
 import { FS_DOWNLOAD_ROUTE, FS_UPLOAD_ROUTE, FsBlobs } from './blobs/fs.ts'
-import { keyFromPath } from './blobs/signed-url.ts'
+import { downloadHeaders, downloadOf, keyFromPath, sizedUploadOf } from './blobs/signed-url.ts'
 import { instanceMetadata, RELEASE } from './instance.ts'
 import { bodyUpTo } from './lib/body.ts'
 import {
@@ -85,11 +86,35 @@ export function createApp(deps: Deps, opts: AppOptions = {}) {
   // Local only: drain the notifications outbox on demand, read the mail sent.
   if (deps.config.devLogin) app.route('/dev', devRoutes)
 
-  // Dev/tests only: the targets of FsBlobs' "presigned" PUT and GET URLs.
+  // Dev/tests only: the targets of FsBlobs' "presigned" PUT and GET URLs, which a site's page
+  // reaches from its own origin (CORS for the sites domain).
   const blobs = deps.blobs
   if (blobs instanceof FsBlobs) {
+    const sites = { sitesDomain: deps.config.sitesDomain, siteScheme: deps.config.siteScheme }
     const forbidden = (message: string) => ({ error: { code: 'forbidden', message } })
+    app.use(`${FS_UPLOAD_ROUTE}/*`, async (c, next) => {
+      if (c.req.method === 'OPTIONS') return preflight(c.req.raw, sites)
+      await next()
+      c.res = withCors(c.req.raw, c.res, sites)
+    })
+    app.use(`${FS_DOWNLOAD_ROUTE}/*`, async (c, next) => {
+      if (c.req.method === 'OPTIONS') return preflight(c.req.raw, sites)
+      await next()
+      c.res = withCors(c.req.raw, c.res, sites)
+    })
     app.put(`${FS_UPLOAD_ROUTE}/*`, async c => {
+      const sized = sizedUploadOf(c.req.raw, FS_UPLOAD_ROUTE)
+      if (sized) {
+        if (!blobs.verifiesSizedUpload(sized)) return c.json(forbidden('Bad signature'), 403)
+        const body = await bodyUpTo(c.req.raw, sized.size)
+        if (!body || !(await blobs.acceptSizedUpload({ ...sized, body }))) {
+          return c.json(
+            { error: { code: 'bad_request', message: 'Not the size signed' } },
+            body ? 400 : 413
+          )
+        }
+        return c.body(null, 200)
+      }
       const key = keyFromPath(c.req.path, FS_UPLOAD_ROUTE)
       if (key === null) return c.json(forbidden('Bad signature or checksum'), 403)
       const signed = {
@@ -112,16 +137,10 @@ export function createApp(deps: Deps, opts: AppOptions = {}) {
       return c.body(null, 200)
     })
     app.get(`${FS_DOWNLOAD_ROUTE}/*`, async c => {
-      const key = keyFromPath(c.req.path, FS_DOWNLOAD_ROUTE)
-      const body =
-        key === null
-          ? null
-          : await blobs.serveDownload({ key, exp: c.req.query('exp'), sig: c.req.query('sig') })
-      if (!body) return c.json(forbidden('Bad signature, or no such object'), 403)
-      return c.body(body as Uint8Array<ArrayBuffer>, 200, {
-        'content-type': 'application/octet-stream',
-        'cache-control': 'private, no-store',
-      })
+      const signed = downloadOf(c.req.raw, FS_DOWNLOAD_ROUTE)
+      const body = signed === null ? null : await blobs.serveDownload(signed)
+      if (!signed || !body) return c.json(forbidden('Bad signature, or no such object'), 403)
+      return c.body(body as Uint8Array<ArrayBuffer>, 200, downloadHeaders(signed, body.byteLength))
     })
   }
 

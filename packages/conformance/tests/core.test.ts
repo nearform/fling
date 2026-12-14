@@ -9,7 +9,12 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createApp } from '@fling/api/app'
-import type { Blobs, PresignPutOptions } from '@fling/api/blobs'
+import type {
+  Blobs,
+  PresignGetOptions,
+  PresignPutOptions,
+  PresignSizedPutOptions,
+} from '@fling/api/blobs'
 import { FsBlobs } from '@fling/api/blobs/fs'
 import { HostUploads } from '@fling/api/blobs/host-uploads'
 import { loadBaseConfig } from '@fling/api/config'
@@ -108,7 +113,8 @@ blobsConformance('HostUploads over FsBlobs', () => {
   const host = new HostUploads(store, { secret: 'u'.repeat(40), baseUrl: APP_ORIGIN })
   const blobs: Blobs = Object.assign(Object.create(store) as Blobs, {
     presignPut: (key: string, opts: PresignPutOptions) => host.presignPut(key, opts),
-    presignGet: (key: string, opts?: { expiresIn?: number }) => host.presignGet(key, opts),
+    presignSizedPut: (key: string, opts: PresignSizedPutOptions) => host.presignSizedPut(key, opts),
+    presignGet: (key: string, opts?: PresignGetOptions) => host.presignGet(key, opts),
   })
   return {
     blobs,

@@ -9,7 +9,14 @@ import {
   S3Client,
 } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
-import type { Blobs, PresignedPut, PresignPutOptions } from '@fling/api/blobs'
+import type {
+  BlobListPage,
+  Blobs,
+  PresignedPut,
+  PresignGetOptions,
+  PresignPutOptions,
+  PresignSizedPutOptions,
+} from '@fling/api/blobs'
 
 /**
  * S3Blobs: the Blobs port over any store that speaks the S3 API (AWS S3, DigitalOcean Spaces,
@@ -20,6 +27,9 @@ import type { Blobs, PresignedPut, PresignPutOptions } from '@fling/api/blobs'
  * as clients reach it. Where the host reaches the store at another address (MinIO on a private
  * network behind a public proxy), `presigner` is a client for the public address and signs every
  * URL; `client` does the rest.
+ *
+ * A sized PUT (a site file) signs Content-Length and Content-Type, which S3 and every
+ * S3-compatible store check against the request: another length or type fails the signature.
  */
 
 // WHEN_REQUIRED: otherwise the SDK signs a CRC32 of the (empty) presign body into the URL.
@@ -109,16 +119,44 @@ export class S3Blobs implements Blobs {
     }
   }
 
-  async presignGet(key: string, opts: { expiresIn?: number } = {}): Promise<string> {
-    return getSignedUrl(this.signer, new GetObjectCommand({ Bucket: this.bucket, Key: key }), {
-      expiresIn: opts.expiresIn ?? 900,
-    })
+  async presignSizedPut(key: string, opts: PresignSizedPutOptions): Promise<PresignedPut> {
+    const url = await getSignedUrl(
+      this.signer,
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        ContentType: opts.contentType,
+        ContentLength: opts.size,
+      }),
+      {
+        expiresIn: opts.expiresIn ?? 900,
+        signableHeaders: new Set(['content-type', 'content-length']),
+      }
+    )
+    return { url, headers: { 'content-type': opts.contentType } }
+  }
+
+  async presignGet(key: string, opts: PresignGetOptions = {}): Promise<string> {
+    return getSignedUrl(
+      this.signer,
+      new GetObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        ResponseContentDisposition: opts.contentDisposition,
+        ResponseContentType: opts.contentType,
+      }),
+      { expiresIn: opts.expiresIn ?? 900 }
+    )
   }
 
   async head(key: string) {
     try {
       const res = await this.client.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }))
-      return { size: res.ContentLength ?? 0 }
+      return {
+        size: res.ContentLength ?? 0,
+        ...(res.ContentType ? { contentType: res.ContentType } : {}),
+        ...(res.LastModified ? { updated: res.LastModified.toISOString() } : {}),
+      }
     } catch (err) {
       if (isNotFound(err)) return null
       throw err
@@ -187,6 +225,34 @@ export class S3Blobs implements Blobs {
 
   async delete(key: string) {
     await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }))
+  }
+
+  async list(
+    prefix: string,
+    opts: { cursor?: string; limit?: number } = {}
+  ): Promise<BlobListPage> {
+    const page = await this.client.send(
+      new ListObjectsV2Command({
+        Bucket: this.bucket,
+        Prefix: prefix,
+        MaxKeys: opts.limit ?? 1000,
+        ContinuationToken: opts.cursor,
+      })
+    )
+    const items = (page.Contents ?? []).flatMap(o =>
+      o.Key
+        ? [
+            {
+              key: o.Key,
+              size: o.Size ?? 0,
+              updated: (o.LastModified ?? new Date(0)).toISOString(),
+            },
+          ]
+        : []
+    )
+    return page.IsTruncated && page.NextContinuationToken
+      ? { items, cursor: page.NextContinuationToken }
+      : { items }
   }
 
   async deletePrefix(prefix: string) {

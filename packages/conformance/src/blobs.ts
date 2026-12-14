@@ -45,7 +45,7 @@ export function blobsConformance(
       expect(await blobs.head(`${p}a.txt`)).toBeNull()
       await blobs.put(`${p}a.txt`, bytes('hello'), { contentType: 'text/plain' })
       expect(text(await blobs.get(`${p}a.txt`))).toBe('hello')
-      expect(await blobs.head(`${p}a.txt`)).toEqual({ size: 5 })
+      expect(await blobs.head(`${p}a.txt`)).toMatchObject({ size: 5 })
     })
 
     it('round-trips binary bytes and overwrites in place', async () => {
@@ -55,7 +55,50 @@ export function blobsConformance(
       expect([...((await blobs.get(`${p}dir/sub/x.bin`)) ?? [])]).toEqual([...bin])
       await blobs.put(`${p}dir/sub/x.bin`, bytes('longer content'), { cacheControl: 'no-cache' })
       expect(text(await blobs.get(`${p}dir/sub/x.bin`))).toBe('longer content')
-      expect(await blobs.head(`${p}dir/sub/x.bin`)).toEqual({ size: 14 })
+      expect(await blobs.head(`${p}dir/sub/x.bin`)).toMatchObject({ size: 14 })
+    })
+
+    it('head gives when an object was written and, where the store keeps it, its type', async () => {
+      const { blobs, metadata, p } = await setup()
+      const before = Date.now() - 60_000
+      await blobs.put(`${p}t.csv`, bytes('a,b'), { contentType: 'text/csv' })
+      const head = await blobs.head(`${p}t.csv`)
+      expect(head).toMatchObject({ size: 3 })
+      if (head?.updated !== undefined) {
+        expect(new Date(head.updated).toISOString()).toBe(head.updated)
+        expect(Date.parse(head.updated)).toBeGreaterThan(before)
+      }
+      if (metadata) expect(head?.contentType).toBe('text/csv')
+    })
+
+    it('list pages through the objects under a prefix in key order, and nothing beside it', async () => {
+      const { blobs, p } = await setup()
+      const under = ['a.txt', 'b/c.txt', 'b/d/e.txt', 'f.txt', 'g.txt']
+      for (const [i, k] of under.entries()) await blobs.put(`${p}l/${k}`, bytes('x'.repeat(i + 1)))
+      await blobs.put(`${p}l-beside.txt`, bytes('no'))
+      await blobs.put(`${p}lx/a.txt`, bytes('no'))
+      const seen: { key: string; size: number; updated: string }[] = []
+      let cursor: string | undefined
+      let pages = 0
+      do {
+        const page = await blobs.list(`${p}l/`, { limit: 2, ...(cursor ? { cursor } : {}) })
+        expect(page.items.length).toBeLessThanOrEqual(2)
+        seen.push(...page.items)
+        cursor = page.cursor
+        pages++
+      } while (cursor && pages < 10)
+      expect(pages).toBeGreaterThanOrEqual(3)
+      expect(seen.map(i => i.key)).toEqual(under.map(k => `${p}l/${k}`))
+      expect(seen.map(i => i.size)).toEqual([1, 2, 3, 4, 5])
+      for (const i of seen) expect(new Date(i.updated).toISOString()).toBe(i.updated)
+      const all = await blobs.list(`${p}l`)
+      expect(all.items.map(i => i.key)).toEqual([
+        `${p}l-beside.txt`,
+        ...under.map(k => `${p}l/${k}`),
+        `${p}lx/a.txt`,
+      ])
+      expect(all.cursor).toBeUndefined()
+      expect(await blobs.list(`${p}nothing/`)).toEqual({ items: [] })
     })
 
     it('putJson and getJson round-trip; missing JSON is null', async () => {
@@ -108,7 +151,7 @@ export function blobsConformance(
       await blobs.put(`${p}v1/img/a b.png`, bin, meta)
       await blobs.copy(`${p}v1/img/a b.png`, `${p}v2/img/a b.png`)
       expect([...((await blobs.get(`${p}v2/img/a b.png`)) ?? [])]).toEqual([...bin])
-      expect(await blobs.head(`${p}v2/img/a b.png`)).toEqual({ size: bin.length })
+      expect(await blobs.head(`${p}v2/img/a b.png`)).toMatchObject({ size: bin.length })
       expect([...((await blobs.get(`${p}v1/img/a b.png`)) ?? [])]).toEqual([...bin])
       if (metadata) expect(await metadata(`${p}v2/img/a b.png`)).toMatchObject(meta)
     })
@@ -161,7 +204,7 @@ export function blobsConformance(
           })
           const res = await upload(signed.url, { method: 'PUT', headers: signed.headers, body })
           expect(res.ok).toBe(true)
-          expect(await blobs.head(`${p}up/index.html`)).toEqual({ size: body.length })
+          expect(await blobs.head(`${p}up/index.html`)).toMatchObject({ size: body.length })
           expect(text(await blobs.get(`${p}up/index.html`))).toBe(text(body))
         })
 
@@ -217,6 +260,64 @@ export function blobsConformance(
       })
     }
 
+    describe('size-bound presigned uploads', () => {
+      const file = bytes('{"a":1,"b":[true,false]}')
+      const sized = { size: file.length, contentType: 'application/json' }
+
+      it('accept one body of exactly the size and type signed, with the headers they return', async () => {
+        const { blobs, upload, p } = await setup()
+        const signed = await blobs.presignSizedPut(`${p}f/a.json`, sized)
+        expect(signed.headers['content-type']).toBe('application/json')
+        expect(Object.keys(signed.headers).map(h => h.toLowerCase())).not.toContain(
+          'content-length'
+        )
+        const res = await upload(signed.url, { method: 'PUT', headers: signed.headers, body: file })
+        expect(res.ok).toBe(true)
+        expect(await blobs.head(`${p}f/a.json`)).toMatchObject({ size: file.length })
+        expect(text(await blobs.get(`${p}f/a.json`))).toBe(text(file))
+      })
+
+      for (const [what, body] of [
+        ['a longer body', bytes('{"a":1,"b":[true,false],"c":"more"}')],
+        ['a shorter body', bytes('{"a":1}')],
+      ] as const) {
+        it(`refuse ${what}`, async () => {
+          const { blobs, upload, p } = await setup()
+          const signed = await blobs.presignSizedPut(`${p}f/a.json`, sized)
+          const res = await upload(signed.url, { method: 'PUT', headers: signed.headers, body })
+          expect(res.ok).toBe(false)
+          await res.arrayBuffer()
+          expect(await blobs.head(`${p}f/a.json`)).toBeNull()
+        })
+      }
+
+      it('refuse a different Content-Type than the one signed', async () => {
+        const { blobs, upload, p } = await setup()
+        const signed = await blobs.presignSizedPut(`${p}f/a.json`, sized)
+        const res = await upload(signed.url, {
+          method: 'PUT',
+          headers: { ...signed.headers, 'content-type': 'text/html' },
+          body: file,
+        })
+        expect(res.ok).toBe(false)
+        await res.arrayBuffer()
+        expect(await blobs.head(`${p}f/a.json`)).toBeNull()
+      })
+
+      it('are bound to their key', async () => {
+        const { blobs, upload, p } = await setup()
+        const signed = await blobs.presignSizedPut(`${p}f/a.json`, sized)
+        const res = await upload(signed.url.replace('/f/a.json', '/f/b.json'), {
+          method: 'PUT',
+          headers: signed.headers,
+          body: file,
+        })
+        expect(res.ok).toBe(false)
+        await res.arrayBuffer()
+        expect(await blobs.head(`${p}f/b.json`)).toBeNull()
+      })
+    })
+
     describe('presigned downloads', () => {
       const bin = new Uint8Array([0, 137, 80, 78, 71, 255, 10, 13])
 
@@ -226,6 +327,27 @@ export function blobsConformance(
         const res = await download(await blobs.presignGet(`${p}v1/img/a b.png`))
         expect(res.status).toBe(200)
         expect([...new Uint8Array(await res.arrayBuffer())]).toEqual([...bin])
+      })
+
+      it('serve the Content-Disposition and Content-Type they were signed with', async () => {
+        const { blobs, download, p } = await setup()
+        await blobs.put(`${p}v1/page.html`, bytes('<p>hi</p>'), { contentType: 'text/html' })
+        const disposition = 'attachment; filename="page.html"'
+        const res = await download(
+          await blobs.presignGet(`${p}v1/page.html`, {
+            contentDisposition: disposition,
+            contentType: 'text/plain',
+          })
+        )
+        expect(res.status).toBe(200)
+        expect(res.headers.get('content-disposition')).toBe(disposition)
+        expect(res.headers.get('content-type')).toMatch(/^text\/plain/)
+        expect(await res.text()).toBe('<p>hi</p>')
+        const inline = await download(
+          await blobs.presignGet(`${p}v1/page.html`, { contentDisposition: 'inline' })
+        )
+        expect(inline.headers.get('content-disposition')).toBe('inline')
+        await inline.arrayBuffer()
       })
 
       it('are bound to their key', async () => {

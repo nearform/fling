@@ -39,6 +39,7 @@ export function nodeBlobs(config: Config, env: S3Env, fsRoot: string): NodeBlobs
   const uploads = new HostUploads(s3FromEnv(env), {
     secret: config.secrets.sessionSecret,
     baseUrl: config.appOrigin,
+    sites: { sitesDomain: config.sitesDomain, siteScheme: config.siteScheme },
   })
   const blobs = s3FromEnv(env, { fallback: uploads })
   return blobs.uploadDigest === 'md5' ? { blobs, uploads } : { blobs }

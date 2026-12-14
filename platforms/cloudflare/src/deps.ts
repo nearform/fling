@@ -63,6 +63,7 @@ export function buildCloudflareDeps(
         ? new R2Blobs(env.BUCKET, {
             secret: config.secrets.sessionSecret,
             baseUrl: config.appOrigin,
+            sites: { sitesDomain: config.sitesDomain, siteScheme: config.siteScheme },
           })
         : undefined,
     routeTable:

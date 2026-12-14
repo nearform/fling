@@ -98,16 +98,18 @@ document; the collections' usage takes the change afterwards. A site keeps at mo
 flight), and reads never fail for it.
 
 **Collection** (site data's) — a named set of documents in a site's data, made by the first write
-to it; its item (`su#<siteId>`/`data#<collection>`) holds its usage and its indexes. Names are 1 to
+to it (`Collection` in the server helpers, `servers/site-data/store.ts`); its item (`su#<siteId>`/`data#<collection>`) holds its usage and its indexes. Names are 1 to
 128 characters with no `#`.
 
-**Document** — a JSON object of at most 64 KB in a collection, under an id the author chooses or
+**Document** — a JSON object of at most 64 KB in a collection (`SiteDocument`,
+`servers/site-data/store.ts`), under an id the author chooses or
 `id()` makes (sortable by time). Read with its `_rev` (new on every write: an update or delete with
 a `rev` fails with 409 `conflict` if somebody wrote in between) and `_updated`; field names starting
 with `_` are Fling's. It may expire (`expiresIn`).
 
 **Index** (site data's) — an ordered list of one to three of a collection's fields that a list can
-ask by: equality, then a range or prefix on the last field used, in the fields' value order
+ask by, declared in `fling.json`'s `indexes` (`SiteDataIndexesSchema`, `packages/shared/src/site-server.ts`)
+and kept to the live version's as it goes live (`reconcileLive`, `servers/data-work.ts`): equality, then a range or prefix on the last field used, in the fields' value order
 (`servers/site-data/encoding.ts`), each entry written with its document. A new one is `building`
 until its backfill, which waits out `INDEX_GRACE_MS` for writes that read the indexes before, has
 been through the collection (meanwhile a large collection's lists answer 409 `index_building`). A

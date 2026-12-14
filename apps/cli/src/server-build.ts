@@ -34,7 +34,9 @@ import {
   SERVER_HELPER_MODULE,
   type ServerConfig,
   ServerConfigSchema,
+  type SiteDataUse,
   scanBytesForSecrets,
+  siteDataUseOf,
   unbundledImports,
 } from '@fling/shared'
 import type { Plugin } from 'esbuild'
@@ -283,6 +285,8 @@ export interface ServerPlan {
   gzipped?: number
   /** build inputs left out of the manifest */
   buildInputs: string[]
+  /** whether the bundle imports the data helpers (`db`, `files`): the deploy says the data then */
+  data: SiteDataUse
 }
 
 /** A manifest for a folder that may have a server: build inputs out, its bundle in. */
@@ -342,6 +346,7 @@ export async function buildSiteManifest(
         configFile: source.configFile,
         size: bytes.byteLength,
         buildInputs,
+        data: siteDataUseOf(bytes.toString('utf8'), SERVER_HELPER_MODULE),
       },
       notes,
     }
@@ -368,6 +373,7 @@ export async function buildSiteManifest(
       size: bundle.size,
       gzipped: bundle.gzipped,
       buildInputs,
+      data: siteDataUseOf(content.toString('utf8'), SERVER_HELPER_MODULE),
     },
     notes,
   }

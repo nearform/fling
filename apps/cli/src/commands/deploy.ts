@@ -50,6 +50,7 @@ import {
   type AudienceInput,
   accessChangeHint,
   checkFormsConfig,
+  describeDataAfterDeploy,
   describeIndexChanges,
   describeSiteAccess,
   FORMS_FILE,
@@ -102,6 +103,7 @@ import {
   type SiteBuild,
   serverRequest,
 } from '../server-build.ts'
+import { getDataSummary } from '../site-data.ts'
 import { egressOf, serverErrorOf, serverLine, serversEnabled } from '../site-server.ts'
 import {
   accessLevelsEnabled,
@@ -475,8 +477,26 @@ async function deployPrepared(
       `--access only applies to a new site: ${result.name} keeps its access. Change it with \`${ctx.binName} access ${result.name}\`.`
     )
   }
+  // A server that keeps data: how much it holds now and its indexes' states (the owners' view).
+  const usesData =
+    server !== null &&
+    (server.data.db || server.data.files) &&
+    instance?.capabilities.siteData === true
+  const dataSummary = usesData
+    ? await getDataSummary(client, result.name).catch(() => null)
+    : undefined
+  const dataLines =
+    dataSummary === undefined
+      ? []
+      : describeDataAfterDeploy(dataSummary, `\`${ctx.binName} data ${result.name}\``)
   const serverNotes = server
-    ? [serverLine(level, instance, server.config), `logs: \`${ctx.binName} logs ${result.name}\``]
+    ? [
+        dataSummary
+          ? `${serverLine(level, instance, server.config)} · ${dataLines[0]}`
+          : serverLine(level, instance, server.config),
+        ...(dataSummary ? dataLines.slice(1) : dataLines),
+        `logs: \`${ctx.binName} logs ${result.name}\``,
+      ]
     : []
   const accessNotes = result.first
     ? [
@@ -532,6 +552,7 @@ async function deployPrepared(
             egress: egressOf(instance),
             buildInputs: server.buildInputs,
             logs: `${ctx.binName} logs ${result.name}`,
+            ...(dataSummary ? { data: dataSummary } : {}),
           },
         }
       : {}),

@@ -6,9 +6,11 @@ import {
   type FlingServerHelpers,
   type InstanceMetadata,
   SERVER_BUNDLE,
+  SERVER_DATA_TEMPLATE,
   SERVER_HELPER_MODULE,
   SERVER_TEMPLATE,
   SERVER_TEMPLATE_CONFIG,
+  siteDataUseOf,
   unbundledImports,
 } from '@fling/shared'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -556,6 +558,25 @@ describe('MCP wording', () => {
       SERVER_TEMPLATE_CONFIG
     )
     expect(unbundledImports(SERVER_TEMPLATE, SERVER_HELPER_MODULE)).toEqual([])
+  })
+
+  it('the data template publishes as it is, and its deploy says its data', () => {
+    expect(unbundledImports(SERVER_DATA_TEMPLATE, SERVER_HELPER_MODULE)).toEqual([])
+    expect(siteDataUseOf(SERVER_DATA_TEMPLATE, SERVER_HELPER_MODULE)).toEqual({
+      db: true,
+      files: true,
+    })
+    expect(siteDataUseOf(SERVER_TEMPLATE, SERVER_HELPER_MODULE)).toEqual({
+      db: false,
+      files: false,
+    })
+    // As esbuild leaves it, minified.
+    expect(
+      siteDataUseOf(
+        `import{viewer as v,db as d}from"${SERVER_HELPER_MODULE}";`,
+        SERVER_HELPER_MODULE
+      )
+    ).toEqual({ db: true, files: false })
   })
 })
 

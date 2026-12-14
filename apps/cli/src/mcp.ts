@@ -34,6 +34,7 @@ import {
   accessChangeHint,
   COMMENTS_NOTE,
   checkFormsConfig,
+  describeDataAfterDeploy,
   describeFormsSummary,
   describeIndexChanges,
   describePublishHints,
@@ -160,6 +161,7 @@ import {
 } from './pull.ts'
 import { createReadyWaiter, type ReadyWaiter } from './ready.ts'
 import { buildSiteManifest, findServer, serverRequest } from './server-build.ts'
+import { getDataSummary } from './site-data.ts'
 import { egressOf, serverErrorOf, serversEnabled } from './site-server.ts'
 import { commentsEnabled, notificationsEnabled, whoami } from './sites.ts'
 import { mcpUpdateNote, newerRelease } from './update-check.ts'
@@ -646,11 +648,25 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
             egress: egressOf(serversNow),
           })
         : ''
+    // A server that keeps data: how much it holds and its indexes' states.
+    const dataSummary =
+      siteServer &&
+      result.status !== 'unchanged' &&
+      (siteServer.data.db || siteServer.data.files) &&
+      instance?.capabilities.siteData === true
+        ? await getDataSummary(t.client, result.name).catch(() => null)
+        : undefined
+    const dataText =
+      dataSummary === undefined
+        ? ''
+        : describeDataAfterDeploy(dataSummary, `fling_data with name "${result.name}"`)
+            .map(l => `\n${l}`)
+            .join('')
     const notes = built.notes.map(n => `\n${n}`).join('')
     return {
       kind: 'deployed',
       summary:
-        `${head}${serverText}${describeIndexChanges(result.indexes)
+        `${head}${serverText}${dataText}${describeIndexChanges(result.indexes)
           .map(l => `\n${l}`)
           .join(
             ''
@@ -682,6 +698,7 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
                 ...(siteServer.config.health ? { health: siteServer.config.health } : {}),
                 egress: egressOf(serversNow),
                 buildInputs: siteServer.buildInputs,
+                ...(dataSummary ? { data: dataSummary } : {}),
               },
             }
           : {}),

@@ -1,16 +1,18 @@
 /**
  * The site page's tabs (`?tab=`): Access (who can open it, its owners and publishers), Versions
- * (and its Paths), Server (the site server, its secrets and logs) and Settings (archive, delete).
+ * (and its Paths), Server (the site server, its secrets and logs), Data (the site data and files
+ * its server keeps) and Settings (archive, delete).
  * A tab the viewer has nothing in is not offered, and a `?tab=` naming no offered tab shows the
  * first one: Access, or Versions when there is no Access tab.
  */
 
-export type SiteTab = 'access' | 'versions' | 'server' | 'settings'
+export type SiteTab = 'access' | 'versions' | 'server' | 'data' | 'settings'
 
 export const SITE_TAB_LABELS: Record<SiteTab, string> = {
   access: 'Access',
   versions: 'Versions',
   server: 'Server',
+  data: 'Data',
   settings: 'Settings',
 }
 
@@ -20,6 +22,8 @@ export interface SiteTabContents {
   access: boolean
   /** the Server, Secrets or Logs section */
   server: boolean
+  /** the site's data and files (`dataTabShown`, lib/site-data.ts) */
+  data: boolean
   /** the Danger zone */
   settings: boolean
 }
@@ -30,6 +34,7 @@ export function siteTabsFor(contents: SiteTabContents): SiteTab[] {
     ...(contents.access ? (['access'] as const) : []),
     'versions',
     ...(contents.server ? (['server'] as const) : []),
+    ...(contents.data ? (['data'] as const) : []),
     ...(contents.settings ? (['settings'] as const) : []),
   ]
 }

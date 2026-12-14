@@ -4,6 +4,7 @@
  * tabs and select them, Home and End go to the first and last. The panel is `SiteTabPanel`.
  */
 import {
+  CircleStackIcon,
   ClockIcon,
   Cog6ToothIcon,
   ExclamationTriangleIcon,
@@ -18,6 +19,7 @@ const TAB_ICONS: Record<SiteTab, ComponentType<{ className?: string }>> = {
   access: LockClosedIcon,
   versions: ClockIcon,
   server: ServerIcon,
+  data: CircleStackIcon,
   settings: Cog6ToothIcon,
 }
 

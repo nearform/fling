@@ -73,6 +73,14 @@ export const queryKeys = {
   secrets: (name: string) => ['site', name, 'secrets'] as const,
   serverLogs: (name: string) => ['site', name, 'logs'] as const,
   metrics: (name: string) => ['site', name, 'metrics'] as const,
+  // Everything of a site's data under one key, so a change refetches the summary and every page.
+  siteData: (name: string) => ['site', name, 'data'] as const,
+  siteDataDocuments: (name: string, collection: string, where: string, cursor: string) =>
+    ['site', name, 'data', 'collections', collection, where, cursor] as const,
+  siteFiles: (name: string, prefix: string, cursor: string) =>
+    ['site', name, 'data', 'files', prefix, cursor] as const,
+  siteFileKeys: (name: string, keys: readonly string[]) =>
+    ['site', name, 'data', 'file-keys', ...keys] as const,
   notifications: ['notifications'] as const,
   sentNotifications: ['notifications', 'sent'] as const,
 }
@@ -348,6 +356,88 @@ export function useSecretActions(name: string) {
   )
   const remove = useSiteMutation(name, (secret: string) => api.deleteSiteSecret(name, secret))
   return { set, remove }
+}
+
+/** A site's data and files: the summary the Data tab's Usage and Collections read. */
+export function useSiteData(name: string) {
+  return useQuery({
+    queryKey: queryKeys.siteData(name),
+    queryFn: () => api.siteData(name),
+    retry: false,
+  })
+}
+
+/** A page of a collection's documents, by id or `where` one field equals a value. */
+export function useSiteDataDocuments(
+  name: string,
+  collection: string,
+  q: { where?: [string, string]; limit: number; cursor?: string }
+) {
+  return useQuery({
+    queryKey: queryKeys.siteDataDocuments(
+      name,
+      collection,
+      q.where ? q.where.join('=') : '',
+      q.cursor ?? ''
+    ),
+    queryFn: () => api.siteDataDocuments(name, collection, q),
+    placeholderData: keepPreviousData,
+    retry: false,
+  })
+}
+
+/** A page of the site's files, by key, under `prefix`. */
+export function useSiteFiles(name: string, q: { prefix: string; limit: number; cursor?: string }) {
+  return useQuery({
+    queryKey: queryKeys.siteFiles(name, q.prefix, q.cursor ?? ''),
+    queryFn: () => api.siteFiles(name, q),
+    placeholderData: keepPreviousData,
+    retry: false,
+  })
+}
+
+/** Which of `keys` are the keys of files the site has (one look each, by prefix). */
+export function useSiteFileKeys(name: string, keys: readonly string[], enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.siteFileKeys(name, keys),
+    queryFn: async () => {
+      const found = await Promise.all(
+        keys.map(async key => {
+          const page = await api.siteFiles(name, { prefix: key, limit: 1 })
+          return page.items[0]?.key === key ? key : null
+        })
+      )
+      return new Set(found.filter((k): k is string => k !== null))
+    },
+    enabled: enabled && keys.length > 0,
+    retry: false,
+    staleTime: 60_000,
+  })
+}
+
+/** Delete a document or a file; the summary and every page refetch. */
+export function useSiteDataActions(name: string) {
+  const queryClient = useQueryClient()
+  const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.siteData(name) })
+  const onError = (error: unknown) => showToast(errorMessage(error), 'error')
+  const deleteDocument = useMutation({
+    mutationFn: ({ collection, id }: { collection: string; id: string }) =>
+      api.deleteSiteDataDocument(name, collection, id),
+    onSuccess: () => {
+      refresh()
+      showToast('Document deleted')
+    },
+    onError,
+  })
+  const deleteFile = useMutation({
+    mutationFn: (key: string) => api.deleteSiteFile(name, key),
+    onSuccess: () => {
+      refresh()
+      showToast('File deleted')
+    },
+    onError,
+  })
+  return { deleteDocument, deleteFile, refresh }
 }
 
 /** A site's metrics (the `metrics` capability), for its owners, publishers and admins. */

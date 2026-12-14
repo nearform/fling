@@ -67,9 +67,10 @@ run "without_servers" {
       length(aws_ssm_parameter.site_secrets_key) == 0 &&
       length(aws_ssm_parameter.sites_distribution_arn) == 0 &&
       length(aws_vpc.servers) == 0 &&
-      length(aws_lambdacore_network_connector.servers) == 0
+      length(aws_lambdacore_network_connector.servers) == 0 &&
+      length(aws_s3_bucket_cors_configuration.sites) == 0
     )
-    error_message = "Without servers, servers.tf must create nothing."
+    error_message = "Without servers, servers.tf must create nothing, and the sites bucket has no CORS rule."
   }
 
   assert {
@@ -136,6 +137,11 @@ run "with_servers_fenced" {
   }
 
   assert {
+    condition     = length(aws_s3_bucket_cors_configuration.sites) == 0
+    error_message = "With egress none site files are off, so the sites bucket has no CORS rule."
+  }
+
+  assert {
     condition = alltrue([
       for k in ["SERVER_FUNCTION_PREFIX", "SERVER_INSTANCE", "SERVER_ROLE_ARN", "SERVER_ZIP_BUCKET", "SERVER_NETWORK_CONNECTOR_ARN"] :
       contains(keys(local.environment), k)
@@ -194,5 +200,14 @@ run "with_servers_open" {
   assert {
     condition     = !contains(keys(local.environment), "SERVER_NETWORK_CONNECTOR_ARN") && local.environment.SERVERS_EGRESS == "open"
     error_message = "With egress open the function names no connector."
+  }
+
+  assert {
+    condition = (
+      length(aws_s3_bucket_cors_configuration.sites) == 1 &&
+      one(aws_s3_bucket_cors_configuration.sites[0].cors_rule).allowed_origins == toset(["https://*.fling.example.test"]) &&
+      one(aws_s3_bucket_cors_configuration.sites[0].cors_rule).allowed_methods == toset(["GET", "HEAD", "PUT"])
+    )
+    error_message = "With egress open, a site's page may PUT, GET and HEAD site files in the sites bucket."
   }
 }

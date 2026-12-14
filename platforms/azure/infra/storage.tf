@@ -2,8 +2,11 @@
 #
 # - Private: no anonymous access, and no account keys (shared_access_key_enabled = false). The app
 #   reaches it with its managed identity (iam.tf), and signs downloads with user delegation SAS.
-# - Uploads go through the app's own upload route, never a SAS PUT (a SAS can't bind a body), so the
-#   account needs no CORS.
+# - Uploads go through the app's own upload route, never a SAS PUT (a SAS can't bind a body or a
+#   size); that route answers CORS for the sites' origins itself. Site files (the API's
+#   servers/site-files.ts) are downloaded by a site's page from a read SAS, so the blob service
+#   answers CORS for https://*.<sites_domain>, GET and HEAD only: a SAS is the authority, and CORS
+#   only lets the page read the answer.
 # - Chunked MCP uploads stage under uploads/ and are deleted on finish; the lifecycle rule removes
 #   any left behind after a day.
 
@@ -22,6 +25,16 @@ resource "azurerm_storage_account" "this" {
   allow_nested_items_to_be_public = false
   shared_access_key_enabled       = false
   default_to_oauth_authentication = true
+
+  blob_properties {
+    cors_rule {
+      allowed_origins    = ["https://*.${local.sites_domain}"]
+      allowed_methods    = ["GET", "HEAD"]
+      allowed_headers    = ["content-type"]
+      exposed_headers    = ["content-length", "content-type", "content-disposition"]
+      max_age_in_seconds = 3600
+    }
+  }
 
   tags = local.tags
 }

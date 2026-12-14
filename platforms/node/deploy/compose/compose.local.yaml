@@ -18,6 +18,10 @@ services:
       MAIL_FROM: fling@mail.${FLING_SITES_DOMAIN}
       INVITES: 'on'
 
+  minio:
+    environment:
+      MINIO_API_CORS_ALLOW_ORIGIN: http://*.${FLING_SITES_DOMAIN}:${FLING_LOCAL_PORT:-47380}
+
   caddy:
     build: !reset null
     image: caddy:2.10

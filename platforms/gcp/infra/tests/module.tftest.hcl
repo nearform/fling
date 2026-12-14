@@ -56,6 +56,11 @@ run "defaults" {
   }
 
   assert {
+    condition     = tolist(one(google_storage_bucket.sites.cors).method) == tolist(["GET", "HEAD", "PUT"])
+    error_message = "A site's page may PUT, GET and HEAD site files in the sites bucket."
+  }
+
+  assert {
     condition = alltrue([
       for k, v in {
         APP_ORIGIN   = "https://fling.example.test"

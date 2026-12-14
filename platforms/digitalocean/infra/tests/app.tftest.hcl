@@ -153,6 +153,11 @@ run "environment" {
     condition     = digitalocean_spaces_bucket.sites.acl == "private"
     error_message = "the bucket is private"
   }
+
+  assert {
+    condition     = one(digitalocean_spaces_bucket_cors_configuration.sites.cors_rule).allowed_methods == toset(["GET", "HEAD", "PUT"])
+    error_message = "a site's page may PUT, GET and HEAD site files in the bucket"
+  }
 }
 
 run "site_servers_stay_off" {

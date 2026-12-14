@@ -96,6 +96,11 @@ run "defaults" {
   }
 
   assert {
+    condition     = one(one(azurerm_storage_account.this.blob_properties).cors_rule).allowed_origins == tolist(["https://*.${var.hostname}"])
+    error_message = "A site's page may read site files from the blob service (downloads; uploads go through the app)."
+  }
+
+  assert {
     condition     = length(azurerm_communication_service.this) == 0 && length(azurerm_email_communication_service.this) == 0 && length(azurerm_role_assignment.app_mail) == 0
     error_message = "Without mail, mail.tf creates nothing."
   }

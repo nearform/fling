@@ -168,13 +168,16 @@ export function siteDataConformance(name: string, factory: () => Table | Promise
 
     it('a document past its expiry reads as gone, and its size leaves the usage', async () => {
       const past = new Date(Date.now() - 2 * 3600 * 1000)
-      const data = await site({ now: () => past })
+      const table = await factory()
+      const siteId = newSiteId()
+      const data = await site({ table, siteId, now: () => past })
       const sessions = data.collection('sessions')
       await sessions.put('old', { user: 'a' }, { expiresIn: 3600 })
       expect(await sessions.get('old')).toBeNull()
       expect((await sessions.list()).items).toEqual([])
       expect((await data.usage()).bytes).toBeGreaterThan(0)
-      expect(await data.sweepExpired()).toEqual({ done: true })
+      // The sweep goes by the time now, as the Table's expiry does.
+      expect(await (await site({ table, siteId })).sweepExpired()).toEqual({ done: true })
       expect((await data.usage()).bytes).toBe(0)
       // A new document under the id of an expired one counts once.
       await sessions.put('old', { user: 'a' }, { expiresIn: 3600 })
@@ -444,6 +447,54 @@ export function siteDataConformance(name: string, factory: () => Table | Promise
         const left = (await table.query(pk)).items.map(i => i.sk)
         expect(left.filter(sk => stale.includes(sk))).toEqual([])
       })
+    })
+
+    it("maintains a site's data within a budget, resuming where it stopped", async () => {
+      const table = await factory()
+      const siteId = newSiteId()
+      const queued: string[] = []
+      const data = await site({
+        table,
+        siteId,
+        onWork: async (_at, why) => {
+          queued.push(why)
+        },
+      })
+      for (let i = 0; i < 12; i++) await data.collection('t').put(`d${i}`, { k: i % 3 })
+      await data.collection('s').put('gone', { a: 1 }, { expiresIn: 1 })
+      await data.collection('s').put('kept', { a: 2 }, { expiresIn: 3600 })
+      await data.declareIndex('t', ['k'])
+      expect(queued).toEqual(['expiry', 'expiry', 'index'])
+      await new Promise(r => setTimeout(r, 1100))
+      let runs = 0
+      let outcome = await data.maintain({ limit: 5 })
+      while (!outcome.done) {
+        expect(++runs).toBeLessThan(20)
+        outcome = await data.maintain({ limit: 5 })
+      }
+      expect(runs).toBeGreaterThan(0)
+      expect(await data.indexes('t')).toEqual([{ fields: ['k'], state: 'ready' }])
+      expect(ids((await data.list('t', { where: { k: 1 } })).items)).toEqual([
+        'd1',
+        'd10',
+        'd4',
+        'd7',
+      ])
+      const s = (await data.usage()).collections.find(c => c.name === 's')
+      expect(s).toMatchObject({ docs: 1, bytes: JSON.stringify({ a: 2 }).length })
+      // What is left is the kept document's expiry.
+      expect(Date.parse(outcome.next as string)).toBeGreaterThan(Date.now() + 3000 * 1000)
+
+      await data.dropIndex('t', ['k'])
+      const purged = []
+      do {
+        outcome = await data.maintain({ limit: 4 })
+        purged.push(...outcome.purged)
+      } while (!outcome.done)
+      expect(purged).toEqual([{ collection: 't', fields: ['k'] }])
+      expect(await data.indexes('t')).toEqual([])
+      // Nothing in flight: no progress kept.
+      expect(await table.get(`su#${siteId}`, 'work')).toBeNull()
     })
 
     it("deletes all of a site's data a batch at a time", async () => {

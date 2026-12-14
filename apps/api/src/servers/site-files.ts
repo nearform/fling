@@ -39,6 +39,7 @@ import { isStorableText } from '@fling/shared'
 import { type Blobs, UPLOAD_URL_TTL_SECONDS } from '../blobs/types.ts'
 import { ApiError, badRequest } from '../lib/errors.ts'
 import { newId } from '../lib/ids.ts'
+import { queueSiteWork } from '../maintenance.ts'
 import type { SiteRecord } from '../store/types.ts'
 import {
   ConditionFailed,
@@ -124,6 +125,8 @@ export interface SiteFilesUsage {
 /** A resumable step of work: `done`, or call again. */
 export interface FilesStep {
   done: boolean
+  /** when the next upload falls due to settle, if one is waiting */
+  next?: string
 }
 
 export interface SiteFilesOptions {
@@ -133,6 +136,8 @@ export interface SiteFilesOptions {
   /** the largest one file may be (`SITE_FILE_BYTES`, or an admin's raise) */
   fileBytes: number
   now?: () => Date
+  /** Told that an upload link's reservation falls due to settle at `at` (the maintenance tick). */
+  onWork?: (at: Date) => Promise<void>
 }
 
 interface FileItem extends TableItem {
@@ -260,6 +265,7 @@ export class SiteFiles {
       type,
     } satisfies PendingItem)
     await this.addUsage(size, 0)
+    await this.opts.onWork?.(settleAt)
     const signed = await this.blobs.presignSizedPut(this.objectKey(key), {
       size,
       contentType: type,
@@ -389,7 +395,7 @@ export class SiteFiles {
     const page = await this.table.query(this.usagePk, { skPrefix: 'fp#', limit })
     for (const item of page.items as PendingItem[]) {
       const at = item.sk.slice('fp#'.length, item.sk.lastIndexOf('#'))
-      if (at > now) return { done: true }
+      if (at > now) return { done: true, next: at }
       await this.reconcile(item.key, { release: item })
     }
     return { done: !page.cursor }
@@ -536,17 +542,21 @@ export function fileQuotaOf(deps: Pick<Deps, 'config'>, site: Pick<SiteRecord, '
   return site.server?.fileBytes ?? deps.config.servers.fileBytes
 }
 
-/** A site's files in `blobs`, counted in `table`, with the site's quotas and the instance's clock. */
+/**
+ * A site's files in `blobs`, counted in `table`, with the site's quotas and the instance's clock,
+ * its maintenance queued for each upload's settling (servers/data-work.ts).
+ */
 export function siteFilesOf(
-  deps: Pick<Deps, 'config' | 'clock'>,
+  deps: Deps,
   table: Table,
   blobs: Blobs,
-  site: Pick<SiteRecord, 'id' | 'server'>
+  site: Pick<SiteRecord, 'id' | 'name' | 'server'>
 ): SiteFiles {
   return new SiteFiles(table, blobs, {
     siteId: site.id,
     quotaBytes: filesQuotaOf(deps, site),
     fileBytes: fileQuotaOf(deps, site),
     now: () => deps.clock.now(),
+    onWork: at => queueSiteWork(deps, site, at, { round: true }),
   })
 }

@@ -33,6 +33,7 @@
  */
 import {
   type ManifestFile,
+  normaliseIndexes,
   SERVER_BUNDLE,
   SERVER_BUNDLE_MAX_BYTES,
   SERVER_HELPER_MODULE,
@@ -180,9 +181,25 @@ export async function admitServer(
     const already = site?.visibility === 'public' && (await liveServer(deps, site))
     if (!already) throw conflict(publicServerMessage(opts.name), 'public_server')
   }
+  return markOf(opts.server)
+}
+
+/** A version's server mark from its `fling.json`: the secrets once each, the indexes normalised. */
+export function markOf(config: ServerConfig | undefined): ServerMark {
+  const indexes = normaliseIndexes(config?.indexes)
   return {
-    secrets: [...new Set(opts.server?.secrets ?? [])],
-    ...(opts.server?.health ? { health: opts.server.health } : {}),
+    secrets: [...new Set(config?.secrets ?? [])],
+    ...(config?.health ? { health: config.health } : {}),
+    ...(Object.keys(indexes).length ? { indexes } : {}),
+  }
+}
+
+/** The `fling.json` a server mark says (a pull's, a publish on a base's). */
+export function configOf(mark: ServerMark): ServerConfig {
+  return {
+    secrets: mark.secrets,
+    ...(mark.health ? { health: mark.health } : {}),
+    ...(mark.indexes ? { indexes: mark.indexes } : {}),
   }
 }
 

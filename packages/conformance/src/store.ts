@@ -1923,7 +1923,7 @@ export function storeConformance(name: string, factory: () => Store | Promise<St
       it('queues: the due ones oldest first, one per site and time, each deleted once', async () => {
         const store = await factory()
         const d = (dueAt: string, siteId = uid()) => ({ siteId, name: `m-${siteId}`, dueAt })
-        const later = d('2001-01-02T00:00:00.000Z')
+        const later = { ...d('2001-01-02T00:00:00.000Z'), purge: true as const }
         const first = d('2001-01-01T00:00:00.000Z')
         const notYet = d('2999-01-01T00:00:00.000Z')
         for (const x of [later, first, notYet, first]) await store.queueMaintenance(x)

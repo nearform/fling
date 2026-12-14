@@ -84,6 +84,33 @@ describe('fling_publish with a site server', () => {
     expect(both.isError).toBe(true)
   })
 
+  it("declares `siteServer`'s indexes as the version goes live, and says so", async () => {
+    env.deps.serverData = { table: env.table }
+    const r = await callTool(env, bearer, 'fling_publish', {
+      name: 'tz-idx',
+      access: 'members',
+      files: [page, bundle()],
+      siteServer: { indexes: { posts: ['owner', ['state', 'createdAt']] } },
+    })
+    expect(r.isError).toBeFalsy()
+    expect(r.content[0]?.text).toContain(
+      'Site data indexes added: posts (owner), posts (state, createdAt)'
+    )
+    expect(r.structuredContent?.indexes).toMatchObject({
+      added: [
+        { collection: 'posts', fields: ['owner'] },
+        { collection: 'posts', fields: ['state', 'createdAt'] },
+      ],
+    })
+    const bad = await callTool(env, bearer, 'fling_publish', {
+      name: 'tz-idx',
+      files: [page, bundle()],
+      siteServer: { indexes: { posts: [['a', 'b', 'c', 'd']] } },
+    })
+    expect(bad.isError).toBe(true)
+    expect(bad.content[0]?.text).toContain('siteServer.indexes')
+  })
+
   it('server_not_bundled points at fling_server_template', async () => {
     const r = await callTool(env, bearer, 'fling_publish', {
       name: 'hono-site',

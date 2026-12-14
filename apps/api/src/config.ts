@@ -247,6 +247,11 @@ const envSchema = z.object({
       .min(0)
       .default(25 * 1024 * 1024)
   ),
+  // Local runs and tests only (production ignores it): how long a site data index's grace lasts.
+  SITE_DATA_INDEX_GRACE_SECONDS: z.preprocess(
+    blank,
+    z.coerce.number().int().min(0).max(3600).optional()
+  ),
 })
 
 export type EnvKey = keyof typeof envSchema.shape
@@ -310,6 +315,7 @@ export const SETTING_GROUP: Record<EnvKey, SettingGroup> = {
   SITE_DATA_BYTES: 'features',
   SITE_FILES_BYTES: 'features',
   SITE_FILE_BYTES: 'features',
+  SITE_DATA_INDEX_GRACE_SECONDS: 'features',
   MAIL_DRIVER: 'mail',
   MAIL_FROM: 'mail',
   MAIL_FROM_NAME: 'mail',
@@ -598,6 +604,12 @@ export interface ServersConfig {
    * (`SiteRecord.server.fileBytes`)
    */
   fileBytes: number
+  /**
+   * how long after a site data index is declared or dropped its backfill or purge waits
+   * (`SITE_DATA_INDEX_GRACE_SECONDS`, local runs and tests only, so the e2e needn't wait); absent,
+   * INDEX_GRACE_MS (servers/site-data)
+   */
+  indexGraceMs?: number
 }
 
 /** `SERVERS` as config holds it. */
@@ -851,6 +863,9 @@ export function loadBaseConfig(env: Record<string, string | undefined> = process
       dataBytes: e.SITE_DATA_BYTES,
       filesBytes: e.SITE_FILES_BYTES,
       fileBytes: e.SITE_FILE_BYTES,
+      ...(e.SITE_DATA_INDEX_GRACE_SECONDS !== undefined && !production
+        ? { indexGraceMs: e.SITE_DATA_INDEX_GRACE_SECONDS * 1000 }
+        : {}),
     },
     settings: [],
   }

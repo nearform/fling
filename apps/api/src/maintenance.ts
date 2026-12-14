@@ -51,6 +51,11 @@
  * Rendered home pages (paths.ts `refreshHome`): each one a site replaced (`homeOld`) is deleted
  * GRACE_MS after it was replaced and taken off the list (`sweepHomes`).
  *
+ * Site data and site files (servers/data-work.ts): each site with a server maintained has its
+ * indexes backfilled or purged, its expired documents' sizes swept and its uploads settled, a
+ * bounded batch a visit, queued again while work is left. A purge entry (`MaintenanceDueRecord`
+ * `purge`) is no site to maintain: it deletes a purged site's data and files, a batch a run.
+ *
  * The revocation list (revocations.ts): due entries are taken off first, so a run that stops at its
  * deadline among the sites has still swept them; one that fails is logged and the rest runs. Every
  * instance has this tick, mail or not.
@@ -68,9 +73,10 @@ import { formsKey, manifestKey, stagedPrefix, UPLOAD_URL_TTL_SECONDS } from './b
 import { ApiError } from './lib/errors.ts'
 import { sweepRevocations } from './revocations.ts'
 import { rewriteRoutes } from './route-format.ts'
+import { maintainSiteData, purgeSiteData } from './servers/data-work.ts'
 import { serverSite, serverVersion } from './servers/index.ts'
 import { writeSite } from './sites.ts'
-import type { SiteRecord, SiteRef, VersionRecord } from './store/types.ts'
+import type { MaintenanceDueRecord, SiteRecord, SiteRef, VersionRecord } from './store/types.ts'
 import { ConditionFailed } from './table/types.ts'
 import { type Target, targetsOf } from './target.ts'
 import type { Deps } from './types.ts'
@@ -112,6 +118,8 @@ export interface MaintainResult {
   routes: number
   /** sites view counting was rolled out to (views.ts `rolloutViewCounting`) */
   viewCounting: number
+  /** purged sites whose site data and site files are all deleted now */
+  purgedData: number
   /** what the archive policy did (archive-policy.ts), or in dry run would have done now */
   policy: PolicyCounts
   /** stopped at the deadline with work left (queued, or the sweep's lap unfinished) */
@@ -134,6 +142,7 @@ export async function maintain(
     revocations: 0,
     routes: 0,
     viewCounting: 0,
+    purgedData: 0,
     policy: emptyPolicyCounts(),
     partial: false,
   }
@@ -213,6 +222,10 @@ async function drainQueue(
     if (!due.length) return true
     for (const entry of due) {
       if (deadline !== undefined && Date.now() > deadline) return false
+      if (entry.purge) {
+        await purgeQueued(deps, entry, done, result)
+        continue
+      }
       if (!done.has(entry.siteId)) {
         done.add(entry.siteId)
         const site = await deps.store.findSite(entry.name)
@@ -224,6 +237,47 @@ async function drainQueue(
       await deps.store.deleteMaintenance(entry)
     }
   }
+}
+
+/**
+ * A purged site's site data and site files, a batch of them, queued again until none are left.
+ * One that fails is logged and tried again after GRACE_MS.
+ */
+async function purgeQueued(
+  deps: Deps,
+  entry: MaintenanceDueRecord,
+  done: Set<string>,
+  result: MaintainResult
+) {
+  const key = `purge:${entry.siteId}`
+  if (!done.has(key)) {
+    done.add(key)
+    let again: number | undefined
+    try {
+      again = await purgeSiteData(deps, entry.siteId)
+      if (again === undefined) result.purgedData++
+    } catch (err) {
+      console.warn(
+        JSON.stringify({
+          level: 'warn',
+          msg: 'site data purge failed',
+          siteId: entry.siteId,
+          err: String(err),
+        })
+      )
+      again = deps.clock.now().getTime() + GRACE_MS
+    }
+    if (again !== undefined) {
+      // Written before this entry goes, so the work is never left unqueued.
+      await deps.store.queueMaintenance({
+        siteId: entry.siteId,
+        name: entry.name,
+        dueAt: new Date(again).toISOString(),
+        purge: true,
+      })
+    }
+  }
+  await deps.store.deleteMaintenance(entry)
 }
 
 /**
@@ -338,6 +392,7 @@ async function maintainSite(
       next = earliest(next, await maintainTarget(deps, target, result))
     }
     next = earliest(next, await sweepHomes(deps, site, result))
+    next = earliest(next, await maintainSiteData(deps, site))
     if (policy) {
       const due = await policySite(deps, policy, site, result.policy)
       if (due === 'gone') {
@@ -439,6 +494,34 @@ export async function queueMaintenance(
       })
     )
   }
+}
+
+/** The due times each process queued a site for lately, so writes due in one slot queue it once. */
+const queuedWork = new WeakMap<object, Set<string>>()
+
+/**
+ * Queue maintenance for site data's or site files' work due at `at` (servers/data-work.ts): at
+ * that time, or with `round`, at the end of the MAINTAIN_EVERY_MS slot it falls in, so a stream
+ * of expiring writes queues a site once a slot. Never throws.
+ */
+export async function queueSiteWork(
+  deps: Deps,
+  site: { id: string; name: string },
+  at: Date,
+  opts: { round?: boolean } = {}
+): Promise<void> {
+  let due = at.getTime()
+  if (opts.round) due = Math.ceil(due / MAINTAIN_EVERY_MS) * MAINTAIN_EVERY_MS
+  let queued = queuedWork.get(deps.store)
+  if (!queued) {
+    queued = new Set()
+    queuedWork.set(deps.store, queued)
+  }
+  const key = `${site.id}@${due}`
+  if (queued.has(key)) return
+  if (queued.size >= 10_000) queued.clear()
+  queued.add(key)
+  await queueMaintenance(deps, site, due)
 }
 
 /**

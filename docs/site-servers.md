@@ -22,6 +22,7 @@ This page is for developers and for agents. The design record is
 - [Secrets: fling secrets](#secrets-fling-secrets)
 - [Publish: fling deploy](#publish-fling-deploy)
 - [Logs: fling logs](#logs-fling-logs)
+- [Site data and site files](#site-data-and-site-files)
 - [From an agent](#from-an-agent)
 - [Access, the viewer and caching](#access-the-viewer-and-caching)
 - [Examples](#examples)
@@ -39,8 +40,12 @@ safely:
   only ever sees the answer.
 - **Answer differently for each person.** The server knows who is signed in.
 
-Don't use one for a database-backed app, background jobs or anything that needs to remember state
-between requests: there is no storage yet, and the server can be stopped and started at any time.
+- **Remember things.** Where your Fling has [site data](#site-data-and-site-files), the server
+  keeps documents and files for the site: a poll, a sign-up list, a photo board.
+
+Don't use one for background jobs or anything that must keep running between requests: the server
+can be stopped and started at any time. Site data is a document store, not SQL: for joins or
+ad-hoc queries, bring a hosted database over a secret.
 For collecting structured answers from reviewers, use a form (`fling.forms.json`) instead; it
 needs no server.
 
@@ -50,7 +55,7 @@ Site servers are an instance setting, off unless the operator turns them on. You
 what it allows at `/.well-known/fling`:
 
 ```sh
-curl -s https://<your Fling>/.well-known/fling | jq '.capabilities | {servers, serversEgress}'
+curl -s https://<your Fling>/.well-known/fling | jq '.capabilities | {servers, serversEgress, siteData}'
 ```
 
 - `servers`: whether you may publish a server. The operator chooses who: nobody (`SERVERS=off`,
@@ -60,6 +65,8 @@ curl -s https://<your Fling>/.well-known/fling | jq '.capabilities | {servers, s
   `SERVERS_EGRESS=none`, the default) means no outbound network at all: `fetch` to another host
   throws. `true` (`SERVERS_EGRESS=open`) means the public internet. An LLM proxy or a Slack webhook
   needs it.
+- `siteData`, `siteFiles` and `siteRealtime`: whether a server may keep documents and files, and
+  pages hear them change ([Site data and site files](#site-data-and-site-files)).
 
 You also need the CLI, version 0.13 or later:
 
@@ -80,11 +87,11 @@ Write the server in either style; both are first-class:
 | Fetch handlers (Hono, itty-router, plain) | Native addons (`.node` files) |
 | `node:http` servers; Express where the platform's Node compatibility allows | `child_process`, writing to disk |
 | `node:crypto`, `Buffer`, streams, `fetch` | WebSockets |
-| Pure-JavaScript npm packages, bundled in | Keeping state in memory between requests: the server can stop at any time |
+| Pure-JavaScript npm packages, bundled in | Keeping state in memory between requests: the server can stop at any time (keep it in [site data](#site-data-and-site-files)) |
 | Secrets as `process.env.NAME`, `env.NAME` or `secret('NAME')` | Calling other hosts when the instance's `serversEgress` is false |
 | Timers and I/O inside a request | On Cloudflare, timers or I/O at the module's top level, while it loads: the start fails. Start them in the first request instead |
 | Time from `Date.now()` across I/O | On Cloudflare, `Date.now()` stands still during a request except across I/O, so a busy loop timed by it never ends (and is stopped at the CPU limit, 502 `server_cpu_limit`) |
-| | A secret named `AWS_*`, `LAMBDA_*`, `FLING_*`, `_X_AMZN*`, `PORT`, `HOST`, `PATH`, `TZ`, `LANG`, `_HANDLER` or `FILES` (Fling's and the platforms'): refused with 400 `invalid_secret_name` everywhere |
+| | A secret named `AWS_*`, `LAMBDA_*`, `FLING_*`, `_X_AMZN*`, `PORT`, `HOST`, `PATH`, `TZ`, `LANG`, `_HANDLER`, `FILES` or `DATA` (Fling's and the platforms'): refused with 400 `invalid_secret_name` everywhere |
 
 Limits, per site. Admins can raise them for one site; authors can't.
 
@@ -154,6 +161,7 @@ gitignored files never are.
 | `server` | The entry to bundle. Optional when it is `server.ts` or `server.js` at the top of the folder |
 | `secrets` | The site secrets this version needs. A publish (or rollback) with any of them unset is refused, and `fling dev` passes only these from `.env` |
 | `health` | A path under `/api/` that must answer 2xx before the version goes live. Optional |
+| `indexes` | The site data indexes the server lists by, per collection: `{"posts": ["state", ["author", "state"]]}` ([Lists and fling.json indexes](#lists-and-flingjson-indexes)). Optional |
 
 Without `health`, Fling's start probe calls `GET /api/` and accepts any HTTP answer, a 404
 included: it only proves the server starts. With it, your server can check what Fling can't, such
@@ -177,6 +185,9 @@ viewer(request)               // { id, email, guest } or null; a Request or a No
 await file('data/rates.json') // a Response: this version's published file
 secret('OPENAI_KEY')          // the site secret; throws a clear error when it isn't set
 ```
+
+Where your Fling has site data, the same import gives `db` and `files`
+([Site data and site files](#site-data-and-site-files)); those need the helper.
 
 You don't need the helper. The viewer is the `x-fling-viewer` request header (JSON), and secrets
 are `process.env.NAME`; the [Node example](#b-the-same-apime-as-a-plain-nodehttp-server) uses
@@ -204,6 +215,8 @@ the server beside it, bundled with deploy's settings and rebuilt when you save:
 - **`--as <email>`** makes requests arrive as that signed-in viewer, with a viewer id made as
   production makes one, and `--guest` as a guest. Without `--as` the viewer is null, as on a
   public site.
+- **Site data and files are kept in `.fling/`** in the folder, never published; `--reset-data`
+  empties them first ([In fling dev](#in-fling-dev)).
 - Every request line and everything the server prints appear in the terminal, as `fling logs`
   prints them. A bundle that fails to build keeps the last one running.
 
@@ -374,6 +387,218 @@ and different on every other site, so nobody can join two sites' logs. An admin 
 to a person when there's a reason, by clicking it in the site page's Logs section, and that
 lookup is audited (`viewer.resolved`).
 
+## Site data and site files
+
+A server forgets everything between requests, so Fling keeps its state for it: **site data**, a
+document store, and **site files**, objects beside the site that browsers upload and download
+through short-lived links. A page can also **watch** the data and hear when it changes. All three
+belong to the site, not to a version: a rollback changes the code and leaves the data, pull and
+publish never carry it, and renaming the site keeps it. The design record is
+[docs/design/site-data.md](design/site-data.md).
+
+### Where they are on
+
+Your Fling says what it offers at `/.well-known/fling`:
+
+```sh
+curl -s https://<your Fling>/.well-known/fling | jq '.capabilities | {siteData, siteFiles, siteRealtime}'
+```
+
+- `siteData` and `siteFiles`: on wherever site servers are and the platform gives them a way to
+  reach Fling. On Cloudflare that is always. On AWS it needs `SERVERS_EGRESS=open`: with egress
+  `none` the servers' network reaches nothing, Fling included, so both are off.
+- `siteRealtime`: on with site data where the instance has live rooms, which today means comments
+  are on, `LIVE` isn't off and the platform gives a live socket URL.
+
+Where they're off, `db` and `files` throw a `FlingDataError` (503 `site_data_unavailable`), and a
+watch answers 403 `realtime_off`. A server can catch it and carry on without.
+
+### db: collections of JSON documents
+
+```ts
+import { db, FlingDataError } from '@nearform/fling/server'
+
+const todos = db.collection('todos')
+const id = await db.id()                           // sortable by time: newest last
+await todos.create(id, { title, done: false, owner: me.id })  // 409 conflict if the id is taken
+await todos.put(id, doc)                           // create or replace
+await todos.get(id)                                // { id, ...doc, _rev, _updated } or null
+await todos.update(id, { done: true, votes: { inc: 1 } })   // merge; undefined removes a field
+await todos.update(id, patch, { rev })             // only if nobody wrote it since you read rev
+await todos.delete(id)                             // true if there was one
+await todos.list({ where: { owner: me.id }, order: 'desc', limit: 20, cursor })
+await db.batch([                                   // all or nothing, at most 25 items
+  { put: ['votes', `${poll}:${me.id}`, { poll, choice }], ifAbsent: true },
+  { update: ['polls', poll, { [choice]: { inc: 1 } }] },
+])
+await db.collection('sessions').put(sid, data, { expiresIn: 3600 })  // gone after an hour
+await db.usage()                                   // bytes used, the quota, each collection
+```
+
+- A collection exists once something is written to it. There is no schema: validate in the
+  server, with zod or by hand.
+- A document is a JSON object of at most 64 KB. Its id is yours (1 to 128 characters, no `#`) or
+  `db.id()`'s. Fields starting with `_` are Fling's: `_rev` changes on every write, `_updated` is
+  when, and `_expires` when it goes, if you gave `expiresIn`.
+- Writes to different documents never wait for each other. Two writes to one document are
+  ordered; with `rev` (or `create`), the loser gets 409 `conflict`, so read, change and write with
+  the `_rev` you read when it matters.
+- A batch counts each document and each of its index entries: past 25, 400 `batch_too_large`.
+
+### Lists and fling.json indexes
+
+`list()` with no `where` pages through a collection by id. A `where` is answered by an index you
+declare in `fling.json`, and without one by reading the whole collection, which works up to 1,000
+documents and then fails with 400 `declare_index`, naming the line to add:
+
+```json
+{
+  "server": "server.ts",
+  "indexes": {
+    "posts": ["state"],
+    "todos": ["owner", ["owner", "due"]]
+  }
+}
+```
+
+- An index is one field, or up to three (`["owner", "due"]`): equality on the leading fields,
+  then a range or a prefix on the last one used. A value is a string, number, boolean or null.
+
+  ```ts
+  await todos.list({ where: { owner: me.id, due: { gte: '2026-12-01', lt: '2027-01-01' } } })
+  await posts.list({ where: { state: 'live' }, order: 'desc' })      // newest first by id
+  await people.list({ where: { name: { prefix: 'An' } } })
+  ```
+
+- Results come in the index's value order, then by id; `order: 'desc'` reverses it. Because
+  `db.id()` sorts by time, `order: 'desc'` on an index of one field gives newest first.
+- A page is 100 documents unless you ask (at most 1,000). Pass `cursor` back for the next page.
+- At most 10 indexes on a collection and 50 collections. Fields are 1 to 64 characters, not
+  starting with `_`, with no `#` or `,`.
+- **The site's indexes follow its live version.** A deploy (or rollback) whose `fling.json` adds
+  an index builds it over the next few minutes, and the deploy says so. Until it is ready, a list
+  by it reads the collection when that is small, and on a large one answers 409
+  `index_building`: try again shortly. An index the live version no longer declares is dropped.
+
+### files: uploads and downloads through links
+
+```ts
+import { files } from '@nearform/fling/server'
+
+// for the page: one upload of exactly this size and type, for 15 minutes
+const upload = await files.uploadUrl(`avatars/${me.id}.png`, { size, type: 'image/png' })
+// → { url, method: 'PUT', headers, expires }: the page PUTs the file with exactly those headers
+
+// for the page: one download, for 5 minutes (expiresIn up to 3600 s); null if there's no file
+const link = await files.downloadUrl(`avatars/${me.id}.png`)
+
+// in the server itself, for small and generated files (up to the 10 MB request limit)
+await files.put('exports/today.csv', csv, { type: 'text/csv' })
+await files.get('exports/today.csv')        // { size, type, updated, body } or null
+await files.head(key)                       // { size, type, updated } or null
+await files.list({ prefix: 'avatars/', cursor })
+await files.delete(key)
+await files.usage()                         // bytes, files, the quota and the largest file
+```
+
+Files are kept beside the site, never in a version, so they are never served as pages. A key is 1
+to 512 characters, with no leading `/`, no `//` and no `.` or `..` segment. A download is shown in
+the browser for images (not SVG), audio, video and PDF, and saved as a file otherwise, so an
+uploaded HTML page can't run. Only your server makes links, after its own checks, and the site's
+access applies to the `/api/*` request that hands one out. Visitors' uploads are checked for size
+and type, not scanned.
+
+### watch: hear the data change
+
+```ts
+// server: a watch on a collection, or on one value of a field an index starts with
+app.get('/api/watch', async c => c.json(await posts.watch({ where: { state: 'live' } })))
+```
+
+```js
+// page: open the socket within 60 seconds; each message names a change, never the document
+const { url } = await (await fetch('/api/watch')).json()
+new WebSocket(url).onmessage = e => {
+  const { collection, id, op } = JSON.parse(e.data)   // op: put, update or delete
+  refresh()                                           // fetch again through /api
+}
+```
+
+- A ping says which document changed, so the page asks your server again and your server still
+  decides what each viewer sees. Several changes to one document within a quarter of a second may
+  arrive as one.
+- A `where` names one field with one value, and needs a ready index that starts with that field
+  (else 400 `watch_index`).
+- Nothing depends on delivery: a page that reconnects lists again. A site has at most 100 sockets
+  watching at once (`SITE_WATCHERS`); one more is refused.
+- The socket is the page's to open; whatever it sends is ignored.
+
+### The photo board
+
+[Example f](#f-a-photo-board-site-data-site-files-and-a-watch) puts the three together: members post
+a photo with a caption, everyone sees the latest posts, and each author can delete their own. One
+collection, one index, one file per post, and a watch so new posts appear without a refresh.
+
+### Quotas and limits
+
+Per site, raised for one site by an admin:
+
+| Limit | Default |
+|---|---|
+| Site data (`SITE_DATA_BYTES`) | 100 MB |
+| Site files (`SITE_FILES_BYTES`), counting uploads in flight | 1 GB |
+| One file (`SITE_FILE_BYTES`) | 25 MB |
+| Sockets watching the site (`SITE_WATCHERS`) | 100 |
+
+And for everyone: a document is at most 64 KB, a batch 25 items, a scan without an index 1,000
+documents, and a server makes at most 50 data calls per request it handles, on average over a
+second (429 `too_many_calls`). A write past a quota fails with 413 `quota_exceeded`; reads and
+deletes never do. Each data call is a line in `fling logs` (`DATA`, the collection or `files`, and
+the operation, never the document) on Cloudflare and in `fling dev`.
+
+### In fling dev
+
+`fling dev` keeps the server's data and files in the folder's `.fling/` (`.fling/data` and
+`.fling/files`), a dotfolder, so it is never published. It builds `fling.json`'s indexes at once,
+serves the upload and download links itself, and has no realtime: a watch answers `realtime_off`.
+When it starts it says how much is there.
+
+```sh
+fling dev --reset-data                         # start with no data and no files
+fling data export --from-dev . --out dev.zip   # the folder's data, as an export
+fling data import site.zip --to-dev .          # a site's export, into the folder (stop fling dev first)
+```
+
+### fling data: see and change a site's data
+
+The site's owners, and admins, see what its server keeps. Admins change it only from the web app.
+
+```sh
+fling data photo-board                             # each collection, its indexes, the files, the quotas
+fling data photo-board ls posts --where state=live --limit 20 --desc
+fling data photo-board get posts 01JF…
+fling data photo-board put posts 01JF… '{"caption":"Fixed","state":"live"}'
+fling data photo-board rm posts 01JF…
+fling data photo-board files photos/
+fling data photo-board export --out board.zip      # every document (JSON lines) and file
+fling data photo-board import board.zip            # ids kept
+fling data photo-board clear --yes                 # everything; the live version's indexes stay
+```
+
+```text
+posts   41 documents   62 KB    index: state
+files   12 files       8.1 MB   of 1 GB
+data: 62 KB of 100 MB
+```
+
+`fling info <name>` shows the quotas used, and a deploy of a server that uses `db` or `files`
+says how much data it has and any index still building. The site page's **Data** tab shows the
+same, with documents a page at a time, export, import and delete. Publishers who aren't owners
+deploy code that uses the data but can't read it. An archived site's data is read-only.
+
+When a site is deleted, its data and files are kept as long as it can be restored, and deleted with
+it when it is purged.
+
 ## From an agent
 
 ### Claude Code, Claude Desktop and the local MCP
@@ -387,6 +612,9 @@ the CLI ("Bundling a site server needs the Fling CLI"), and a dependency-free
 - "Add a server to this site that proxies the Anthropic API with a key I'll set as a secret, and
   run it with fling dev."
 - "Deploy it to my-site for the design group, then show me its logs."
+
+`fling_data` shows an owner what a site's server keeps (the summary, a collection's documents, the
+files) and changes a document; clearing everything takes the site's name as `confirm`.
 
 `fling_dev` starts `fling dev` for a folder and answers with its address; calling it again with
 the same folder rebuilds and returns what the server printed and the requests it took, and
@@ -960,6 +1188,77 @@ in any time zone, worked out by a site server, and publish it as tz-now for ever
 The agent calls `fling_server_template`, adds the `/api/time` route, and calls `fling_publish`
 with the three files.
 
+### f. A photo board: site data, site files and a watch
+
+[`examples/site-servers/photo-board/`](../examples/site-servers/photo-board/): members post a
+photo with a caption, everyone sees the latest twenty, and each author can delete their own posts.
+It needs a Fling with `siteData` and `siteFiles`; the watch works where `siteRealtime` is on, and
+the page loads posts without it.
+
+```text
+photo-board/
+├── index.html
+├── app.js             the page: posts, uploads, and the watch
+├── style.css
+├── server.ts          Hono and zod; db, files and viewer from the helper
+├── fling.json         {"server": "server.ts", "health": "/api/health", "indexes": {"posts": ["state"]}}
+└── package.json
+```
+
+A post is made in three steps, so no post points at a file that isn't there:
+
+1. `POST /api/posts` checks the caption, type and size, writes the post as `pending` (its id from
+   `db.id()`, its file key `photos/<id>`) and answers with an upload link for exactly that size
+   and type.
+2. The page PUTs the photo to the link, then calls `POST /api/posts/:id/done`. The server checks
+   the file is there (`files.head`) and sets the post `live`.
+3. `GET /api/posts` lists the live posts by the `state` index, newest first
+   (`order: 'desc'`, since ids sort by time), each with a five-minute download link.
+
+```ts
+app.get('/posts', async c => {
+  const page = await posts.list({
+    where: { state: 'live' },
+    order: 'desc',
+    limit: 20,
+    cursor: c.req.query('cursor'),
+  })
+  const me = viewer(c.req.raw)
+  const items = await Promise.all(
+    page.items.map(async p => ({
+      id: p.id,
+      caption: p.caption,
+      name: p.name,
+      updated: p._updated,
+      mine: p.author === me?.id,
+      src: (await files.downloadUrl(String(p.key)))?.url ?? null,
+    }))
+  )
+  return c.json({ items, cursor: page.cursor })
+})
+
+// Where the page hears that a post went live or was deleted (null where the Fling has no live rooms).
+app.get('/watch', async c => {
+  try {
+    return c.json(await posts.watch({ where: { state: 'live' } }))
+  } catch (err) {
+    if (err instanceof FlingDataError) return c.json(null)
+    throw err
+  }
+})
+```
+
+The page opens the watch's socket and, on any ping, fetches the board again through `/api/posts`.
+Deleting a post deletes its file, then the document.
+
+```sh
+cd examples/site-servers/photo-board
+npm install
+fling dev --as ada@example.com               # data in .fling/; no realtime locally
+fling deploy . --name photo-board --access members
+fling data photo-board
+```
+
 ## When it goes wrong
 
 | Error | What it means | What to do |
@@ -979,7 +1278,15 @@ with the three files.
 | 504 `server_timeout`, or a stream cut off at 30 s | A request, or a streamed response, ran past the time limit | Do less per request, stop upstream calls earlier, or ask an admin to raise the limit for the site (on AWS at most 120 s) |
 | 502 `server_failed` | The server crashed, threw, or isn't running | Read `fling logs`; run it with `fling dev` |
 | 429 | More requests than `SERVER_RPS` allows the site (`rate_limited` on Cloudflare) | Slow down, or ask an admin to raise the site's limit |
-| 413 `too_large` | A request body over `SERVER_BODY_BYTES` (10 MB), a bundle over 5 MB, or a secret's value over 8 KB | Send less; leave large dependencies out of the bundle; keep data out of secrets |
+| 413 `too_large` | A request body over `SERVER_BODY_BYTES` (10 MB), a bundle over 5 MB, a secret's value over 8 KB, a site data document over 64 KB, or a site file over `SITE_FILE_BYTES` (25 MB) | Send less; leave large dependencies out of the bundle; keep data out of secrets; ask an admin to raise the site's file size |
+| 413 `quota_exceeded` | A site data write, an upload link or `files.put` would take the site past `SITE_DATA_BYTES` or `SITE_FILES_BYTES` | Delete what the site no longer needs (`fling data`), or ask an admin to raise the site's quota |
+| 400 `declare_index` | A `list` with a `where` on fields no index covers, on a collection of more than 1,000 documents | Add the index the message names to `fling.json`'s `indexes` and deploy |
+| 409 `index_building` | A `list` by an index the deploy just added, on a large collection | Try again in a few minutes |
+| 409 `conflict` | `create` of an id that exists, or a write with a `rev` someone changed since | Read the document again and retry with its new `_rev` |
+| 400 `batch_too_large` | A batch of more than 25 items, counting index entries | Split it |
+| 429 `too_many_calls`, `busy` | A server making more than 50 data calls per request it handles; or a write losing to others on one document 30 times | Batch the calls or list instead of reading one by one; spread writes over more documents |
+| 400 `watch_index` / 403 `realtime_off` | A watch on a field no ready index starts with; or a Fling without live rooms | Declare the index; without `siteRealtime`, poll your server instead |
+| 503 `site_data_unavailable` | `db` or `files` on a Fling without site data, or on AWS with egress `none` | Check the `siteData` capability |
 | 409 `too_many_servers` | The instance already runs `SERVERS_MAX_SITES` site servers | Publish without the server, or ask an admin |
 | 409 `too_many_secrets` | The site has 20 secrets already | Remove one first |
 | 409 `servers_egress_unavailable`, `servers_quota` (AWS, operators) | `SERVERS_EGRESS=none` without the Terraform `servers.egress` connector; or `SERVERS_MAX_SITES` × `SERVER_ENVIRONMENTS` × 2 vCPU is over the account's Web Functions quota | See the AWS deploy guide's Site servers section |

@@ -5,7 +5,7 @@ order: 50
 summary: Who can call a site's server, what it knows about them, and the limits it runs within.
 requires: [servers]
 sources: [packages/shared/src/site-routing.ts, packages/shared/src/site-server.ts, apps/api/src/servers/shell.ts, apps/api/src/servers/index.ts, apps/api/src/config.ts, apps/api/src/deletion.ts, apps/web/src/pages/Review.tsx, apps/web/src/components/site/SiteServer.tsx]
-verified: 1b7b8db
+verified: e205059
 ---
 
 A site's server sits behind the site's access, like its pages. It learns who is calling from
@@ -68,6 +68,11 @@ ones it has. Unless the instance says otherwise:
 Some Flings also limit the CPU time of a request, and how many copies of one site's server run at
 once. Only an admin can change a site's limits, and some Flings serve a request for at most
 {{fact:server-timeout-ceiling}} whatever the limit says.
+<!-- requires: siteData -->
+The site's [data and files](/guide/servers/data) have quotas of their own: how much data, how much
+in files, and the largest file. The **Data** tab, `fling info <site>` and `fling data <site>` show
+what the site keeps against them. Only an admin can raise them for a site.
+<!-- /requires -->
 
 ## When it goes wrong
 
@@ -81,7 +86,10 @@ once. Only an admin can change a site's limits, and some Flings serve a request 
 | 502 `server_failed` | The server crashed or threw | Read its [logs](/guide/servers/logs) |
 | A failed `fetch` to another service | Where servers may not reach the internet, every call to another host fails | Check **Outbound network** on the Server tab; ask an admin |
 | 429 | More requests a second than the site's limit | Slow down, or ask an admin to raise it |
-| 413 `too_large` | The request body is over the limit | Send less, or ask an admin |
+| 413 `too_large` | The request body is over the limit | Send less, or ask an admin |<!-- requires: siteData -->
+| 413 `quota_exceeded` from `db` or `files` | The write would take the site's data or files over its quota | Delete what the site no longer needs (see [Site data and files](/guide/servers/data)), or ask an admin to raise the quota |
+| 413 `too_large` from `files` | The file is bigger than the site's largest file, or, for `files.put`, than the request body limit | Upload a smaller file, or have the page upload it through `files.uploadUrl` |
+| 413 `too_large` from `db` | The document is too big | Keep large things in `files`, and their key in the document |<!-- /requires -->
 | 503 `server_stopped` | An admin stopped the site's server | Ask an admin |<!-- requires: recoverableDeletes -->
 | 503 `server_stopped`, on a site an admin restored | Its server waits for its [secrets](/guide/servers/secrets) to be set again, or didn't start once they were | Set them: it starts when the last is set, and each later set or removal tries again. Or fix the server and publish again |<!-- /requires -->
 | A 403 or 404 from your server arrives as a 300 with an `x-fling-status` header | {{instance:name}} hasn't finished setting up site servers | Ask whoever runs {{instance:name}} to deploy it again |

@@ -5,7 +5,7 @@ order: 24
 summary: Find a deleted site or Path whose files are kept, restore it, or delete it for good.
 audience: admin
 sources: [apps/web/src/pages/AdminDeleted.tsx, apps/web/src/lib/deleted.ts, packages/shared/src/deletion.ts, apps/api/src/routes/admin.ts, apps/api/src/deletion.ts, apps/cli/src/commands/admin.ts, apps/cli/src/deleted.ts, apps/api/src/archive-policy.ts]
-verified: 6638a5f
+verified: e205059
 ---
 
 When someone deletes a site or a Path, its address stops working and the name is free for anyone.
@@ -51,8 +51,8 @@ Choose **Restore…** on a row:
 - **A site** asks for the name to restore it as, its own to start with. Its last live version goes
   live again (a site archived before the delete comes back archived<!-- requires: archivePolicy -->,
   as its owners archive one, even when the archive policy archived and deleted it, so the policy
-  never deletes it again<!-- /requires -->), with its Paths, older versions, comments (with their reactions) and form responses, and the people and groups
-  it was shared with. If the name has been taken since, the dialog says so and suggests free ones:
+  never deletes it again<!-- /requires -->), with its Paths, older versions, comments (with their reactions) and form responses<!-- requires: siteData -->,
+  its server's data and files<!-- /requires -->, and the people and groups it was shared with. If the name has been taken since, the dialog says so and suggests free ones:
   pick one or type another.
 - **A Path** goes back on its site under its own folder. Its site must exist, and the folder must be
   free.
@@ -67,7 +67,9 @@ The result gives the site's address and says:
 
 A site comes back without its share link: its owner can [share it again](/guide/share/share-links).
 
-Choose **Delete for good…** on a row to remove what is kept: its files and its row. A site's row
+Choose **Delete for good…** on a row to remove what is kept: its files and its row<!-- requires: siteData -->,
+and its server's [site data and files](/guide/servers/data), deleted a batch at a time soon
+after<!-- /requires -->. A site's row
 takes the Paths deleted with it. It asks you to confirm, and can't be undone. Do it for deletes
 nobody will need: kept files take storage until then.
 

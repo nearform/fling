@@ -4,7 +4,7 @@ part: publish
 order: 70
 summary: Take a site offline and keep it, or delete it and free its name.
 sources: [apps/api/src/sites.ts, apps/api/src/publication.ts, apps/cli/src/commands/sites.ts, apps/web/src/components/site/SiteDangerZone.tsx, apps/web/src/pages/Sites.tsx, apps/web/src/lib/site-tabs.ts, packages/shared/src/deletion.ts, apps/api/src/deletion.ts, apps/api/src/target.ts]
-verified: 6638a5f
+verified: e205059
 ---
 
 When a site has done its job, you can take it away in two ways.
@@ -93,6 +93,10 @@ Open the site from **Sites** and choose its **Settings** tab, with the **Danger 
 
 - Deleting a site deletes its Paths, versions<!-- requires: metrics -->, [metrics](/guide/publish/metrics)<!-- /requires --> and share link too<!-- requires: servers -->, and its server and secrets. Its server's logs can no longer be read,
   and are gone within {{fact:server-log-days}}<!-- /requires -->.
+<!-- requires: siteData -->
+- Its server's [data and files](/guide/servers/data) go when the site is deleted for
+  good.<!-- /requires --><!-- requires: siteData, recoverableDeletes --> Until then they are kept
+  with its files, and come back with it if an admin restores it.<!-- /requires -->
 <!-- requires: recoverableDeletes -->
 - An admin's restore brings back the site's Paths, versions, comments (with their reactions) and form responses, and who
   could open it. Its share link isn't restored, and its server's secrets must be set again.

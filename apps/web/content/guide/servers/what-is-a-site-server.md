@@ -5,7 +5,7 @@ order: 10
 summary: A small backend inside a site, run for /api/* at the site's own address.
 requires: [servers]
 sources: [packages/shared/src/site-server.ts, packages/shared/src/server-template.ts, apps/cli/src/server-build.ts, apps/cli/src/server/**, apps/api/src/servers/index.ts, apps/api/src/policy.ts, apps/api/src/instance.ts, packages/shared/src/mcp-tools.ts, packages/shared/src/mcp/handlers.ts]
-verified: 1b7b8db
+verified: e205059
 ---
 
 A site server is a small backend that ships inside a site. Put a `server.ts` (or `server.js`) next
@@ -103,6 +103,36 @@ secret('OPENAI_KEY')          // a site secret; throws a clear error when it isn
 
 The helpers are optional: the viewer is also the `x-fling-viewer` request header (JSON), and each
 secret is `process.env.NAME`.
+
+<!-- requires: siteData -->
+The same import gives the server somewhere to keep things: `db`, collections of JSON documents,
+and `files`, such as uploaded photos. Both belong to the site, not to a version. See
+[Site data and files](/guide/servers/data).
+
+```ts
+import { db, files, viewer } from '{{fact:cli-package}}/server'
+
+const posts = db.collection('posts')
+const me = viewer(request)                              // null when nobody is signed in
+await posts.put(await db.id(), { title: 'Hello', owner: me.id })
+await posts.list({ where: { owner: me.id } })           // by the index fling.json declares
+await files.uploadUrl('photos/cat.jpg', { size, type }) // a link the page uploads the file to
+```
+
+A small collection can be listed by any field. Once it is large, a list by a field needs an index
+on it, or it fails with `declare_index`. Declare indexes in `fling.json`, each one field or up to
+three together:
+
+```json
+{
+  "indexes": { "posts": ["owner", ["state", "createdAt"]] }
+}
+```
+<!-- /requires -->
+<!-- requires: siteRealtime -->
+A page can hear its data change: `posts.watch()` on the server gives it a WebSocket address, and
+each message names the document that changed, never its contents.
+<!-- /requires -->
 
 Complete examples, from a quote calculator that posts to Slack to a streaming proxy for a language
 model, are in the [site servers how-to]({{fact:repo-url}}/blob/main/docs/site-servers.md#examples).

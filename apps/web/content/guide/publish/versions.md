@@ -5,7 +5,7 @@ order: 60
 summary: Every publish is kept as a version; put an earlier one back in an instant.
 requires: [rollback]
 sources: [apps/api/src/sites.ts, apps/api/src/publication.ts, apps/cli/src/commands/sites.ts, apps/web/src/components/site/SiteVersions.tsx, apps/web/src/components/site/PathVersions.tsx, apps/web/src/pages/Path.tsx, apps/web/src/lib/site-tabs.ts, apps/api/src/pull.ts, apps/api/src/target.ts]
-verified: 6638a5f
+verified: e205059
 ---
 
 Each time you publish new files, Fling keeps them as a version and serves the newest. The earlier
@@ -72,6 +72,10 @@ A Path's own page has the same **Versions** section for that Path.
 - A rollback runs the old version's server with the site's secrets as they are today. If that
   version needs a secret that isn't set, the rollback is refused (`secrets_missing`): set it and
   roll back again. See [Site secrets](/guide/servers/secrets).
+<!-- /requires -->
+<!-- requires: siteData -->
+- A rollback leaves the server's [data and files](/guide/servers/data) as they are. When the older
+  version has a server, the indexes become the ones its `fling.json` declares.
 <!-- /requires -->
 - Delete the site and its versions go with it<!-- requires: recoverableDeletes -->, unless an admin
   restores it<!-- /requires -->. Archiving keeps them.

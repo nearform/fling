@@ -5,7 +5,7 @@ order: 20
 summary: Run a site and its server on your computer with fling dev, then publish both together.
 requires: [servers]
 sources: [apps/cli/src/commands/dev.ts, apps/cli/src/dev-server.ts, apps/cli/src/dotenv.ts, apps/cli/src/server-build.ts, apps/cli/src/commands/deploy.ts, apps/cli/src/site-server.ts, apps/cli/src/mcp.ts, packages/shared/src/mcp/**, apps/api/src/servers/index.ts, apps/api/src/mcp/publish.ts, packages/shared/src/mcp-tools.ts, packages/shared/src/server-template.ts]
-verified: 1b7b8db
+verified: e205059
 ---
 
 `fling dev` runs a folder on your computer the way its site will be served, with its server beside
@@ -28,7 +28,9 @@ first log lines and can fix it in the same turn.
 Over the [connector](/guide/start/connect) (Claude on the web, ChatGPT and other remote clients)
 nothing can be bundled, so the assistant starts from a server with no dependencies
 (`fling_server_template`), writes the routes into it, and publishes it as `_fling/server.mjs` with
-the pages and `fling.json`.
+the pages and `fling.json`.<!-- requires: siteData --> On {{instance:name}} that server keeps a
+small todo list in the site's [data](/guide/servers/data), with the index its `fling.json`
+declares.<!-- /requires -->
 
 ## On the command line
 
@@ -57,6 +59,11 @@ viewer: ana@example.com (v_3f9a2c71) · secrets: SLACK_WEBHOOK_URL (from .env)
   names reach the server; anything else in those files stays out. A named secret in neither file is
   a warning.
 - **Without `--as`** nobody is signed in, as on a public site.
+<!-- requires: siteData -->
+- **Site data stays in the folder.** What the server keeps with `db` and `files` is in `.fling/`,
+  a dotfile folder that is never published, and is there next time. `--reset-data` empties it
+  first. Indexes in `fling.json` are built at once, and a page can't watch the data here.
+<!-- /requires -->
 
 Each request and everything the server prints appears in the terminal. Try it with the page or with
 `curl`:
@@ -82,7 +89,10 @@ starting server… GET /api/health answered in 1.2 s
 ```
 
 The result adds a line about the server: where it answers, who can call it, whether it may reach
-the internet and which secrets it uses.
+the internet and which secrets it uses.<!-- requires: siteData --> When the server uses `db` or
+`files`, it also says how much the site keeps and which indexes are still being built (to a
+publisher who isn't an owner, only that the owners can see it). When `fling.json` adds or drops an
+index, it says which.<!-- /requires -->
 
 1. The CLI bundles the server with its dependencies. `fling.json`, `package.json`, the lockfile,
    the entry and `server/` stay behind.
@@ -107,8 +117,8 @@ page and use its secrets through it. `fling deploy`, `fling access --public` and
 ### Change a site that has a server
 
 `fling pull` of a site with a server (see [Change a published site](/guide/publish/change-a-site)),
-by one of its owners or publishers, brings down the built bundle, `_fling/server.mjs`, and a `fling.json` with the secrets and health
-path it was published with. Deploying that folder publishes the same server, with the same secrets.
+by one of its owners or publishers, brings down the built bundle, `_fling/server.mjs`, and a `fling.json` with the secrets, health
+path and indexes it was published with. Deploying that folder publishes the same server, with the same secrets.
 It is the bundle, not the source: {{instance:name}} never stores `server.ts` or `server/`. Change
 the pages in the pulled folder; change the server in its own folder, wherever you keep its source,
 and deploy from there. Anyone else who can open the site pulls only its pages: the bundle, with

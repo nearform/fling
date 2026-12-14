@@ -5,7 +5,7 @@ order: 50
 summary: Start from what is live, change some files, and publish only what changed.
 requires: [pull]
 sources: [apps/cli/src/commands/pull.ts, apps/cli/src/pull.ts, apps/cli/src/commands/deploy.ts, apps/api/src/pull.ts, apps/api/src/publication.ts, apps/api/src/mcp/read-files.ts, apps/web/src/components/site/SiteOverview.tsx]
-verified: 6638a5f
+verified: e205059
 ---
 
 To fix a typo, update a page or act on review comments, start from the files that are live, not
@@ -52,8 +52,8 @@ versions my-app`).
 
 <!-- requires: servers -->
 For its owners and publishers, a site with a [server](/guide/servers/what-is-a-site-server) comes
-down with its server's built bundle, `_fling/server.mjs`, and a `fling.json` naming the secrets and
-health path it was published with. Deploying the folder publishes that same server again, with the
+down with its server's built bundle, `_fling/server.mjs`, and a `fling.json` naming the secrets,
+health path and indexes it was published with. Deploying the folder publishes that same server again, with the
 same secrets. Anyone else who pulls it gets the pages a visitor sees, without the server. The folder
 never holds the server's source: that stays wherever its author keeps it, and the server is changed
 there and deployed from there.

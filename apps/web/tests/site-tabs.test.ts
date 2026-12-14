@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { dataTabShown } from '../src/lib/site-data'
 import { siteTabOf, siteTabParam, siteTabsFor } from '../src/lib/site-tabs'
 
-const everything = { access: true, server: true, settings: true }
+const everything = { access: true, server: true, data: true, settings: true }
 
 describe('the site page’s tabs', () => {
   it('opens on Access when the address names no tab', () => {
@@ -36,7 +37,7 @@ describe('the site page’s tabs', () => {
   })
 
   it('opens on Versions when there is nothing in Access', () => {
-    const tabs = siteTabsFor({ access: false, server: false, settings: true })
+    const tabs = siteTabsFor({ access: false, server: false, data: false, settings: true })
     expect(tabs).not.toContain('access')
     expect(siteTabOf(null, tabs)).toBe('versions')
     expect(siteTabOf('access', tabs)).toBe('versions')
@@ -48,5 +49,39 @@ describe('the site page’s tabs', () => {
     expect(siteTabParam('server', tabs)).toBe('server')
     const noAccess = siteTabsFor({ ...everything, access: false })
     expect(siteTabParam('versions', noAccess)).toBeNull()
+  })
+})
+
+describe('the Data tab', () => {
+  const on = { capabilities: { siteData: true, siteFiles: true } } as never
+  const off = { capabilities: {} } as never
+
+  it('sits between Server and Settings', () => {
+    const tabs = siteTabsFor(everything)
+    expect(tabs.indexOf('data')).toBe(tabs.indexOf('server') + 1)
+    expect(tabs.indexOf('settings')).toBe(tabs.indexOf('data') + 1)
+    expect(siteTabOf('data', tabs)).toBe('data')
+  })
+
+  it('is offered to an owner, who may change the data', () => {
+    expect(dataTabShown({ siteData: { write: true } }, on)).toBe(true)
+  })
+
+  it('is offered to an admin, who reads the data even when they may not change it', () => {
+    expect(dataTabShown({ siteData: { write: false } }, on)).toBe(true)
+  })
+
+  it('is not offered to a publisher who is not an owner: the site says nothing of its data', () => {
+    expect(dataTabShown({}, on)).toBe(false)
+    const tabs = siteTabsFor({ ...everything, data: false })
+    expect(tabs).not.toContain('data')
+    expect(siteTabOf('data', tabs)).toBe('access')
+  })
+
+  it('is not offered where the instance keeps neither site data nor site files', () => {
+    expect(dataTabShown({ siteData: { write: true } }, off)).toBe(false)
+    expect(dataTabShown({ siteData: { write: true } }, null)).toBe(false)
+    const filesOnly = { capabilities: { siteFiles: true } } as never
+    expect(dataTabShown({ siteData: { write: true } }, filesOnly)).toBe(true)
   })
 })

@@ -2,7 +2,7 @@
  * One site, everything about it: the header and the overview, then tabs (`?tab=`,
  * `lib/site-tabs.ts`). Access, the first, is who can open it and who owns and publishes it
  * (Owners and publishers); Versions is its files and versions, and its Paths; Server is its site
- * server, secrets and logs; Settings is archive or delete (Danger zone). A tab the viewer has
+ * server, secrets and logs; Data is the data and files its server keeps; Settings is archive or delete (Danger zone). A tab the viewer has
  * nothing in is left out. An unknown site, or one you hold no role on, is the 404 page, as the API
  * answers both the same way; an admin opens anyone's (`site.role` is `admin`), and is told whose
  * it is and that what they change is on the record. A publisher sees the overview, the owners and
@@ -14,6 +14,9 @@
  * section (the kill switch and limits for admins); its owners and publishers see its Secrets once
  * any version has a server, a publish waits for secrets or a secret is set; its owners,
  * publishers and admins see its Logs. A publish waiting for secrets marks the Server tab.
+ *
+ * With the `siteData` or `siteFiles` capability, those who may read the site's data (`siteData` on
+ * the site: its owners and admins) see the Data tab (SiteData): what its server keeps.
  *
  * With the `metrics` capability, its owners, publishers and admins see its Metrics below the
  * overview (SiteMetrics): views and pushes, counts only.
@@ -32,6 +35,7 @@ import { SiteBadges } from '../components/site/badges'
 import { SiteAccess } from '../components/site/SiteAccess'
 import { SiteArchiveNotice } from '../components/site/SiteArchiveNotice'
 import { SiteDangerZone } from '../components/site/SiteDangerZone'
+import { SiteData } from '../components/site/SiteData'
 import { SiteLogs } from '../components/site/SiteLogs'
 import { SiteMetrics } from '../components/site/SiteMetrics'
 import { SiteOverview } from '../components/site/SiteOverview'
@@ -45,6 +49,7 @@ import { useInstance } from '../hooks/instance'
 import { useMe, useSiteDetail, useSiteSecrets } from '../hooks/queries'
 import { ApiError, errorMessage } from '../lib/api'
 import { metricsShown } from '../lib/metrics'
+import { dataTabShown } from '../lib/site-data'
 import { type SiteTab, siteTabOf, siteTabParam, siteTabsFor } from '../lib/site-tabs'
 
 export default function Site() {
@@ -107,6 +112,7 @@ export default function Site() {
   const tabs = siteTabsFor({
     access: showAccess || showTeam,
     server: showServer || showSecrets || showLogs,
+    data: dataTabShown(site, instance),
     settings: !publisher,
   })
   const tab = siteTabOf(params.get('tab'), tabs)
@@ -201,6 +207,7 @@ export default function Site() {
             )}
           </>
         )}
+        {tab === 'data' && <SiteData site={site} />}
         {tab === 'settings' && (
           <SiteDangerZone site={site} home={othersSite ? '/?view=all' : '/'} />
         )}

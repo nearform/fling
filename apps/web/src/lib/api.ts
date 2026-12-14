@@ -86,8 +86,22 @@ import {
   SharedSiteListSchema,
   type SignInLinkRequest,
   type Site,
+  type SiteDataClearResponse,
+  SiteDataClearResponseSchema,
+  type SiteDataDocumentsPage,
+  SiteDataDocumentsPageSchema,
+  type SiteDataImportDocument,
+  SiteDataImportResponseSchema,
+  type SiteDataSummary,
+  SiteDataSummarySchema,
   type SiteDetail,
   SiteDetailSchema,
+  type SiteFileLink,
+  SiteFileLinkSchema,
+  type SiteFilesPage,
+  SiteFilesPageSchema,
+  type SiteFileUploadLink,
+  SiteFileUploadLinkSchema,
   type SiteList,
   SiteListSchema,
   type SitePath,
@@ -241,6 +255,14 @@ const ViewerParser: Parser<{ id: string; email: string | null }> = {
 
 const site = (name: string) => `/api/sites/${encodeURIComponent(name)}`
 const path = (name: string, folder: string) => `${site(name)}/paths/${encodeURIComponent(folder)}`
+const data = (name: string) => `${site(name)}/data`
+/** `?a=1&b=2` of the values given, or ''. */
+const query = (params: Record<string, string | number | undefined>) => {
+  const q = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) if (v !== undefined) q.set(k, String(v))
+  const text = q.toString()
+  return text ? `?${text}` : ''
+}
 const group = (slug: string) => `/api/groups/${encodeURIComponent(slug)}`
 
 export const api = {
@@ -356,6 +378,60 @@ export const api = {
     )
     return lines
   },
+  /** A site's data and files as its server keeps them (`siteData`; owners and admins). */
+  siteData: (name: string): Promise<SiteDataSummary> => request(data(name), SiteDataSummarySchema),
+  /** A page of a collection's documents: by id, or `where` one field equals a value. */
+  siteDataDocuments: (
+    name: string,
+    collection: string,
+    q: { where?: [string, string]; limit?: number; cursor?: string }
+  ): Promise<SiteDataDocumentsPage> =>
+    request(
+      `${data(name)}/collections/${encodeURIComponent(collection)}${query({
+        where: q.where ? `${q.where[0]}=${q.where[1]}` : undefined,
+        limit: q.limit,
+        cursor: q.cursor,
+      })}`,
+      SiteDataDocumentsPageSchema
+    ),
+  deleteSiteDataDocument: (name: string, collection: string, id: string) =>
+    request(
+      `${data(name)}/collections/${encodeURIComponent(collection)}/${encodeURIComponent(id)}`,
+      ignoreBody,
+      { method: 'DELETE' }
+    ),
+  siteFiles: (
+    name: string,
+    q: { prefix?: string; limit?: number; cursor?: string }
+  ): Promise<SiteFilesPage> =>
+    request(
+      `${data(name)}/files${query({ prefix: q.prefix || undefined, limit: q.limit, cursor: q.cursor })}`,
+      SiteFilesPageSchema
+    ),
+  /** A link that downloads one file, good for a few minutes. */
+  siteFileLink: (name: string, key: string): Promise<SiteFileLink> =>
+    request(`${data(name)}/files/link${query({ key })}`, SiteFileLinkSchema),
+  siteFileUploadLink: (
+    name: string,
+    file: { key: string; size: number; type: string }
+  ): Promise<SiteFileUploadLink> =>
+    request(`${data(name)}/files/upload`, SiteFileUploadLinkSchema, {
+      method: 'POST',
+      body: file,
+    }),
+  deleteSiteFile: (name: string, key: string) =>
+    request(`${data(name)}/files${query({ key })}`, ignoreBody, { method: 'DELETE' }),
+  /** Writes up to SITE_DATA_IMPORT_MAX documents, each replacing any with its id. */
+  importSiteData: (name: string, documents: SiteDataImportDocument[]) =>
+    request(`${data(name)}/import`, SiteDataImportResponseSchema, {
+      method: 'POST',
+      body: { documents },
+    }),
+  /** Deletes the next batch of every document and file: `done: false`, ask again. */
+  clearSiteData: (name: string, confirm: string): Promise<SiteDataClearResponse> =>
+    request(`${data(name)}${query({ confirm })}`, SiteDataClearResponseSchema, {
+      method: 'DELETE',
+    }),
   /** A site's comments and what the caller may do (members too: it is how they review). */
   listComments: (name: string): Promise<CommentList> =>
     request(`${site(name)}/comments`, CommentListSchema),

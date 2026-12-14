@@ -825,6 +825,23 @@ describe('the kill switch', () => {
     expect((await route('srv')).x).toBeUndefined()
   })
 
+  it("raises one site's data quota from an admin's browser session, and puts it back", async () => {
+    const alice = await createUser(env, ALICE)
+    const boss = await createUser(env, BOSS)
+    await deploy(alice.key, 'srv', site())
+    const instance = env.config.servers.dataBytes
+    const raised = await browser(boss.session, 'PUT', '/api/admin/sites/srv/server', {
+      dataBytes: instance * 2,
+    })
+    expect(await json(raised)).toMatchObject({ dataBytes: instance * 2 })
+    expect((await env.store.findSite('srv'))?.server?.dataBytes).toBe(instance * 2)
+    const back = await browser(boss.session, 'PUT', '/api/admin/sites/srv/server', {
+      dataBytes: null,
+    })
+    expect(await json(back)).toMatchObject({ dataBytes: instance })
+    expect((await env.store.findSite('srv'))?.server?.dataBytes).toBeUndefined()
+  })
+
   it('refuses a time per request past what the platform serves, and runs a longer one as its most', async () => {
     const alice = await createUser(env, ALICE)
     const boss = await createUser(env, BOSS)

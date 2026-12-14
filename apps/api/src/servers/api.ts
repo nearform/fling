@@ -60,6 +60,7 @@ import {
 } from './index.ts'
 import { readLogs, resolveViewer, sinceOf } from './logs.ts'
 import { listSecrets, removeSecret, secretValues, setSecret } from './secrets.ts'
+import { dataQuotaOf } from './site-data/index.ts'
 
 /** 404 unless the instance runs site servers: the routes are not there without them. */
 export function requireServers(deps: Deps) {
@@ -265,6 +266,8 @@ export const AdminServerRequestSchema = z.object({
         .optional(),
     })
     .optional(),
+  /** the site's data quota in bytes, over the instance's (`SITE_DATA_BYTES`); null puts it back */
+  dataBytes: z.number().int().nonnegative().nullable().optional(),
 })
 export type AdminServerRequest = z.infer<typeof AdminServerRequestSchema>
 
@@ -276,10 +279,12 @@ export interface AdminServerState {
   limits: ServerLimits
   /** the limits raised for this site (the rest are the instance's) */
   raised: Partial<ServerLimits>
+  /** the site data quota it has, in bytes (`dataQuotaOf`) */
+  dataBytes: number
 }
 
 /**
- * An admin's kill switch and limits for one site's server (`site.server`, audited as a change):
+ * An admin's kill switch, limits and data quota for one site's server (`site.server`, audited as a change):
  * stopped, the route says `x` and `/api/*` answers 503; the platform is told either way. A time
  * per request past what the platform serves (`SiteServers.maxTimeoutSeconds`) is 400
  * `limit_too_high`.
@@ -317,6 +322,8 @@ export async function adminSetServer(
       if (Object.keys(limits).length) state.limits = limits
       else delete state.limits
     }
+    if (req.dataBytes === null) delete state.dataBytes
+    else if (req.dataBytes !== undefined) state.dataBytes = req.dataBytes
     s.server = state
     if (req.limits) await reconfigureLive(deps, s)
     return true
@@ -331,6 +338,7 @@ export async function adminSetServer(
     stopped: server.stopped === true,
     limits: limitsOf(deps, site),
     raised: { ...server.limits },
+    dataBytes: dataQuotaOf(deps, site),
   }
 }
 

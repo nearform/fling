@@ -86,6 +86,31 @@ can't set up (500 `server_setup_failed`), carry one as `ref`.
 status, duration, viewer id, version), kept `SERVER_LOG_DAYS` (`ServerLogs`, servers/types.ts;
 `GET /api/sites/:name/logs`).
 
+**Site data** — the document store a site's server keeps its state in
+(`apps/api/src/servers/site-data/store.ts`, `SiteData`): collections of documents in the
+instance's Table, keyed by the site's id (`sd#<siteId>#…`, `sx#…`, `su#…`), so it belongs to the
+site, not to a version, and a renamed site keeps it. The core builds every key; a server never names
+one. Each write of documents, their index entries and their collections' usage is one transact, at
+most 25 items (400 `batch_too_large`). A site keeps at most `SITE_DATA_BYTES` (100 MB unless set),
+which an admin may raise for one site (`SiteServerState.dataBytes`); a write past it is 413
+`quota_exceeded`, and reads never fail for it.
+
+**Collection** (site data's) — a named set of documents in a site's data, made by the first write
+to it; its item (`su#<siteId>`/`data#<collection>`) holds its usage and its indexes. Names are 1 to
+128 characters with no `#`.
+
+**Document** — a JSON object of at most 64 KB in a collection, under an id the author chooses or
+`id()` makes (sortable by time). Read with its `_rev` (new on every write: an update or delete with
+a `rev` fails with 409 `conflict` if somebody wrote in between) and `_updated`; field names starting
+with `_` are Fling's. It may expire (`expiresIn`).
+
+**Index** (site data's) — an ordered list of one to three of a collection's fields that a list can
+ask by: equality, then a range or prefix on the last field used, in the fields' value order
+(`servers/site-data/encoding.ts`), each entry written with its document. One declared on a collection
+with documents is `building` (lists answer 409 `index_building`) until its backfill has been
+through them; without an index, a list reads the whole collection, up to 1,000 documents, and past
+that fails with 400 `declare_index`.
+
 **Path publish** — a deploy to one top-level folder of a site (`DeployRequest.path`, e.g.
 `PAY-412`, spelled as in `packages/shared/src/publish-path.ts`): the files sent (each under the
 folder, else 400 `outside_path`) become the **Path**'s new version, making the Path on first use.

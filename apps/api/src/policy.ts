@@ -187,6 +187,13 @@ export const accessOf = (site: AccessFields): Access =>
  *                       their browser session
  *   site.server         PUT /api/admin/sites/:name/server: stop or start the site's server, and
  *                       its limits. Admins only, from their browser session (audited)
+ *   data.read           GET …/data…, fling_data, `fling data`: the site's data and files as its
+ *                       server keeps them (servers/data-api.ts): the summary, documents, files,
+ *                       download links, the export. Owners, and admins with any credential
+ *                       (audited, as reading someone else's data). Publishers who aren't owners
+ *                       deploy code that uses the data, but don't read it
+ *   data.write          PUT, DELETE …/data…, the import: change or delete documents and files, or
+ *                       everything. Owners, and admins from their browser session (audited)
  *
  * Comments are the conversation around a site, so everyone who can see a site by signing in
  * takes part: owners, publishers and members (on a restricted site, only its owners, publishers
@@ -232,6 +239,8 @@ export const ACTIONS = [
   'site.secrets',
   'site.logs',
   'site.server',
+  'data.read',
+  'data.write',
 ] as const
 
 export type Action = (typeof ACTIONS)[number]
@@ -290,6 +299,8 @@ const RULES: Record<Action, (role: Role, access: Access) => boolean> = {
   'site.secrets': role => role === 'owner' || role === 'publisher',
   'site.logs': role => role === 'owner' || role === 'publisher' || role === 'admin',
   'site.server': role => role === 'admin',
+  'data.read': ownerOrAdmin,
+  'data.write': ownerOrAdminSession,
 }
 
 /** Whether a list of people and groups names the user, by address or through one of `groups`. */
@@ -372,6 +383,7 @@ export const SITE_CHANGES: ReadonlySet<Action> = new Set<Action>([
   'share.create',
   'share.revoke',
   'comment.delete',
+  'data.write',
   // Not changes, but what only a browser session may do: reading a site's logs as an admin,
   // audited like one. Admins never get a site's secrets.
   'site.secrets',

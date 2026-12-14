@@ -27,6 +27,7 @@ import {
   PullResponseSchema,
   PutSiteSecretRequestSchema,
   PutSiteSecretResponseSchema,
+  parseWhere,
   ResponseExportFormatSchema,
   ResponsesExportSchema,
   RollbackRequestSchema,
@@ -39,7 +40,17 @@ import {
   ShareResponseSchema,
   SITE_SORTS,
   SiteArrivalSchema,
+  SiteDataClearResponseSchema,
+  SiteDataDocumentSchema,
+  SiteDataDocumentsPageSchema,
+  SiteDataImportRequestSchema,
+  SiteDataImportResponseSchema,
+  SiteDataSummarySchema,
   SiteDetailSchema,
+  SiteFileLinkSchema,
+  SiteFilesPageSchema,
+  SiteFileUploadLinkSchema,
+  SiteFileUploadRequestSchema,
   SiteKeepRequestSchema,
   SiteListSchema,
   SitePathSchema,
@@ -84,6 +95,7 @@ import { canInstance, userActor } from '../policy.ts'
 import * as publication from '../publication.ts'
 import { pull, versionFiles } from '../pull.ts'
 import * as servers from '../servers/api.ts'
+import * as dataApi from '../servers/data-api.ts'
 import * as sites from '../sites.ts'
 import type { AppEnv } from '../types.ts'
 import { siteMetrics } from '../views.ts'
@@ -659,6 +671,159 @@ apiRoutes.get('/sites/:name/logs', async c => {
   })
   c.header('Cache-Control', 'private, no-store')
   return c.json(ServerLogsResponseSchema.parse({ lines }))
+})
+
+// --- site data and site files, for owners and admins (`siteData`; servers/data-api.ts) ---
+
+/** `where=field=value`, repeatable: each an equality (parseWhere). */
+function whereOf(c: Context<AppEnv>) {
+  const where: Record<string, string | number | boolean | null> = {}
+  for (const text of c.req.queries('where') ?? []) {
+    const parsed = parseWhere(text)
+    if (!parsed) throw badRequest('where is field=value', 'invalid_where')
+    where[parsed[0]] = parsed[1]
+  }
+  return where
+}
+
+const intQuery = (value: string | undefined) => (value === undefined ? undefined : Number(value))
+
+apiRoutes.get('/sites/:name/data', async c => {
+  const summary = await dataApi.dataSummary(c.get('deps'), c.get('user'), c.req.param('name'))
+  c.header('Cache-Control', 'private, no-store')
+  return c.json(SiteDataSummarySchema.parse(summary))
+})
+
+apiRoutes.delete('/sites/:name/data', async c => {
+  const res = await dataApi.clearData(
+    c.get('deps'),
+    c.get('user'),
+    c.req.param('name'),
+    c.req.query('confirm')
+  )
+  return c.json(SiteDataClearResponseSchema.parse(res))
+})
+
+apiRoutes.get('/sites/:name/data/collections/:collection', async c => {
+  const order = c.req.query('order')
+  if (order !== undefined && order !== 'asc' && order !== 'desc') {
+    throw badRequest('order is asc or desc', 'invalid_order')
+  }
+  const page = await dataApi.listDocuments(
+    c.get('deps'),
+    c.get('user'),
+    c.req.param('name'),
+    c.req.param('collection'),
+    {
+      where: whereOf(c),
+      ...(order ? { order } : {}),
+      ...(c.req.query('limit') ? { limit: intQuery(c.req.query('limit')) } : {}),
+      ...(c.req.query('cursor') ? { cursor: c.req.query('cursor') } : {}),
+    }
+  )
+  c.header('Cache-Control', 'private, no-store')
+  return c.json(SiteDataDocumentsPageSchema.parse(page))
+})
+
+apiRoutes.get('/sites/:name/data/collections/:collection/:id', async c => {
+  const doc = await dataApi.getDocument(
+    c.get('deps'),
+    c.get('user'),
+    c.req.param('name'),
+    c.req.param('collection'),
+    c.req.param('id')
+  )
+  c.header('Cache-Control', 'private, no-store')
+  return c.json(SiteDataDocumentSchema.parse(doc))
+})
+
+apiRoutes.put('/sites/:name/data/collections/:collection/:id', async c => {
+  let body: unknown
+  try {
+    body = await c.req.json()
+  } catch {
+    throw badRequest('The body is the document, as JSON', 'invalid_json')
+  }
+  const rev = c.req.query('rev')
+  const doc = await dataApi.putDocument(
+    c.get('deps'),
+    c.get('user'),
+    c.req.param('name'),
+    c.req.param('collection'),
+    c.req.param('id'),
+    body,
+    rev ? { rev } : {}
+  )
+  return c.json(SiteDataDocumentSchema.parse(doc))
+})
+
+apiRoutes.delete('/sites/:name/data/collections/:collection/:id', async c => {
+  const res = await dataApi.deleteDocument(
+    c.get('deps'),
+    c.get('user'),
+    c.req.param('name'),
+    c.req.param('collection'),
+    c.req.param('id')
+  )
+  return c.json(res)
+})
+
+apiRoutes.get('/sites/:name/data/files', async c => {
+  const page = await dataApi.listFiles(c.get('deps'), c.get('user'), c.req.param('name'), {
+    ...(c.req.query('prefix') ? { prefix: c.req.query('prefix') } : {}),
+    ...(c.req.query('limit') ? { limit: intQuery(c.req.query('limit')) } : {}),
+    ...(c.req.query('cursor') ? { cursor: c.req.query('cursor') } : {}),
+  })
+  c.header('Cache-Control', 'private, no-store')
+  return c.json(SiteFilesPageSchema.parse(page))
+})
+
+apiRoutes.get('/sites/:name/data/files/link', async c => {
+  const link = await dataApi.fileLink(
+    c.get('deps'),
+    c.get('user'),
+    c.req.param('name'),
+    c.req.query('key') ?? ''
+  )
+  c.header('Cache-Control', 'private, no-store')
+  return c.json(SiteFileLinkSchema.parse(link))
+})
+
+apiRoutes.post('/sites/:name/data/files/upload', async c => {
+  const req = await jsonBody(c, SiteFileUploadRequestSchema)
+  const link = await dataApi.fileUploadLink(c.get('deps'), c.get('user'), c.req.param('name'), req)
+  return c.json(SiteFileUploadLinkSchema.parse(link))
+})
+
+apiRoutes.delete('/sites/:name/data/files', async c => {
+  await dataApi.deleteFile(
+    c.get('deps'),
+    c.get('user'),
+    c.req.param('name'),
+    c.req.query('key') ?? ''
+  )
+  return c.body(null, 204)
+})
+
+apiRoutes.get('/sites/:name/data/export', async c => {
+  const deps = c.get('deps')
+  const { site, stream } = await dataApi.exportData(deps, c.get('user'), c.req.param('name'))
+  return c.body(stream, 200, {
+    'Content-Type': 'application/zip',
+    'Content-Disposition': `attachment; filename="${dataApi.exportFileName(site, deps.clock.now())}"`,
+    'Cache-Control': 'private, no-store',
+  })
+})
+
+apiRoutes.post('/sites/:name/data/import', async c => {
+  const { documents } = await jsonBody(c, SiteDataImportRequestSchema)
+  const res = await dataApi.importDocuments(
+    c.get('deps'),
+    c.get('user'),
+    c.req.param('name'),
+    documents
+  )
+  return c.json(SiteDataImportResponseSchema.parse(res))
 })
 
 // --- forms and their responses (the `forms` capability, on with comments; forms.ts) ---

@@ -137,6 +137,9 @@ const EXPECTED: Record<Action, Record<Access, string>> = {
   'site.secrets': publishes,
   'site.logs': { public: 'opd', private: 'opd', restricted: 'opd' },
   'site.server': { public: 'd', private: 'd', restricted: 'd' },
+  // Decision G: owners and admins read a site's data; publishers who aren't owners don't.
+  'data.read': ownerReads,
+  'data.write': changes,
 }
 
 /** A site as stored at each access level; `restricted` absent: a record from before them. */

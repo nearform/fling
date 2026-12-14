@@ -17,6 +17,7 @@ export {
 } from './mailer.ts'
 export { legacyItems, migrationsConformance } from './migrations.ts'
 export { routeTableConformance } from './route-table.ts'
+export { siteDataConformance } from './site-data.ts'
 export {
   SERVER_FIXTURES,
   type ServerLogsHarness,

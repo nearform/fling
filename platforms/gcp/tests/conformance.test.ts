@@ -12,6 +12,7 @@ import {
   blobsConformance,
   migrationsConformance,
   routeTableConformance,
+  siteDataConformance,
   storeConformance,
   tableConformance,
 } from '@fling/conformance'
@@ -37,6 +38,7 @@ describe.runIf(FIRESTORE_EMULATOR_HOST)('Firestore emulator', () => {
   const table = () => new FirestoreTable(shared.db, { collection: shared.collection })
   tableConformance('FirestoreTable', table)
   storeConformance('Records on FirestoreTable', () => new Records(table()))
+  siteDataConformance('FirestoreTable', table)
   // Migrations scan the whole table: a fresh collection per test.
   migrationsConformance('FirestoreTable', async () => {
     const fresh = firestoreCollection()

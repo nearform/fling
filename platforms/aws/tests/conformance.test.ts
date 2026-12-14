@@ -7,7 +7,12 @@
  */
 import type { DynamoDBClient } from '@aws-sdk/client-dynamodb'
 import { Records } from '@fling/api/store/records'
-import { migrationsConformance, storeConformance, tableConformance } from '@fling/conformance'
+import {
+  migrationsConformance,
+  siteDataConformance,
+  storeConformance,
+  tableConformance,
+} from '@fling/conformance'
 import { beforeAll, describe } from 'vitest'
 import { DynamoTable } from '../src/table/dynamo.ts'
 import { DYNAMODB_ENDPOINT, dynamoTable } from './services.ts'
@@ -22,6 +27,7 @@ describe.runIf(DYNAMODB_ENDPOINT)('DynamoDB Local', () => {
     'Records on DynamoTable',
     () => new Records(new DynamoTable(db.table, db.client))
   )
+  siteDataConformance('DynamoTable', () => new DynamoTable(db.table, db.client))
   // Migrations scan the whole table: a fresh one per test.
   migrationsConformance('DynamoTable', async () => {
     const fresh = await dynamoTable()

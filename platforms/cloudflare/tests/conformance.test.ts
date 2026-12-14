@@ -8,6 +8,7 @@ import {
   blobsConformance,
   migrationsConformance,
   routeTableConformance,
+  siteDataConformance,
   storeConformance,
   tableConformance,
 } from '@fling/conformance'
@@ -28,6 +29,8 @@ afterAll(() => cf?.mf.dispose())
 tableConformance('D1Table', () => new D1Table(cf.db))
 
 storeConformance('Records on D1Table', () => new Records(new D1Table(cf.db)))
+
+siteDataConformance('D1Table', () => new D1Table(cf.db))
 
 // Migrations scan the whole table: an empty database per test.
 migrationsConformance('D1Table', async () => new D1Table(await cf.freshDb()))

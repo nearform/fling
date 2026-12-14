@@ -32,6 +32,7 @@ import {
   mailerConformance,
   migrationsConformance,
   routeTableConformance,
+  siteDataConformance,
   storeConformance,
   tableConformance,
 } from '../src/index.ts'
@@ -66,6 +67,10 @@ tableConformance('FileTable reloaded', () => {
 })
 
 storeConformance('Records on FileTable', () => new Records(fileTable()))
+
+siteDataConformance('MemoryTable', () => new MemoryTable())
+
+siteDataConformance('FileTable', fileTable)
 
 migrationsConformance('MemoryTable', async () => new MemoryTable())
 

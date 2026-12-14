@@ -206,7 +206,7 @@ Values reach the function two ways, and the function's own environment wins:
 | `OIDC_DISPLAY_NAME` | no (derived: Google, Microsoft, Okta, Auth0, else "Single sign-on") | What the `OIDC_ISSUER` button says: "Sign in with …". |
 | `OIDC_SCOPES` | no (`openid email profile`) | Space- or comma-separated scopes for `OIDC_ISSUER`; must include `openid` and give an `email` claim. |
 | `OIDC_ASSUME_EMAIL_VERIFIED` | no (`false`) | `true` treats an ID token from `OIDC_ISSUER` *without* `email_verified` as verified. See [Sign-in](#sign-in-openid-connect). |
-| `LIVE` | no (on) | `false` turns review mode's live rooms off (who else is looking, their pointers, comments appearing without a refresh). They also need comments on and `LIVE_URL`. |
+| `LIVE` | no (on) | `false` turns review mode's live rooms off (who else is looking, their pointers, comments appearing without a refresh) and pages watching their site data (`siteRealtime`). They also need comments on and `LIVE_URL`. |
 | `LIVE_URL` | set by the platform | Where review pages open the live room's WebSocket, a `wss://` URL. The module sets it to the WebSocket API's stage (`live_url` output; [live.tf](infra/live.tf)); on Cloudflare the deploy sets `wss://<app host>/api/live`. Advertised only as the `live` capability, never published itself. |
 | `MAIL_DRIVER` | no (none: no email) | Which mailer sends notification emails: `ses` (AWS) or `cloudflare` (Cloudflare), set by the platform from its mail settings, or `smtp` (any provider or relay that takes SMTP, on the platforms that run the Node host: `SMTP_*` below). `file` (local dev, `.fling-dev/mail/`) and `memory` (tests, the e2e) are refused in production. With it, the `notifications` and `email` capabilities are on. |
 | `MAIL_FROM` | with `MAIL_DRIVER` | The sender address, e.g. `fling@mail.example.test`, on a domain the provider may send from. In production its domain may not be the sites domain, nor a subdomain of it a site could hold: send from `mail.<sites domain>` or another domain. Never published. |
@@ -239,6 +239,7 @@ Values reach the function two ways, and the function's own environment wins:
 | `SITE_DATA_BYTES` | no (`104857600`) | The most bytes of site data one site's server may keep. An admin may raise it for one site. |
 | `SITE_FILES_BYTES` | no (`1073741824`) | The most bytes of site files one site's server may keep, counting uploads in flight. An admin may raise it for one site. |
 | `SITE_FILE_BYTES` | no (`26214400`) | The largest site file. An admin may raise it for one site. |
+| `SITE_DATA_KEY` | with servers and egress `open` (Terraform generates it) | A secret, never in `INSTANCE`: at least 32 characters, read from SSM (`site-data-key`, [Secrets](#secrets)). It signs each site server's token for its site data and files. Without it, or with egress `none`, `siteData` and `siteFiles` are off. Cloudflare doesn't use it: its servers reach their data through a binding. |
 | `SITE_WATCHERS` | no (`100`) | The most sockets that may watch one site's data at once (change pings, the `siteRealtime` capability); one more is refused. Counted exactly on Cloudflare, AWS and Azure; on the Node host, per process. |
 | `INSTANCE_NAME` | no (`Fling`) | The name the UI, the CLI and the MCP descriptions show. |
 | `SITE_DEFAULT_ACCESS` | no (`only_me`) | Who can open a new site whose first deploy names no access level: `only_me` (its owner alone) or `members` (everyone signed in). Published as `defaultAccess` in the metadata, so the CLI, the MCP servers and the web say who a new site is open to. It applies to sites created after the deploy that sets it; existing sites keep their access. |
@@ -750,6 +751,20 @@ What the API does ([`src/servers/`](src/servers/)):
   version's revisions and zip. Maintenance also deletes functions whose site is gone and
   log groups Lambda wrote again after their function was deleted.
 
+**Site data and site files** ([the design](../../docs/design/site-data.md)) need egress `open`.
+A server reaches them over HTTPS at `https://$APP_DOMAIN/api/_site-data/<op>`, with a per-site
+token Fling signs with `site-data-key` and gives it as `FLING_DATA_URL` and `FLING_DATA_TOKEN`
+beside its secrets. With egress `none` the servers' VPC has no route to Fling, so the instance
+advertises `siteData`, `siteFiles` and `siteRealtime` as false and the helper's `db` and `files`
+answer `site_data_unavailable`. Documents go in the instance's DynamoDB table and files in the
+sites bucket under `site-data/<siteId>/`, so there is nothing else to build; with egress `open` the
+module also gives the sites bucket a CORS rule for `https://*.$SITES_DOMAIN` (PUT, GET and HEAD),
+so a site's page can use the links its server makes. Watches ride on the live rooms' WebSocket API
+where live rooms are on. A site's quotas are `SITE_DATA_BYTES`, `SITE_FILES_BYTES` and
+`SITE_FILE_BYTES` (above); the maintenance schedule builds new indexes, sweeps expired documents,
+settles uploads and deletes a purged site's data. Each data call is a DynamoDB request or two, and
+a watch's pings are WebSocket messages, which the API function sends.
+
 **The vCPU quota.** Each environment takes 2 Arm vCPUs, and the account has a quota for every
 Web Function together (`aws lambda-web get-web-account-settings`, `maxTotalArmVCpus`; not
 adjustable in Service Quotas, so ask AWS). The API refuses the first new server of a cold start
@@ -765,7 +780,7 @@ ask for more.
   first applying `servers.enabled` and the next deploy, which publishes its code, it arrives as
   `300` with `x-fling-status`. Deploy after turning servers on.
 - A site secret can't have one of Fling's reserved names (`AWS_*`, `LAMBDA_*`, `FLING_*`,
-  `_X_AMZN*`, `PORT`, `HOST`, `PATH`, `TZ`, `LANG`, `_HANDLER`, `FILES`), on any platform:
+  `_X_AMZN*`, `PORT`, `HOST`, `PATH`, `TZ`, `LANG`, `_HANDLER`, `FILES`, `DATA`), on any platform:
   setting one, or declaring one in `fling.json`, is refused with 400 `invalid_secret_name`.
 
 ## Route table size and format

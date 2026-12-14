@@ -19,7 +19,9 @@ Or follow the steps below yourself.
 > claude.ai under **Organization settings → Capabilities**. Without it, Claude can't upload the
 > files it makes and stops to ask for it. See [Claude's sandbox](../aws/DEPLOY.md#claudes-sandbox-allow-your-flings-host).
 
-How Fling works on Azure, element by element: [docs/platforms/azure.md](../../docs/platforms/azure.md).
+How Fling works on Azure, element by element: [docs/platforms/azure.md](../../docs/platforms/azure.md). Site data and site files need site
+servers, so `siteData`, `siteFiles` and `siteRealtime` are off too; the storage account already
+answers CORS for site files' download links (`storage.tf`).
 
 Fling runs on Azure as **one Container App**, the Node host with the Azure adapters, behind Front
 Door Standard, with Cosmos DB, Blob Storage, Web PubSub and Key Vault beside it. The

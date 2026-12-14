@@ -33,6 +33,9 @@ provider. The route table also has write limits that a busy instance reaches.
 | Mailer | None on Vercel | the shared SMTP mailer ([platform §5](../design/platform.md#5-shared-building-blocks-for-new-platforms)), or a provider's HTTP API beside it | |
 | Site servers | Vercel Sandbox (Firecracker microVMs) | `platforms/vercel/src/servers/` | The closest isolation primitive. Whether its start time and cost suit a server per site is open (§8) |
 | Server logs | Written by the runner to Blob | `platforms/vercel/src/servers/server-logs.ts` | |
+| Site data | Postgres (Neon) | the core's `SiteData` over the shared Postgres Table | A Sandbox reaches the app over HTTPS with its token (`SITE_DATA_KEY`) |
+| Site files | Vercel Blob, or an S3-compatible store | the Blobs adapter, with `presignSizedPut` | Whether a client token can bind an upload's size is unconfirmed |
+| Realtime (watches) | None | a third-party hub's `ping`, or off | Off while `live` is |
 | Ticks | Vercel Cron Jobs calling a Function | `platforms/vercel/src/ticks.ts` | Calls carry `CRON_SECRET`. Whether a per-minute schedule is allowed depends on the plan (§8) |
 | Migrations | A Function called by the deploy | `platforms/vercel/src/migrate.ts` | Looped until done, within the Function's maximum duration |
 | Secrets | Project environment variables (sensitive) | environment, through `secretsFromEnv` | |

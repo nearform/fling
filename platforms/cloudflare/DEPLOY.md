@@ -283,10 +283,21 @@ the Worker does with each:
 | `SERVER_RPS` | `100` | The `SERVER_RATE_LIMIT` binding allows each site `SERVER_RPS` × 10 requests per 10 s (429 `rate_limited`); a site an admin raised is counted over as many keys as the raise multiplies it. Cloudflare counts per location, so the limit is approximate |
 | `SERVER_ENVIRONMENTS` | `2` | AWS only: not used here, isolates have no environments to count |
 | `SERVER_BODY_BYTES` | `10485760` | 413 `too_large`, from the length or as the body streams |
+| `SITE_DATA_BYTES`, `SITE_FILES_BYTES`, `SITE_FILE_BYTES` | 100 MB, 1 GB, 25 MB | Site data in D1 and site files in R2, per site; enforced by the core |
+| `SITE_WATCHERS` | `100` | Counted exactly by the site's Durable Object; one more socket is refused with 429 |
 
-An isolate's env is the version's declared site secrets (also `process.env`), `PORT` and `FILES`,
+An isolate's env is the version's declared site secrets (also `process.env`), `PORT`, `FILES`,
 the version's own files read-only (the `SiteFiles` entrypoint of the Fling Worker; never a dotfile
-or `_fling/`); it has no other binding, and nothing of the Worker's. A fetch handler and a plain
+or `_fling/`), and `DATA`, the site's data and files (the `SiteData` entrypoint, bound to the site
+by its props); it has no other binding, and nothing of the Worker's.
+
+**Site data and site files** ([the design](../../docs/design/site-data.md)) are on whenever servers
+are, with nothing to set up: documents go in D1 and files in R2 under `site-data/<siteId>/`, and
+`DATA` needs no network, so they work with `SERVERS_EGRESS=none`. There is no `SITE_DATA_KEY` here.
+Browsers upload and download files through the Worker's signed routes, which answer CORS for the
+sites' origins, so R2 needs no CORS rule. Pages watch the data through the site's Durable Object
+where live rooms are on. The maintenance cron builds new indexes, sweeps expired documents,
+settles uploads and deletes a purged site's data. A fetch handler and a plain
 `node:http` server both run (`nodejs_compat`; the server on `PORT` is reached through
 `httpServerHandler`). What each run is given is sealed in R2 under the site
 (`sites/<siteId>/_servers/<version>/<run>.json`, AES-256-GCM under a key from `SITE_SECRETS_KEY`),

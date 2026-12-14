@@ -33,6 +33,9 @@ the routing decision runs in the Container App, as it does in the Cloudflare Wor
 | Live hub | Azure Web PubSub, one group per site | `platforms/azure/src/live.ts` (`WebPubSubLiveHub`) | See "Live rooms" below |
 | Mailer | Azure Communication Services Email | `platforms/azure/src/mail/acs.ts` (`AcsMailer`, `MAIL_DRIVER=acs`) | A verified domain, `mail.<sites domain>` by default. The sender's display name is the sender username's (the Terraform `mail.from_name`): ACS takes none per message |
 | Site servers | — | — | Not built: `SERVERS` stays off (§7) |
+| Site data | — | — | Off: it needs site servers. Cosmos DB passes `siteDataConformance` |
+| Site files | Blob Storage (ready) | `AzureBlobs` (`presignSizedPut`, `list`) | Off with site data. A SAS binds no size, so an upload link is the host's upload route, which checks the size and type and answers CORS for the sites' origins. Downloads are read SAS URLs; the account's CORS rule (`storage.tf`) allows GET and HEAD from `https://*.<sites domain>` |
+| Realtime (watches) | Web PubSub (ready) | `WebPubSubLiveHub` (`ping`) | Off with site data. Watchers are records (`SITE#<id>/WATCH#<connectionId>`) in a group per room; the cap counts the records, so racing connects may pass it by a few; pings are not coalesced |
 | Ticks | Container Apps jobs with a cron trigger | `platforms/azure/src/main.ts` (`tick notify`, `tick maintain`) | `notify` every minute (with mail), `maintain` every 15 minutes (`*/15 * * * *`). Each job runs the tick in its own process with the same image and identity, so no endpoint can start one |
 | Migrations | a Container Apps job, started by the deploy | `platforms/azure/src/main.ts` (`migrate`) | Runs until the runner reports done, then exits; a failure fails the execution |
 | Secrets | Key Vault, as Container Apps secret references | `platforms/azure/infra/secrets.tf` | Container Apps resolves them with the host's identity into environment variables, so nothing reads Key Vault at start |
@@ -247,6 +250,7 @@ The module's tests run as `terraform test` with mocked providers (`infra/tests/`
 
 - Everything except `servers` and `serversEgress`.
 - `live` is on with Web PubSub.
+- `siteData`, `siteFiles` and `siteRealtime` are off with `servers`.
 - `email` and `invites` are on with Communication Services.
 - `servers` stays off: the entry point refuses to start with `SERVERS` on.
 

@@ -90,10 +90,12 @@ status, duration, viewer id, version), kept `SERVER_LOG_DAYS` (`ServerLogs`, ser
 (`apps/api/src/servers/site-data/store.ts`, `SiteData`): collections of documents in the
 instance's Table, keyed by the site's id (`sd#<siteId>#…`, `sx#…`, `su#…`), so it belongs to the
 site, not to a version, and a renamed site keeps it. The core builds every key; a server never names
-one. Each write of documents, their index entries and their collections' usage is one transact, at
-most 25 items (400 `batch_too_large`). A site keeps at most `SITE_DATA_BYTES` (100 MB unless set),
-which an admin may raise for one site (`SiteServerState.dataBytes`); a write past it is 413
-`quota_exceeded`, and reads never fail for it.
+one. Each write of documents and their index entries is one transact of at most 25 items (400
+`batch_too_large`), conditional on each document alone, so writes contend only on the same
+document; the collections' usage takes the change afterwards. A site keeps at most
+`SITE_DATA_BYTES` (100 MB unless set), which an admin may raise for one site
+(`SiteServerState.dataBytes`); a write past it is 413 `quota_exceeded` (soft by the writes in
+flight), and reads never fail for it.
 
 **Collection** (site data's) — a named set of documents in a site's data, made by the first write
 to it; its item (`su#<siteId>`/`data#<collection>`) holds its usage and its indexes. Names are 1 to
@@ -106,10 +108,11 @@ with `_` are Fling's. It may expire (`expiresIn`).
 
 **Index** (site data's) — an ordered list of one to three of a collection's fields that a list can
 ask by: equality, then a range or prefix on the last field used, in the fields' value order
-(`servers/site-data/encoding.ts`), each entry written with its document. One declared on a collection
-with documents is `building` (lists answer 409 `index_building`) until its backfill has been
-through them; without an index, a list reads the whole collection, up to 1,000 documents, and past
-that fails with 400 `declare_index`.
+(`servers/site-data/encoding.ts`), each entry written with its document. A new one is `building`
+until its backfill, which waits out `INDEX_GRACE_MS` for writes that read the indexes before, has
+been through the collection (meanwhile a large collection's lists answer 409 `index_building`). A
+list skips and deletes entries that no longer fit their document. Without an index, a list reads
+the whole collection, up to 1,000 documents, and past that fails with 400 `declare_index`.
 
 **Path publish** — a deploy to one top-level folder of a site (`DeployRequest.path`, e.g.
 `PAY-412`, spelled as in `packages/shared/src/publish-path.ts`): the files sent (each under the

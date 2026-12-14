@@ -2,16 +2,18 @@
  * Site data conformance: the document store (@fling/api/servers/site-data) over a Table adapter,
  * so site servers' data behaves the same on every backend: sites kept apart, conditions, numbers
  * added in place, expiry, lists by id and by index (the encoding's byte order), the capped scan,
- * batches and their limit, the quota, index backfill and deleting a site's data. Each test uses
- * new random site ids, so a shared table needs no cleanup.
+ * batches and their limit, writes racing each other and a backfill, stale index entries, the quota,
+ * index backfill and deleting a site's data. Each test uses new random site ids, so a shared table
+ * needs no cleanup. Index grace is off and the capped scan small, so the suite runs quickly.
  */
 import { randomUUID } from 'node:crypto'
 import { ApiError } from '@fling/api/errors'
 import {
   type BatchOp,
+  encodeValue,
   type ListOptions,
-  SCAN_MAX,
   type SiteData,
+  type SiteDataOptions,
   type SiteDocument,
   siteData,
 } from '@fling/api/servers/site-data'
@@ -46,28 +48,47 @@ async function all(data: SiteData, collection: string, opts: ListOptions, limit:
 
 const ids = (docs: SiteDocument[]) => docs.map(d => d.id)
 
+const newSiteId = () => randomUUID().replaceAll('-', '').slice(0, 12)
+
+/** Declares an index and backfills it until it is ready. */
+async function indexed(data: SiteData, collection: string, fields: string[], limit = 100) {
+  await data.declareIndex(collection, fields)
+  let step = await data.backfillIndex(collection, fields, { limit })
+  while (!step.done) {
+    step = await data.backfillIndex(collection, fields, { cursor: step.cursor, limit })
+  }
+}
+
+/** Polls until `check` passes (a list deletes stale entries after it answers). */
+async function eventually(check: () => Promise<void>) {
+  for (let i = 0; ; i++) {
+    try {
+      return await check()
+    } catch (err) {
+      if (i >= 50) throw err
+      await new Promise(r => setTimeout(r, 50))
+    }
+  }
+}
+
 export function siteDataConformance(name: string, factory: () => Table | Promise<Table>) {
   describe(`Site data conformance: ${name}`, () => {
-    const site = async (opts: { quotaBytes?: number; now?: () => Date } = {}) =>
-      siteData(await factory(), {
-        siteId: randomUUID().replaceAll('-', '').slice(0, 12),
-        quotaBytes: opts.quotaBytes ?? 100 * MB,
-        now: opts.now,
+    const site = async (opts: Partial<SiteDataOptions> & { table?: Table } = {}) =>
+      siteData(opts.table ?? (await factory()), {
+        siteId: newSiteId(),
+        quotaBytes: 100 * MB,
+        indexGraceMs: 0,
+        ...opts,
       })
     const twoSites = async () => {
       const table = await factory()
-      const make = () =>
-        siteData(table, {
-          siteId: randomUUID().replaceAll('-', '').slice(0, 12),
-          quotaBytes: 100 * MB,
-        })
-      return [make(), make()] as const
+      return [await site({ table }), await site({ table })] as const
     }
 
     it('keeps two sites apart', async () => {
       const [a, b] = await twoSites()
       await a.collection('todos').put('1', { title: 'mine' })
-      await a.declareIndex('todos', ['title'])
+      await indexed(a, 'todos', ['title'])
       expect(await b.collection('todos').get('1')).toBeNull()
       expect((await b.collection('todos').list()).items).toEqual([])
       expect((await b.list('todos', { where: { title: 'mine' } })).items).toEqual([])
@@ -119,12 +140,29 @@ export function siteDataConformance(name: string, factory: () => Table | Promise
       expect(await todos.delete('1')).toBe(false)
     })
 
-    it('adds to numbers in place, even when writes race', async () => {
+    it('takes 20 creates at once in one collection', async () => {
+      const data = await site()
+      await indexed(data, 'posts', ['state'])
+      const posts = data.collection('posts')
+      await Promise.all(
+        Array.from({ length: 20 }, (_, i) => posts.create(`p${i}`, { state: 'live', i }))
+      )
+      expect(await all(data, 'posts', { where: { state: 'live' } }, 50)).toHaveLength(20)
+      const usage = await data.usage()
+      expect(usage.collections[0]?.docs).toBe(20)
+      const bytes = Array.from(
+        { length: 20 },
+        (_, i) => JSON.stringify({ state: 'live', i }).length
+      ).reduce((a, b) => a + b)
+      expect(usage.bytes).toBe(bytes)
+    })
+
+    it('adds to numbers in place, even with 20 updates of one document at once', async () => {
       const polls = (await site()).collection('polls')
       await polls.put('p', { yes: 0, label: 'x' })
-      await Promise.all(Array.from({ length: 5 }, () => polls.update('p', { yes: { inc: 1 } })))
+      await Promise.all(Array.from({ length: 20 }, () => polls.update('p', { yes: { inc: 1 } })))
       await polls.update('p', { no: { inc: 2 } })
-      expect(await polls.get('p')).toMatchObject({ yes: 5, no: 2 })
+      expect(await polls.get('p')).toMatchObject({ yes: 20, no: 2 })
       expect(await code(polls.update('p', { label: { inc: 1 } }))).toBe('not_a_number')
     })
 
@@ -168,9 +206,9 @@ export function siteDataConformance(name: string, factory: () => Table | Promise
 
     it('lists by index: equality, range, prefix and descending', async () => {
       const data = await site()
-      await data.declareIndex('people', ['age'])
-      await data.declareIndex('people', ['name'])
-      await data.declareIndex('people', ['member'])
+      await indexed(data, 'people', ['age'])
+      await indexed(data, 'people', ['name'])
+      await indexed(data, 'people', ['member'])
       const people = data.collection('people')
       const ages = [-1.5, 0, 3, 3, 10, 2e9, -200, 7]
       const names = ['amy', 'Bob', 'ann', 'a', 'é', '😀', 'b\u0000', 'ab']
@@ -215,7 +253,7 @@ export function siteDataConformance(name: string, factory: () => Table | Promise
 
     it('lists by a compound index: equality on the first field, a range on the second', async () => {
       const data = await site()
-      await data.declareIndex('posts', ['owner', 'at'])
+      await indexed(data, 'posts', ['owner', 'at'])
       const posts = data.collection('posts')
       for (const [i, [owner, at]] of (
         [
@@ -252,26 +290,21 @@ export function siteDataConformance(name: string, factory: () => Table | Promise
         ids(await all(data, 'small', { filter: d => (d.i as number) > 2, order: 'desc' }, 1))
       ).toEqual(['d4', 'd3'])
 
-      const items: BatchOp[] = []
-      for (let i = 0; i <= SCAN_MAX; i++) {
-        items.push({ put: ['big', `d${String(i).padStart(4, '0')}`, { i }] })
-      }
-      for (let i = 0; i < items.length; i += 12) await data.batch(items.slice(i, i + 12))
-      expect(await code(data.list('big', { where: { i: 3 } }))).toBe('declare_index')
-      await data.declareIndex('big', ['i'])
-      expect(await code(data.list('big', { where: { i: 3 } }))).toBe('index_building')
-      let step = await data.backfillIndex('big', ['i'], { limit: 300 })
-      while (!step.done)
-        step = await data.backfillIndex('big', ['i'], { cursor: step.cursor, limit: 300 })
-      expect(ids((await data.list('big', { where: { i: { gte: 999 } } })).items)).toEqual([
-        'd0999',
-        'd1000',
+      // Past the cap, a list by a field with no index asks for one.
+      const capped = await site({ scanMax: 4 })
+      for (let i = 0; i < 5; i++) await capped.collection('big').put(`d${i}`, { i })
+      expect(await code(capped.list('big', { where: { i: 3 } }))).toBe('declare_index')
+      expect(await code(capped.list('big', { filter: () => true }))).toBe('declare_index')
+      await indexed(capped, 'big', ['i'], 2)
+      expect(ids((await capped.list('big', { where: { i: { gte: 3 } } })).items)).toEqual([
+        'd3',
+        'd4',
       ])
-    }, 120_000)
+    })
 
     it('a batch writes all or nothing, within the limit', async () => {
       const data = await site()
-      await data.declareIndex('votes', ['poll'])
+      await indexed(data, 'votes', ['poll'])
       await data.collection('votes').put('p:ada', { poll: 'p', choice: 'a' })
       await data.collection('polls').put('p', { a: 0 })
       // The vote exists: nothing is written.
@@ -294,7 +327,7 @@ export function siteDataConformance(name: string, factory: () => Table | Promise
         'p:bob',
       ])
 
-      // 12 votes need 12 documents, 12 index entries and the collection: 25.
+      // 12 votes are 12 documents and 12 index entries: 24.
       const vote = (i: number): BatchOp => ({ put: ['votes', `q:${i}`, { poll: 'q' }] })
       await data.batch(Array.from({ length: 12 }, (_, i) => vote(i)))
       expect(await code(data.batch(Array.from({ length: 13 }, (_, i) => vote(100 + i))))).toBe(
@@ -318,15 +351,23 @@ export function siteDataConformance(name: string, factory: () => Table | Promise
       expect((await data.usage()).bytes).toBe(JSON.stringify({ s: 'x'.repeat(600) }).length)
     })
 
-    it('backfills a new index on existing documents, and drops one', async () => {
-      const data = await site()
+    it('backfills a new index on existing documents after its grace, and drops one', async () => {
+      const table = await factory()
+      const siteId = newSiteId()
+      const data = await site({ table, siteId, scanMax: 5 })
       const tasks = data.collection('tasks')
       for (let i = 0; i < 7; i++) await tasks.put(`t${i}`, { state: i < 3 ? 'open' : 'done' })
-      expect(await data.declareIndex('tasks', ['state'])).toEqual({
+      expect(await data.declareIndex('tasks', ['state'])).toMatchObject({
         fields: ['state'],
         state: 'building',
       })
+      // Too many documents to read them all: the list waits for the index.
       expect(await code(tasks.list({ where: { state: 'open' } }))).toBe('index_building')
+      // Within the grace the backfill waits, for writes that read the indexes before.
+      const waiting = await site({ table, siteId, indexGraceMs: 60_000 })
+      const early = await waiting.backfillIndex('tasks', ['state'])
+      expect(early.done).toBe(false)
+      expect(Date.parse(early.notBefore as string)).toBeGreaterThan(Date.now())
       // Written while building: kept by the write itself.
       await tasks.put('t7', { state: 'open' })
       await tasks.update('t0', { state: 'done' })
@@ -343,24 +384,71 @@ export function siteDataConformance(name: string, factory: () => Table | Promise
 
       await data.dropIndex('tasks', ['state'])
       expect(await code(data.declareIndex('tasks', ['state']))).toBe('index_dropping')
-      // A dropped index isn't used: the list reads the collection.
-      expect(ids((await tasks.list({ where: { state: 'open' } })).items)).toEqual([
-        't1',
-        't2',
-        't7',
-      ])
+      expect((await waiting.purgeIndex('tasks', ['state'])).notBefore).toBeDefined()
       let purge = await data.purgeIndex('tasks', ['state'], { limit: 3 })
       while (!purge.done) purge = await data.purgeIndex('tasks', ['state'], { limit: 3 })
       expect(await data.indexes('tasks')).toEqual([])
-      expect(await data.declareIndex('tasks', ['state'])).toEqual({
-        fields: ['state'],
-        state: 'building',
+      expect(await data.declareIndex('tasks', ['state'])).toMatchObject({ state: 'building' })
+    })
+
+    it('a write racing a backfill leaves lists by the index right', async () => {
+      const table = await factory()
+      const siteId = newSiteId()
+      // Between the backfill reading the documents and writing their entries, t1 changes.
+      let race: (() => Promise<unknown>) | undefined
+      const racing = new Proxy(table, {
+        get(target, prop) {
+          const value = Reflect.get(target, prop)
+          if (prop !== 'query') return typeof value === 'function' ? value.bind(target) : value
+          return async (pk: string, opts?: object) => {
+            const page = await target.query(pk, opts)
+            const run = pk.startsWith('sd#') ? race : undefined
+            race = undefined
+            if (run) await run()
+            return page
+          }
+        },
+      })
+      const data = await site({ table: racing, siteId })
+      const writer = await site({ table, siteId })
+      const tasks = data.collection('tasks')
+      for (let i = 0; i < 4; i++) await tasks.put(`t${i}`, { state: 'open' })
+      await data.declareIndex('tasks', ['state'])
+      race = () => writer.collection('tasks').update('t1', { state: 'done' })
+      let step = await data.backfillIndex('tasks', ['state'])
+      while (!step.done) step = await data.backfillIndex('tasks', ['state'], step)
+      expect(race).toBeUndefined()
+      expect(ids(await all(data, 'tasks', { where: { state: 'open' } }, 1))).toEqual([
+        't0',
+        't2',
+        't3',
+      ])
+      expect(ids(await all(data, 'tasks', { where: { state: 'done' } }, 1))).toEqual(['t1'])
+    })
+
+    it('skips a stale index entry and deletes it', async () => {
+      const table = await factory()
+      const siteId = newSiteId()
+      const data = await site({ table, siteId })
+      await indexed(data, 'tasks', ['state'])
+      await data.collection('tasks').put('t1', { state: 'done' })
+      // Entries as a backfill racing writes leaves them: for a value t1 no longer has, and for a
+      // document that is gone (the store's own keys, which only this suite names).
+      const pk = `sx#${siteId}#tasks#state`
+      const stale = [`${encodeValue('open')}#t1`, `${encodeValue('open')}#gone`]
+      await table.put({ pk, sk: stale[0] as string, id: 't1', rev: 'old' })
+      await table.put({ pk, sk: stale[1] as string, id: 'gone', rev: 'old' })
+      expect((await data.list('tasks', { where: { state: 'open' } })).items).toEqual([])
+      expect(ids((await data.list('tasks', { where: { state: 'done' } })).items)).toEqual(['t1'])
+      await eventually(async () => {
+        const left = (await table.query(pk)).items.map(i => i.sk)
+        expect(left.filter(sk => stale.includes(sk))).toEqual([])
       })
     })
 
     it("deletes all of a site's data a batch at a time", async () => {
       const data = await site()
-      await data.declareIndex('a', ['k'])
+      await indexed(data, 'a', ['k'])
       for (let i = 0; i < 30; i++) await data.collection('a').put(`d${i}`, { k: i })
       await data.collection('b').put('x', { s: 1 }, { expiresIn: 60 })
       let step = await data.deleteAll({ limit: 20 })

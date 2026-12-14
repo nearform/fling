@@ -9,6 +9,7 @@ import type { Table } from '../../table/types.ts'
 import type { Deps } from '../../types.ts'
 import { SiteData } from './store.ts'
 
+export { encodeValue } from './encoding.ts'
 export * from './store.ts'
 
 /** The most bytes of documents a site may keep: an admin's raise, or `SITE_DATA_BYTES`. */

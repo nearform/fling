@@ -14,29 +14,36 @@
  *
  * A document item keeps the author's JSON object in `d`, its revision `_rev` (random, new on every
  * write), `_updated` and its size in bytes (the UTF-8 of `d` as JSON, at most DOCUMENT_MAX_BYTES).
- * The collection item is the collection's usage (`bytes`, `docs`), its indexes and their state
- * (`indexes`), and `n`, a count of its writes. An index's name is its fields joined by `,`.
+ * An index entry names its document's id and the `_rev` it was written for. The collection item
+ * is the collection's usage (`bytes`, `docs`) and its indexes (`indexes`, changed on `iv`). An
+ * index's name is its fields joined by `,`.
  *
- * Every write of documents is one `transact`: each document (conditional on the `_rev` that was
- * read, or `ifAbsent`), its index entries, and the item of each collection it touches,
- * conditional on the `n` that was read. That condition makes a write see the indexes and the
- * usage as they are when it lands, so an index never points at a stale document and the usage
- * never drifts; a write that lost a race reads again and retries. The author's own conditions
- * (`create`, a `rev`) are judged on what was read each time, so they fail as 409 `conflict`.
+ * Writes contend per document only. A write reads the documents it changes and the collections'
+ * items (for their indexes, with no condition), then writes each document with its index entries
+ * in one `transact`, conditional on the `_rev` it read (or `ifAbsent`); a write that lost a race to
+ * the same document reads again and retries. The author's own conditions (`create`, a `rev`) are
+ * judged on what was read each time, so they fail as 409 `conflict`. After the transact, the
+ * collections' usage takes the change in bytes with an unconditioned `add`.
  *
  * Expiry is the Table's: a document with `expiresIn`, and its index entries, carry `expiresAt`
  * and read as gone from that instant. Its size is kept in a size item that does not expire, so the
  * next write of that id, or `sweepExpired`, takes it off the usage.
  *
  * Quota: a write that adds bytes fails with 413 `quota_exceeded` when the site's documents would
- * be over `quotaBytes`, summed over its collections. Reads never fail for quota. Writes to
- * different collections don't wait for each other, so two racing ones can pass it by one write.
+ * be over `quotaBytes`, summed over its collections as read before the write. Reads never fail for
+ * quota. The quota is soft by the writes in flight: racing writes may each pass it.
  *
- * Indexes: `declareIndex` adds one (building, while the collection has documents),
- * `backfillIndex` writes its entries a page at a time and marks it ready, and list answers 409
- * `index_building` until then. `dropIndex` stops writes keeping it, and `purgeIndex` deletes its
- * entries a page at a time and then forgets it. A list on fields with no index reads the whole
- * collection, up to SCAN_MAX documents, and past that fails with 400 `declare_index`.
+ * Indexes: a write keeps the indexes it read. `declareIndex` marks a new one building `since` now;
+ * every write that read the index set before that has finished INDEX_GRACE_MS later, and every
+ * later write keeps the index itself, so `backfillIndex` waits out the grace and then writes the
+ * entries of the documents already there, and marks the index ready. Until then a list on it reads
+ * the collection if that is small enough, and otherwise answers 409 `index_building`. `dropIndex`
+ * works in reverse: writes stop keeping it at once, and `purgeIndex` deletes its entries once the
+ * grace has passed, then forgets it. A backfill racing a write can leave an entry that no longer
+ * fits its document: a list by index drops any entry whose document is gone or whose values no
+ * longer give the entry's key, and deletes it afterwards. A list on fields with no index reads the
+ * whole collection, up to `scanMax` documents (SCAN_MAX), and past that fails with 400
+ * `declare_index`.
  */
 import { isStorableText } from '@fling/shared'
 import { ApiError, badRequest, conflict, notFound } from '../../lib/errors.ts'
@@ -48,6 +55,7 @@ import {
   encodeCursor,
   fieldEquals,
   ifAbsent,
+  ifExists,
   type Key,
   type Table,
   type TableItem,
@@ -83,8 +91,17 @@ export const LIST_MAX_LIMIT = 1000
 /** The longest `expiresIn`, in seconds (ten years). */
 export const EXPIRES_IN_MAX = 10 * 365 * 24 * 3600
 
-/** How often a write that lost a race reads again before it answers 429 `busy`. */
-const MAX_ATTEMPTS = 10
+/**
+ * How long after an index is declared or dropped every write that read the index set before has
+ * finished: the longest a site server's request runs on any platform (AWS: 120 s), with a margin.
+ */
+export const INDEX_GRACE_MS = 150_000
+
+/**
+ * How often a write that lost a race to the same document reads again before it answers 429
+ * `busy`: enough for a few dozen writes to one document at once.
+ */
+const MAX_ATTEMPTS = 30
 
 /** Fields Fling adds to a document as it is read; dropped from a document being written. */
 const OWN_FIELDS = new Set(['id', '_rev', '_updated', '_expires'])
@@ -105,6 +122,8 @@ export type IndexState = 'building' | 'ready' | 'dropping'
 export interface IndexInfo {
   fields: string[]
   state: IndexState
+  /** when it was declared (building) or dropped (dropping) */
+  since?: string
 }
 
 /** A condition on one field in a list's `where`: equality, a range, or a string prefix. */
@@ -177,12 +196,18 @@ export interface SiteDataOptions {
   /** the most bytes of documents the site may keep (`SITE_DATA_BYTES`, or an admin's raise) */
   quotaBytes: number
   now?: () => Date
+  /** how long a backfill or purge waits after the index changed (INDEX_GRACE_MS) */
+  indexGraceMs?: number
+  /** the most documents a list with no index reads (SCAN_MAX) */
+  scanMax?: number
 }
 
 /** A resumable step of work: `done`, or call again (with `cursor` where one is returned). */
 export interface Step {
   done: boolean
   cursor?: string
+  /** not before this time: the index's grace has not passed yet */
+  notBefore?: string
 }
 
 const tooLarge = (message: string, code = 'too_large') => new ApiError(413, code, message)
@@ -197,8 +222,14 @@ interface DocItem extends TableItem {
 interface CollectionItem extends TableItem {
   bytes: number
   docs: number
-  n: number
+  /** changes with every change of `indexes` */
+  iv?: number
   indexes?: Record<string, IndexInfo>
+}
+
+interface EntryItem extends TableItem {
+  id: string
+  rev?: string
 }
 
 interface SizeItem extends TableItem {
@@ -214,6 +245,9 @@ const isIncrement = (v: unknown): v is Increment =>
 const bytesOf = (d: unknown) => Buffer.byteLength(JSON.stringify(d), 'utf8')
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
+/** A pause before another try: random, growing with the attempt, at most 200 ms. */
+const backoff = (attempt: number) => sleep(Math.random() * Math.min(200, 5 * 2 ** attempt))
 
 /** Checks a collection name or a document id: 1–128 characters, no `#`, storable. */
 export function checkName(kind: 'collection' | 'id', name: unknown): string {
@@ -503,6 +537,8 @@ export class Collection {
 /** One site's data. */
 export class SiteData {
   private readonly now: () => Date
+  private readonly graceMs: number
+  private readonly scanMax: number
 
   constructor(
     private readonly table: Table,
@@ -512,6 +548,8 @@ export class SiteData {
       throw new Error('site data needs a site id')
     }
     this.now = opts.now ?? (() => new Date())
+    this.graceMs = opts.indexGraceMs ?? INDEX_GRACE_MS
+    this.scanMax = opts.scanMax ?? SCAN_MAX
   }
 
   private get usagePk() {
@@ -578,9 +616,9 @@ export class SiteData {
   }
 
   /**
-   * Writes all of `ops` or none: at most TRANSACT_MAX items in all, counting index entries and
-   * each collection's item (400 `batch_too_large`), each document at most once. Returns each
-   * document as written (null for a delete).
+   * Writes all of `ops` or none: at most TRANSACT_MAX items in all, counting index entries
+   * (400 `batch_too_large`), each document at most once. Returns each document as written (null
+   * for a delete).
    */
   async batch(ops: BatchOp[]): Promise<(SiteDocument | null)[]> {
     if (!Array.isArray(ops) || ops.length === 0) {
@@ -593,27 +631,41 @@ export class SiteData {
       throw badRequest('A batch writes each document at most once', 'invalid_batch')
     }
     for (let attempt = 1; ; attempt++) {
+      const write = await this.prepare(plans)
       try {
-        return await this.attempt(plans)
+        if (write.ops.length > 0) await this.table.transact(write.ops)
       } catch (err) {
         if (!(err instanceof ConditionFailed)) throw err
         if (attempt >= MAX_ATTEMPTS) {
-          throw new ApiError(429, 'busy', 'Too many writes to this data at once: try again')
+          throw new ApiError(429, 'busy', 'Too many writes to this document at once: try again')
         }
-        await sleep(Math.random() * 10 * attempt)
+        await backoff(attempt)
+        continue
       }
+      await Promise.all(
+        [...write.usage].map(([collection, change]) => this.addUsage(collection, change))
+      )
+      return write.results
     }
   }
 
   private batchTooLarge(count: number) {
     return badRequest(
-      `A batch writes at most ${TRANSACT_MAX} items, counting each document's index entries and each collection it touches; this one needs ${count}. Split it.`,
+      `A batch writes at most ${TRANSACT_MAX} items, counting each document's index entries; this one needs ${count}. Split it.`,
       'batch_too_large'
     )
   }
 
-  /** One try at a batch: read, judge, and write in one transact (ConditionFailed: lost a race). */
-  private async attempt(plans: Plan[]): Promise<(SiteDocument | null)[]> {
+  /**
+   * Reads what a batch changes and judges it: the transact that writes it (each document
+   * conditional on what was read), the documents as they will be, and each collection's change
+   * in usage.
+   */
+  private async prepare(plans: Plan[]): Promise<{
+    ops: TransactOp[]
+    results: (SiteDocument | null)[]
+    usage: Map<string, { bytes: number; docs: number }>
+  }> {
     const now = this.now()
     const nowIso = now.toISOString()
     const [collections, current] = await Promise.all([
@@ -626,19 +678,7 @@ export class SiteData {
       ),
     ])
     const byName = new Map(collections.map(c => [c.sk.slice('data#'.length), c]))
-    const touched = new Map<string, { item: CollectionItem; existed: boolean }>()
-    const touch = (name: string) => {
-      let t = touched.get(name)
-      if (!t) {
-        const existing = byName.get(name)
-        const k = this.collectionKey(name)
-        t = existing
-          ? { item: { ...existing }, existed: true }
-          : { item: { ...k, bytes: 0, docs: 0, n: 0 }, existed: false }
-        touched.set(name, t)
-      }
-      return t.item
-    }
+    const usage = new Map<string, { bytes: number; docs: number }>()
     const ops: TransactOp[] = []
     const results: (SiteDocument | null)[] = []
     let added = 0
@@ -679,42 +719,38 @@ export class SiteData {
       results.push(next ? toDocument(next) : null)
       if (!old && !next && !size) return
 
-      const col = touch(p.collection)
       // An expired document's size, kept past its expiry, comes off the usage now.
       const oldBytes = old ? old.size : (size?.bytes ?? 0)
-      const oldDocs = old || size ? 1 : 0
-      col.bytes += (next?.size ?? 0) - oldBytes
-      col.docs += (next ? 1 : 0) - oldDocs
+      const change = usage.get(p.collection) ?? { bytes: 0, docs: 0 }
+      change.bytes += (next?.size ?? 0) - oldBytes
+      change.docs += (next ? 1 : 0) - (old || size ? 1 : 0)
+      usage.set(p.collection, change)
       added += (next?.size ?? 0) - oldBytes
 
       if (next) ops.push({ put: next, cond: old ? fieldEquals('_rev', old._rev) : ifAbsent })
       else if (old) ops.push({ delete: docKey, cond: fieldEquals('_rev', old._rev) })
 
-      for (const [name, info] of Object.entries(col.indexes ?? {})) {
+      const indexes = byName.get(p.collection)?.indexes ?? {}
+      for (const [name, info] of Object.entries(indexes)) {
         if (info.state === 'dropping') continue
         const pk = this.entryPk(p.collection, name)
         const was = old ? entrySk(info.fields, old.d, p.id, false) : null
         const sk = next ? entrySk(info.fields, next.d, p.id, true) : null
         if (was && was !== sk) ops.push({ delete: { pk, sk: was } })
-        // Written even when unchanged: a building index may not have it yet.
-        if (sk) ops.push({ put: { pk, sk, id: p.id, expiresAt: next?.expiresAt } })
+        // Written even when unchanged: it names the new revision, and a building index may not
+        // have it yet.
+        if (sk && next) {
+          ops.push({ put: { pk, sk, id: p.id, rev: next._rev, expiresAt: next.expiresAt } })
+        }
       }
 
       const sizeKey = this.sizeKey(p.collection, p.id)
       if (next?.expiresAt) ops.push({ put: { ...sizeKey, bytes: next.size } })
-      else if (size) ops.push({ delete: sizeKey })
+      else if (size) ops.push({ delete: sizeKey, cond: ifExists })
     })
 
-    for (const { item, existed } of touched.values()) {
-      const n = item.n
-      ops.push({
-        put: { ...item, n: n + 1 },
-        cond: existed ? fieldEquals('n', n) : ifAbsent,
-      })
-    }
-
     if (added > 0) {
-      const total = collections.reduce((sum, c) => sum + c.bytes, 0) + added
+      const total = collections.reduce((sum, c) => sum + (c.bytes ?? 0), 0) + added
       if (total > this.opts.quotaBytes) {
         throw tooLarge(
           `This site's data would be over its quota of ${formatBytes(this.opts.quotaBytes)}: delete some documents, or ask an admin to raise it`,
@@ -723,8 +759,27 @@ export class SiteData {
       }
     }
     if (ops.length > TRANSACT_MAX) throw this.batchTooLarge(ops.length)
-    if (ops.length > 0) await this.table.transact(ops)
-    return results
+    return { ops, results, usage }
+  }
+
+  /** Adds a write's change to a collection's usage, making its item if it has none. */
+  private async addUsage(collection: string, change: { bytes: number; docs: number }) {
+    if (change.bytes === 0 && change.docs === 0) return
+    const k = this.collectionKey(collection)
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await this.table.update(k.pk, k.sk, { add: change })
+        return
+      } catch (err) {
+        if (!(err instanceof ConditionFailed)) throw err
+      }
+      try {
+        await this.table.put({ ...k, ...change, iv: 0 }, ifAbsent)
+        return
+      } catch (err) {
+        if (!(err instanceof ConditionFailed) || attempt >= MAX_ATTEMPTS) throw err
+      }
+    }
   }
 
   /** A page of a collection's documents (see ListOptions). */
@@ -750,28 +805,31 @@ export class SiteData {
 
     const matches = (doc: SiteDocument) =>
       where.every(([f, c]) => holds(doc[f], c)) && (!opts.filter || opts.filter(doc))
+    const fields = where.map(([f]) => f)
 
     if (!opts.filter) {
       const indexes = (await this.collectionItem(collection))?.indexes ?? {}
       const chosen = chooseIndex(indexes, where)
-      if (chosen) {
-        if (chosen.info.state === 'building') {
-          throw conflict(
-            `The index on ${chosen.info.fields.join(', ')} of ${collection} is still being built: try again in a minute`,
+      if (chosen?.info.state === 'building') {
+        // A small collection answers by reading it all; a large one waits for its index.
+        return this.readAll(collection, matches, limit, reverse, opts.cursor, () =>
+          conflict(
+            `The index on ${chosen.info.fields.join(', ')} of ${collection} is still being built: try again in a few minutes`,
             'index_building'
           )
-        }
+        )
+      }
+      if (chosen) {
         return this.listByIndex(collection, chosen, where, matches, limit, reverse, opts.cursor)
       }
     }
-    return this.readAll(
-      collection,
-      where.map(([f]) => f),
-      matches,
-      limit,
-      reverse,
-      opts.cursor
-    )
+    return this.readAll(collection, matches, limit, reverse, opts.cursor, () => {
+      const what = fields.length ? fields.join(', ') : 'the fields you filter by'
+      return badRequest(
+        `${collection} has more than ${this.scanMax} documents, so a list by ${what} needs an index: declare one in fling.json ("indexes": { "${collection}": [${fields.map(f => JSON.stringify(f)).join(', ') || '"<field>"'}] })`,
+        'declare_index'
+      )
+    })
   }
 
   private async listByIndex(
@@ -817,50 +875,65 @@ export class SiteData {
         }
       }
     }
-    const page = await this.table.query(this.entryPk(collection, chosen.name), {
+    const pk = this.entryPk(collection, chosen.name)
+    const page = await this.table.query(pk, {
       skPrefix,
       limit,
       reverse,
       cursor: cursor ?? (start === undefined ? undefined : encodeCursor(start)),
     })
-    const entries: TableItem[] = []
+    const entries: EntryItem[] = []
     let ended = !page.cursor
-    for (const e of page.items) {
+    for (const e of page.items as EntryItem[]) {
       if (stop?.(e.sk)) {
         ended = true
         break
       }
       entries.push(e)
     }
-    const docs = await this.table.getMany(
-      entries.map(e => ({ pk: this.docPk(collection), sk: e.id as string }))
-    )
-    // An entry is written with its document, but the document may change after the entry is read.
-    const items = (docs as (DocItem | null)[])
-      .filter((d): d is DocItem => d !== null)
-      .map(toDocument)
-      .filter(matches)
+    const docs = (await this.table.getMany(
+      entries.map(e => ({ pk: this.docPk(collection), sk: e.id }))
+    )) as (DocItem | null)[]
+    const items: SiteDocument[] = []
+    const stale: EntryItem[] = []
+    entries.forEach((e, i) => {
+      const doc = docs[i]
+      if (!doc || entrySk(chosen.info.fields, doc.d, doc.sk, false) !== e.sk) stale.push(e)
+      else {
+        const item = toDocument(doc)
+        if (matches(item)) items.push(item)
+      }
+    })
+    if (stale.length) void this.deleteStale(pk, stale)
     const lastEntry = entries[entries.length - 1]
     return ended || !lastEntry ? { items } : { items, cursor: encodeCursor(lastEntry.sk) }
   }
 
-  /** A list with no index: the whole collection, if it has at most SCAN_MAX documents. */
+  /**
+   * Deletes entries that no longer fit their documents, each only while it names the revision it
+   * was read with (a write meanwhile may have put it back). Best effort: a list never waits on it.
+   */
+  private async deleteStale(pk: string, stale: EntryItem[]): Promise<void> {
+    await Promise.allSettled(stale.map(e => this.table.delete(pk, e.sk, fieldEquals('rev', e.rev))))
+  }
+
+  /**
+   * A list with no index (or one still building): the whole collection, if it has at most
+   * `scanMax` documents, and otherwise the error `tooMany` makes.
+   */
   private async readAll(
     collection: string,
-    fields: string[],
     matches: (doc: SiteDocument) => boolean,
     limit: number,
     reverse: boolean,
-    cursor: string | undefined
+    cursor: string | undefined,
+    tooMany: () => ApiError
   ): Promise<ListPage> {
-    const page = await this.table.query(this.docPk(collection), { limit: SCAN_MAX + 1, reverse })
-    if (page.items.length > SCAN_MAX) {
-      const what = fields.length ? fields.join(', ') : 'the fields you filter by'
-      throw badRequest(
-        `${collection} has more than ${SCAN_MAX} documents, so a list by ${what} needs an index: declare one in fling.json ("indexes": { "${collection}": [${fields.map(f => JSON.stringify(f)).join(', ') || '"<field>"'}] })`,
-        'declare_index'
-      )
-    }
+    const page = await this.table.query(this.docPk(collection), {
+      limit: this.scanMax + 1,
+      reverse,
+    })
+    if (page.items.length > this.scanMax) throw tooMany()
     const after = cursor === undefined ? undefined : decodeCursor(cursor)
     const all = (page.items as DocItem[])
       .filter(i => after === undefined || (reverse ? -1 : 1) * compareSk(i.sk, after) > 0)
@@ -871,41 +944,56 @@ export class SiteData {
     return all.length > limit && last ? { items, cursor: encodeCursor(last.id) } : { items }
   }
 
-  /** Changes a collection's item (its indexes), retrying when a write lands in between. */
-  private async changeCollection(
+  /**
+   * Changes a collection's indexes: `change` edits a copy and says whether it changed anything.
+   * Conditional on `iv` alone, so writes adding to the usage meanwhile don't get in the way.
+   */
+  private async changeIndexes(
     collection: string,
-    change: (item: CollectionItem) => boolean
-  ): Promise<CollectionItem> {
+    change: (indexes: Record<string, IndexInfo>) => boolean
+  ): Promise<Record<string, IndexInfo>> {
+    const k = this.collectionKey(collection)
     for (let attempt = 1; ; attempt++) {
       const existing = await this.collectionItem(collection)
-      const item: CollectionItem = existing
-        ? { ...existing, indexes: { ...existing.indexes } }
-        : { ...this.collectionKey(collection), bytes: 0, docs: 0, n: 0, indexes: {} }
-      if (!change(item)) return item
+      const indexes = { ...existing?.indexes }
+      if (!change(indexes)) return indexes
       try {
-        await this.table.put(
-          { ...item, n: item.n + 1 },
-          existing ? fieldEquals('n', existing.n) : ifAbsent
-        )
-        return item
+        if (existing) {
+          await this.table.update(
+            k.pk,
+            k.sk,
+            { set: { indexes, iv: (existing.iv ?? 0) + 1 } },
+            fieldEquals('iv', existing.iv)
+          )
+        } else {
+          await this.table.put({ ...k, bytes: 0, docs: 0, iv: 1, indexes }, ifAbsent)
+        }
+        return indexes
       } catch (err) {
         if (!(err instanceof ConditionFailed) || attempt >= MAX_ATTEMPTS) throw err
-        await sleep(Math.random() * 10 * attempt)
+        await backoff(attempt)
       }
     }
   }
 
+  /** When an index's grace ends (INDEX_GRACE_MS after `since`), if it hasn't yet. */
+  private graceEnds(info: IndexInfo): string | undefined {
+    if (!info.since) return undefined
+    const ends = Date.parse(info.since) + this.graceMs
+    return ends > this.now().getTime() ? new Date(ends).toISOString() : undefined
+  }
+
   /**
-   * Declares an index on a collection: ready at once when the collection is empty, otherwise
-   * building until `backfillIndex` has been through it. Declaring one it has already is a no-op;
-   * one still being dropped is 409 `index_dropping`.
+   * Declares an index on a collection, building from now until `backfillIndex` has been through
+   * the collection. Declaring one it has already is a no-op; one still being dropped is 409
+   * `index_dropping`.
    */
   async declareIndex(collection: string, fields: readonly string[]): Promise<IndexInfo> {
     checkName('collection', collection)
     const f = checkIndexFields(fields)
     const name = indexName(f)
-    const item = await this.changeCollection(collection, c => {
-      const had = c.indexes?.[name]
+    const indexes = await this.changeIndexes(collection, all => {
+      const had = all[name]
       if (had?.state === 'dropping') {
         throw conflict(
           `The index on ${f.join(', ')} of ${collection} is still being removed: declare it again once it has gone`,
@@ -913,16 +1001,17 @@ export class SiteData {
         )
       }
       if (had) return false
-      c.indexes = { ...c.indexes, [name]: { fields: f, state: c.docs > 0 ? 'building' : 'ready' } }
+      all[name] = { fields: f, state: 'building', since: this.now().toISOString() }
       return true
     })
-    return item.indexes?.[name] as IndexInfo
+    return indexes[name] as IndexInfo
   }
 
   /**
    * Writes a building index's entries for one page of the collection's documents (`limit`), and
-   * marks the index ready after the last. Resumable: call again with the cursor it returns. A
-   * document written meanwhile keeps its own entry, so it is skipped here.
+   * marks the index ready after the last. Resumable: call again with the cursor it returns, or
+   * after `notBefore` while its grace hasn't passed. A write racing it can leave an entry that no
+   * longer fits its document, which a list skips and deletes.
    */
   async backfillIndex(
     collection: string,
@@ -933,57 +1022,49 @@ export class SiteData {
     const name = indexName(checkIndexFields(fields))
     const info = (await this.collectionItem(collection))?.indexes?.[name]
     if (!info || info.state !== 'building') return { done: true }
+    const notBefore = this.graceEnds(info)
+    if (notBefore) return { done: false, cursor: opts.cursor, notBefore }
     const page = await this.table.query(this.docPk(collection), {
-      limit: opts.limit ?? 50,
+      limit: opts.limit ?? 100,
       cursor: opts.cursor,
     })
-    await Promise.all(
-      (page.items as DocItem[]).map(async doc => {
-        const sk = entrySk(info.fields, doc.d, doc.sk, false)
-        if (!sk) return
-        try {
-          // Rewriting the document as read, on its revision, keeps the entry from going stale.
-          await this.table.transact([
-            { put: doc, cond: fieldEquals('_rev', doc._rev) },
-            {
-              put: {
-                pk: this.entryPk(collection, name),
-                sk,
-                id: doc.sk,
-                expiresAt: doc.expiresAt,
-              },
-            },
-          ])
-        } catch (err) {
-          if (!(err instanceof ConditionFailed)) throw err
-        }
-      })
-    )
+    const pk = this.entryPk(collection, name)
+    const puts: TransactOp[] = []
+    for (const doc of page.items as DocItem[]) {
+      const sk = entrySk(info.fields, doc.d, doc.sk, false)
+      if (sk) puts.push({ put: { pk, sk, id: doc.sk, rev: doc._rev, expiresAt: doc.expiresAt } })
+    }
+    for (let i = 0; i < puts.length; i += TRANSACT_MAX) {
+      await this.table.transact(puts.slice(i, i + TRANSACT_MAX))
+    }
     if (page.cursor) return { done: false, cursor: page.cursor }
-    await this.changeCollection(collection, c => {
-      const had = c.indexes?.[name]
+    await this.changeIndexes(collection, all => {
+      const had = all[name]
       if (had?.state !== 'building') return false
-      c.indexes = { ...c.indexes, [name]: { ...had, state: 'ready' } }
+      all[name] = { fields: had.fields, state: 'ready' }
       return true
     })
     return { done: true }
   }
 
-  /** Stops an index answering and being kept; `purgeIndex` then deletes its entries. */
+  /**
+   * Stops an index answering and being kept, from now; `purgeIndex` deletes its entries once
+   * its grace has passed.
+   */
   async dropIndex(collection: string, fields: readonly string[]): Promise<void> {
     checkName('collection', collection)
     const name = indexName(checkIndexFields(fields))
-    await this.changeCollection(collection, c => {
-      const had = c.indexes?.[name]
+    await this.changeIndexes(collection, all => {
+      const had = all[name]
       if (!had || had.state === 'dropping') return false
-      c.indexes = { ...c.indexes, [name]: { ...had, state: 'dropping' } }
+      all[name] = { fields: had.fields, state: 'dropping', since: this.now().toISOString() }
       return true
     })
   }
 
   /**
-   * Deletes up to `limit` of a dropped index's entries, and forgets the index once none are left.
-   * Resumable: call again until it is done.
+   * Deletes up to `limit` of a dropped index's entries once its grace has passed (`notBefore`
+   * until then), and forgets the index once none are left. Resumable: call again until it is done.
    */
   async purgeIndex(
     collection: string,
@@ -994,12 +1075,13 @@ export class SiteData {
     const name = indexName(checkIndexFields(fields))
     const info = (await this.collectionItem(collection))?.indexes?.[name]
     if (!info || info.state !== 'dropping') return { done: true }
+    const notBefore = this.graceEnds(info)
+    if (notBefore) return { done: false, notBefore }
     const pk = this.entryPk(collection, name)
     if (!(await this.drain(pk, undefined, { left: opts.limit ?? 500 }))) return { done: false }
-    await this.changeCollection(collection, c => {
-      if (c.indexes?.[name]?.state !== 'dropping') return false
-      const { [name]: _gone, ...rest } = c.indexes ?? {}
-      c.indexes = rest
+    await this.changeIndexes(collection, all => {
+      if (all[name]?.state !== 'dropping') return false
+      delete all[name]
       return true
     })
     return { done: true }

@@ -8,6 +8,7 @@ import { INVITATION_LINK_TTL_SECONDS } from '../src/auth/sign-in-link.ts'
 import { loadBaseConfig } from '../src/config.ts'
 import { SUPPRESSION_MS } from '../src/notifications/drain.ts'
 import { MAX_COUNTED_BYTES, MAX_COUNTED_PAGES } from '../src/rendering.ts'
+import { DOCUMENT_MAX_BYTES } from '../src/servers/site-data/store.ts'
 
 const DAY = 24 * 60 * 60
 
@@ -22,6 +23,7 @@ describe('the Guide facts pinned from the API', () => {
     expect(PINNED_GUIDE_FACTS['counted-page-max-size']).toBe(
       `${MAX_COUNTED_BYTES / 1024 / 1024} MB`
     )
+    expect(PINNED_GUIDE_FACTS['site-document-max']).toBe(`${DOCUMENT_MAX_BYTES / 1024} KB`)
   })
 
   it('match the default an instance gets when it configures nothing', () => {
@@ -30,5 +32,9 @@ describe('the Guide facts pinned from the API', () => {
     expect(PINNED_GUIDE_FACTS['server-timeout']).toBe(`${limits.timeoutSeconds} seconds`)
     expect(PINNED_GUIDE_FACTS['server-body-max']).toBe(`${limits.bodyBytes / 1024 / 1024} MB`)
     expect(PINNED_GUIDE_FACTS['server-rps']).toBe(String(limits.rps))
+    const { dataBytes, filesBytes, fileBytes } = loadBaseConfig({}).servers
+    expect(PINNED_GUIDE_FACTS['site-data-max']).toBe(`${dataBytes / 1024 / 1024} MB`)
+    expect(PINNED_GUIDE_FACTS['site-files-max']).toBe(`${filesBytes / 1024 / 1024 / 1024} GB`)
+    expect(PINNED_GUIDE_FACTS['site-file-max']).toBe(`${fileBytes / 1024 / 1024} MB`)
   })
 })

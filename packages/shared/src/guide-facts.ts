@@ -68,6 +68,14 @@ export const PINNED_GUIDE_FACTS = {
   'server-body-max': '10 MB',
   /** requests a second to one site's server, unless the instance says otherwise (`SERVER_RPS`) */
   'server-rps': '100',
+  /** the most site data one site keeps, unless the instance says otherwise (`SITE_DATA_BYTES`) */
+  'site-data-max': '100 MB',
+  /** the most site files one site keeps, unless the instance says otherwise (`SITE_FILES_BYTES`) */
+  'site-files-max': '1 GB',
+  /** the largest site file, unless the instance says otherwise (`SITE_FILE_BYTES`) */
+  'site-file-max': '25 MB',
+  /** the largest site data document (`DOCUMENT_MAX_BYTES`) */
+  'site-document-max': '64 KB',
   /** the most HTML pages a version can have and still count views (`MAX_COUNTED_PAGES`) */
   'counted-pages-max': '2,000',
   /** the largest HTML page a version can have and still count views (`MAX_COUNTED_BYTES`) */

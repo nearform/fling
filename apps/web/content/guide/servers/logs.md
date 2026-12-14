@@ -80,3 +80,8 @@ Both are recorded in the audit log.
 
 - Each line names the version that wrote it, so you can tell a rollback's lines from the newer
   version's.
+<!-- requires: siteData -->
+- On some Flings, each call the server makes to its [data and files](/guide/servers/data) is a line
+  too: `DATA`, the collection (or `files`) and what the server did, with its status and time. The
+  line never holds a document's contents. On other Flings these calls aren't in the log.
+<!-- /requires -->

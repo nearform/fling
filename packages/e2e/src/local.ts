@@ -252,6 +252,7 @@ async function nodeRuntime(): Promise<Runtime> {
           SESSION_SECRET: secret(),
           SITE_HMAC_KEY: secret(),
           SITE_SECRETS_KEY: randomBytes(32).toString('hex'),
+          SITE_DATA_KEY: secret(),
           MAIL_DRIVER: 'memory',
           MAIL_FROM: 'fling@mail.flingnode.lvh.me',
           INVITES: 'on',

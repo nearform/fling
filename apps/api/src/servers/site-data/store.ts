@@ -1,0 +1,1096 @@
+/**
+ * Site data: a site server's document store, written once over the Table port and bound to one
+ * site id (`siteData`). The caller names collections and ids, never a key: every pk is built here,
+ * so one site can't reach another's items.
+ *
+ * Items (all in the instance's Table):
+ *
+ * | Item | pk | sk |
+ * |---|---|---|
+ * | document | `sd#<siteId>#<collection>` | `<id>` |
+ * | index entry | `sx#<siteId>#<collection>#<index>` | `<encoded values>#<id>` |
+ * | collection | `su#<siteId>` | `data#<collection>` |
+ * | expiring document's size | `su#<siteId>` | `x#<collection>#<id>` |
+ *
+ * A document item keeps the author's JSON object in `d`, its revision `_rev` (random, new on every
+ * write), `_updated` and its size in bytes (the UTF-8 of `d` as JSON, at most DOCUMENT_MAX_BYTES).
+ * The collection item is the collection's usage (`bytes`, `docs`), its indexes and their state
+ * (`indexes`), and `n`, a count of its writes. An index's name is its fields joined by `,`.
+ *
+ * Every write of documents is one `transact`: each document (conditional on the `_rev` that was
+ * read, or `ifAbsent`), its index entries, and the item of each collection it touches,
+ * conditional on the `n` that was read. That condition makes a write see the indexes and the
+ * usage as they are when it lands, so an index never points at a stale document and the usage
+ * never drifts; a write that lost a race reads again and retries. The author's own conditions
+ * (`create`, a `rev`) are judged on what was read each time, so they fail as 409 `conflict`.
+ *
+ * Expiry is the Table's: a document with `expiresIn`, and its index entries, carry `expiresAt`
+ * and read as gone from that instant. Its size is kept in a size item that does not expire, so the
+ * next write of that id, or `sweepExpired`, takes it off the usage.
+ *
+ * Quota: a write that adds bytes fails with 413 `quota_exceeded` when the site's documents would
+ * be over `quotaBytes`, summed over its collections. Reads never fail for quota. Writes to
+ * different collections don't wait for each other, so two racing ones can pass it by one write.
+ *
+ * Indexes: `declareIndex` adds one (building, while the collection has documents),
+ * `backfillIndex` writes its entries a page at a time and marks it ready, and list answers 409
+ * `index_building` until then. `dropIndex` stops writes keeping it, and `purgeIndex` deletes its
+ * entries a page at a time and then forgets it. A list on fields with no index reads the whole
+ * collection, up to SCAN_MAX documents, and past that fails with 400 `declare_index`.
+ */
+import { isStorableText } from '@fling/shared'
+import { ApiError, badRequest, conflict, notFound } from '../../lib/errors.ts'
+import { newId, newSortableId } from '../../lib/ids.ts'
+import {
+  ConditionFailed,
+  compareSk,
+  decodeCursor,
+  encodeCursor,
+  fieldEquals,
+  ifAbsent,
+  type Key,
+  type Table,
+  type TableItem,
+  TRANSACT_MAX,
+  type TransactOp,
+} from '../../table/types.ts'
+import {
+  encodeValue,
+  escapeString,
+  HIGH,
+  type IndexValue,
+  isIndexValue,
+  tagOf,
+} from './encoding.ts'
+
+export type { IndexValue }
+
+/** The largest document: its JSON, in bytes of UTF-8. */
+export const DOCUMENT_MAX_BYTES = 64 * 1024
+/** The longest collection name or document id, in characters. */
+export const NAME_MAX_LENGTH = 128
+/** The longest field name an index may name, in characters. */
+export const INDEX_FIELD_MAX_LENGTH = 64
+/** The most fields one index may have. */
+export const INDEX_FIELDS_MAX = 3
+/** The most bytes of an index entry's encoded values (keeps every key within what backends take). */
+export const INDEX_VALUE_MAX_BYTES = 400
+/** The most documents a list with no index reads. */
+export const SCAN_MAX = 1000
+/** A list's page size when none is asked for, and the largest one. */
+export const LIST_DEFAULT_LIMIT = 100
+export const LIST_MAX_LIMIT = 1000
+/** The longest `expiresIn`, in seconds (ten years). */
+export const EXPIRES_IN_MAX = 10 * 365 * 24 * 3600
+
+/** How often a write that lost a race reads again before it answers 429 `busy`. */
+const MAX_ATTEMPTS = 10
+
+/** Fields Fling adds to a document as it is read; dropped from a document being written. */
+const OWN_FIELDS = new Set(['id', '_rev', '_updated', '_expires'])
+
+/** A document as it is read: the author's fields, its id, revision and when it was written. */
+export type SiteDocument = {
+  id: string
+  _rev: string
+  _updated: string
+  /** when it expires, if it was written with `expiresIn` */
+  _expires?: string
+  [field: string]: unknown
+}
+
+/** An index's state: being backfilled, answering lists, or having its entries deleted. */
+export type IndexState = 'building' | 'ready' | 'dropping'
+
+export interface IndexInfo {
+  fields: string[]
+  state: IndexState
+}
+
+/** A condition on one field in a list's `where`: equality, a range, or a string prefix. */
+export type FieldCondition =
+  | IndexValue
+  | {
+      eq?: IndexValue
+      gt?: IndexValue
+      gte?: IndexValue
+      lt?: IndexValue
+      lte?: IndexValue
+      prefix?: string
+    }
+
+export interface ListOptions {
+  /**
+   * Field conditions, answered by the index on those fields: equality on all but its last field
+   * used, and equality, a range or a prefix on that one. With no such index, by reading the whole
+   * collection (SCAN_MAX).
+   */
+  where?: Record<string, FieldCondition>
+  /** Any test; reads the whole collection (SCAN_MAX). */
+  filter?: (doc: SiteDocument) => boolean
+  /** by the index's values (or ids), then by id; default `asc` */
+  order?: 'asc' | 'desc'
+  limit?: number
+  cursor?: string
+}
+
+export interface ListPage {
+  items: SiteDocument[]
+  /** set when more may follow: pass it back for the next page */
+  cursor?: string
+}
+
+/** A patch's value that adds to a numeric field (a missing one counts as 0). */
+export type Increment = { inc: number }
+
+export type BatchOp =
+  | {
+      put: [collection: string, id: string, doc: Record<string, unknown>]
+      /** only if there is no document with this id (`create`) */
+      ifAbsent?: boolean
+      /** only if the document's `_rev` is this */
+      rev?: string
+      /** seconds until it expires */
+      expiresIn?: number
+    }
+  | {
+      update: [collection: string, id: string, patch: Record<string, unknown>]
+      rev?: string
+    }
+  | { delete: [collection: string, id: string]; rev?: string }
+
+export interface CollectionUsage {
+  name: string
+  docs: number
+  bytes: number
+  indexes: IndexInfo[]
+}
+
+export interface SiteDataUsage {
+  bytes: number
+  quotaBytes: number
+  collections: CollectionUsage[]
+}
+
+export interface SiteDataOptions {
+  siteId: string
+  /** the most bytes of documents the site may keep (`SITE_DATA_BYTES`, or an admin's raise) */
+  quotaBytes: number
+  now?: () => Date
+}
+
+/** A resumable step of work: `done`, or call again (with `cursor` where one is returned). */
+export interface Step {
+  done: boolean
+  cursor?: string
+}
+
+const tooLarge = (message: string, code = 'too_large') => new ApiError(413, code, message)
+
+interface DocItem extends TableItem {
+  d: Record<string, unknown>
+  _rev: string
+  _updated: string
+  size: number
+}
+
+interface CollectionItem extends TableItem {
+  bytes: number
+  docs: number
+  n: number
+  indexes?: Record<string, IndexInfo>
+}
+
+interface SizeItem extends TableItem {
+  bytes: number
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+
+const isIncrement = (v: unknown): v is Increment =>
+  isObject(v) && Object.keys(v).length === 1 && typeof v.inc === 'number'
+
+const bytesOf = (d: unknown) => Buffer.byteLength(JSON.stringify(d), 'utf8')
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
+/** Checks a collection name or a document id: 1–128 characters, no `#`, storable. */
+export function checkName(kind: 'collection' | 'id', name: unknown): string {
+  if (
+    typeof name !== 'string' ||
+    name.length < 1 ||
+    name.length > NAME_MAX_LENGTH ||
+    name.includes('#') ||
+    !isStorableText(name)
+  ) {
+    throw badRequest(
+      `A ${kind === 'id' ? 'document id' : 'collection name'} is 1 to ${NAME_MAX_LENGTH} characters, with no # and no NUL or invalid Unicode`,
+      'invalid_name'
+    )
+  }
+  return name
+}
+
+function checkField(field: string): void {
+  if (field.startsWith('_')) {
+    throw badRequest(`Field names starting with _ are Fling's: rename ${field}`, 'reserved_field')
+  }
+}
+
+/** Checks an index's fields: 1–3 distinct names of 1–64 characters, no `_` first, `#` or `,`. */
+export function checkIndexFields(fields: readonly string[]): string[] {
+  const ok =
+    Array.isArray(fields) &&
+    fields.length >= 1 &&
+    fields.length <= INDEX_FIELDS_MAX &&
+    new Set(fields).size === fields.length &&
+    fields.every(
+      f =>
+        typeof f === 'string' &&
+        f.length >= 1 &&
+        f.length <= INDEX_FIELD_MAX_LENGTH &&
+        !f.startsWith('_') &&
+        !f.includes('#') &&
+        !f.includes(',') &&
+        isStorableText(f)
+    )
+  if (!ok) {
+    throw badRequest(
+      `An index names 1 to ${INDEX_FIELDS_MAX} different fields, each 1 to ${INDEX_FIELD_MAX_LENGTH} characters, not starting with _ and with no # or ,`,
+      'invalid_index'
+    )
+  }
+  return [...fields]
+}
+
+/** The author's object as it is kept: JSON, Fling's own fields dropped, none starting with `_`. */
+function cleanDocument(doc: unknown): Record<string, unknown> {
+  if (!isObject(doc)) throw badRequest('A document is a JSON object', 'invalid_document')
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(doc)) {
+    if (OWN_FIELDS.has(k)) continue
+    checkField(k)
+    out[k] = v
+  }
+  try {
+    return JSON.parse(JSON.stringify(out)) as Record<string, unknown>
+  } catch {
+    throw badRequest('A document must be JSON', 'invalid_document')
+  }
+}
+
+function applyPatch(current: Record<string, unknown>, patch: unknown): Record<string, unknown> {
+  if (!isObject(patch)) throw badRequest('An update is a JSON object', 'invalid_document')
+  const next = { ...current }
+  for (const [k, v] of Object.entries(patch)) {
+    if (OWN_FIELDS.has(k)) continue
+    checkField(k)
+    if (v === undefined) delete next[k]
+    else if (isIncrement(v)) {
+      const was = next[k] ?? 0
+      if (typeof was !== 'number') {
+        throw badRequest(`${k} is not a number, so it can't be incremented`, 'not_a_number')
+      }
+      next[k] = was + v.inc
+    } else next[k] = v
+  }
+  return cleanDocument(next)
+}
+
+function toDocument(item: DocItem): SiteDocument {
+  const doc: SiteDocument = { ...item.d, id: item.sk, _rev: item._rev, _updated: item._updated }
+  if (item.expiresAt) doc._expires = item.expiresAt
+  return doc
+}
+
+const indexName = (fields: readonly string[]) => fields.join(',')
+
+/**
+ * An index entry's sort key for a document, or null when the document isn't in the index (a
+ * field missing, or not a value an index holds). With `strict`, values too long to index throw
+ * 400 `index_value_too_long`; otherwise the document is left out.
+ */
+function entrySk(
+  fields: readonly string[],
+  d: Record<string, unknown>,
+  id: string,
+  strict: boolean
+): string | null {
+  let encoded = ''
+  for (const f of fields) {
+    const v = d[f]
+    if (!isIndexValue(v)) return null
+    encoded += encodeValue(v)
+  }
+  if (Buffer.byteLength(encoded, 'utf8') > INDEX_VALUE_MAX_BYTES) {
+    if (!strict) return null
+    throw badRequest(
+      `The values of ${fields.join(', ')} are too long to index (at most ${INDEX_VALUE_MAX_BYTES} bytes)`,
+      'index_value_too_long'
+    )
+  }
+  return `${encoded}#${id}`
+}
+
+/** Compares two values of one type in the order an index keeps them. */
+function compareValues(a: IndexValue, b: IndexValue): number {
+  if (typeof a === 'number' && typeof b === 'number') return a - b
+  if (typeof a === 'string' && typeof b === 'string') return compareSk(a, b)
+  return compareSk(encodeValue(a), encodeValue(b))
+}
+
+type Normalised =
+  | { kind: 'eq'; value: IndexValue }
+  | { kind: 'prefix'; prefix: string }
+  | { kind: 'range'; gt?: IndexValue; gte?: IndexValue; lt?: IndexValue; lte?: IndexValue }
+
+function normalise(field: string, c: FieldCondition): Normalised {
+  const invalid = () =>
+    badRequest(
+      `where.${field} is a value (string, number, boolean or null), or one of eq, gt, gte, lt, lte or prefix`,
+      'invalid_where'
+    )
+  if (!isObject(c)) {
+    if (!isIndexValue(c)) throw invalid()
+    return { kind: 'eq', value: c }
+  }
+  const keys = Object.keys(c).filter(k => c[k as keyof typeof c] !== undefined)
+  if (keys.length === 0 || keys.some(k => !['eq', 'gt', 'gte', 'lt', 'lte', 'prefix'].includes(k)))
+    throw invalid()
+  if (keys.includes('eq')) {
+    if (keys.length > 1 || !isIndexValue(c.eq)) throw invalid()
+    return { kind: 'eq', value: c.eq as IndexValue }
+  }
+  if (keys.includes('prefix')) {
+    if (keys.length > 1 || typeof c.prefix !== 'string' || !isStorableText(c.prefix))
+      throw invalid()
+    return { kind: 'prefix', prefix: c.prefix }
+  }
+  if ((c.gt !== undefined && c.gte !== undefined) || (c.lt !== undefined && c.lte !== undefined))
+    throw invalid()
+  const bounds = [c.gt, c.gte, c.lt, c.lte].filter(b => b !== undefined)
+  if (!bounds.every(isIndexValue)) throw invalid()
+  if (new Set(bounds.map(b => tagOf(b as IndexValue))).size !== 1) {
+    throw badRequest(`where.${field}'s bounds must be values of one type`, 'invalid_where')
+  }
+  return { kind: 'range', gt: c.gt, gte: c.gte, lt: c.lt, lte: c.lte }
+}
+
+function holds(v: unknown, c: Normalised): boolean {
+  if (c.kind === 'eq') return v === c.value
+  if (c.kind === 'prefix') return typeof v === 'string' && v.startsWith(c.prefix)
+  if (!isIndexValue(v)) return false
+  const bound = (c.gt ?? c.gte ?? c.lt ?? c.lte) as IndexValue
+  if (tagOf(v) !== tagOf(bound)) return false
+  if (c.gt !== undefined && !(compareValues(v, c.gt) > 0)) return false
+  if (c.gte !== undefined && !(compareValues(v, c.gte) >= 0)) return false
+  if (c.lt !== undefined && !(compareValues(v, c.lt) < 0)) return false
+  if (c.lte !== undefined && !(compareValues(v, c.lte) <= 0)) return false
+  return true
+}
+
+/** One document to write, as the batch engine plans it. */
+interface Plan {
+  kind: 'put' | 'update' | 'delete'
+  collection: string
+  id: string
+  value?: Record<string, unknown>
+  ifAbsent?: boolean
+  rev?: string
+  expiresIn?: number
+}
+
+function planOf(op: BatchOp): Plan {
+  if ('put' in op) {
+    const [collection, id, value] = op.put
+    if (op.expiresIn !== undefined) {
+      if (!Number.isInteger(op.expiresIn) || op.expiresIn < 1 || op.expiresIn > EXPIRES_IN_MAX) {
+        throw badRequest(
+          `expiresIn is a whole number of seconds, 1 to ${EXPIRES_IN_MAX}`,
+          'invalid_expiry'
+        )
+      }
+    }
+    return {
+      kind: 'put',
+      collection: checkName('collection', collection),
+      id: checkName('id', id),
+      value,
+      ifAbsent: op.ifAbsent,
+      rev: op.rev,
+      expiresIn: op.expiresIn,
+    }
+  }
+  if ('update' in op) {
+    const [collection, id, value] = op.update
+    return {
+      kind: 'update',
+      collection: checkName('collection', collection),
+      id: checkName('id', id),
+      value,
+      rev: op.rev,
+    }
+  }
+  const [collection, id] = op.delete
+  return {
+    kind: 'delete',
+    collection: checkName('collection', collection),
+    id: checkName('id', id),
+    rev: op.rev,
+  }
+}
+
+/** One collection of a site's data. */
+export class Collection {
+  constructor(
+    private readonly data: SiteData,
+    readonly name: string
+  ) {}
+
+  /** The document, or null. */
+  get(id: string): Promise<SiteDocument | null> {
+    return this.data.get(this.name, id)
+  }
+
+  /** Creates or replaces the document. With `rev`, only if nobody wrote it since. */
+  async put(
+    id: string,
+    doc: Record<string, unknown>,
+    opts: { expiresIn?: number; rev?: string } = {}
+  ): Promise<SiteDocument> {
+    const [out] = await this.data.batch([{ put: [this.name, id, doc], ...opts }])
+    return out as SiteDocument
+  }
+
+  /** Creates the document; 409 `conflict` if the id is taken. */
+  async create(
+    id: string,
+    doc: Record<string, unknown>,
+    opts: { expiresIn?: number } = {}
+  ): Promise<SiteDocument> {
+    const [out] = await this.data.batch([{ put: [this.name, id, doc], ifAbsent: true, ...opts }])
+    return out as SiteDocument
+  }
+
+  /**
+   * Merges `patch` into the document's top-level fields (`undefined` removes one, `{ inc: n }`
+   * adds to a number). 404 `not_found` if there is none; with `rev`, 409 `conflict` if somebody
+   * wrote it since.
+   */
+  async update(
+    id: string,
+    patch: Record<string, unknown>,
+    opts: { rev?: string } = {}
+  ): Promise<SiteDocument> {
+    const [out] = await this.data.batch([{ update: [this.name, id, patch], ...opts }])
+    return out as SiteDocument
+  }
+
+  /** Deletes the document; whether there was one. With `rev`, only if nobody wrote it since. */
+  async delete(id: string, opts: { rev?: string } = {}): Promise<boolean> {
+    const before = await this.data.get(this.name, id)
+    await this.data.batch([{ delete: [this.name, id], ...opts }])
+    return before !== null
+  }
+
+  /** A page of documents: by id, by an index (`where`), or by reading them all (`filter`). */
+  list(opts: ListOptions = {}): Promise<ListPage> {
+    return this.data.list(this.name, opts)
+  }
+}
+
+/** One site's data. */
+export class SiteData {
+  private readonly now: () => Date
+
+  constructor(
+    private readonly table: Table,
+    private readonly opts: SiteDataOptions
+  ) {
+    if (!opts.siteId || opts.siteId.includes('#') || !isStorableText(opts.siteId)) {
+      throw new Error('site data needs a site id')
+    }
+    this.now = opts.now ?? (() => new Date())
+  }
+
+  private get usagePk() {
+    return `su#${this.opts.siteId}`
+  }
+  private docPk(collection: string) {
+    return `sd#${this.opts.siteId}#${collection}`
+  }
+  private entryPk(collection: string, index: string) {
+    return `sx#${this.opts.siteId}#${collection}#${index}`
+  }
+  private sizeKey(collection: string, id: string): Key {
+    return { pk: this.usagePk, sk: `x#${collection}#${id}` }
+  }
+  private collectionKey(collection: string): Key {
+    return { pk: this.usagePk, sk: `data#${collection}` }
+  }
+
+  collection(name: string): Collection {
+    return new Collection(this, checkName('collection', name))
+  }
+
+  /** A new id that sorts after every one made before it (time first, then random). */
+  id(): string {
+    return newSortableId(this.now())
+  }
+
+  async get(collection: string, id: string): Promise<SiteDocument | null> {
+    checkName('collection', collection)
+    checkName('id', id)
+    const item = (await this.table.get(this.docPk(collection), id)) as DocItem | null
+    return item ? toDocument(item) : null
+  }
+
+  private async collectionItem(collection: string): Promise<CollectionItem | null> {
+    const k = this.collectionKey(collection)
+    return (await this.table.get(k.pk, k.sk)) as CollectionItem | null
+  }
+
+  /** The site's collections: their documents, bytes and indexes. */
+  async usage(): Promise<SiteDataUsage> {
+    const items = await this.collectionItems()
+    const collections = items.map(c => ({
+      name: c.sk.slice('data#'.length),
+      docs: c.docs,
+      bytes: c.bytes,
+      indexes: Object.values(c.indexes ?? {}),
+    }))
+    return {
+      bytes: collections.reduce((sum, c) => sum + c.bytes, 0),
+      quotaBytes: this.opts.quotaBytes,
+      collections,
+    }
+  }
+
+  /** The indexes a collection has, with their state. */
+  async indexes(collection: string): Promise<IndexInfo[]> {
+    checkName('collection', collection)
+    return Object.values((await this.collectionItem(collection))?.indexes ?? {})
+  }
+
+  private async collectionItems(): Promise<CollectionItem[]> {
+    return (await this.table.query(this.usagePk, { skPrefix: 'data#' })).items as CollectionItem[]
+  }
+
+  /**
+   * Writes all of `ops` or none: at most TRANSACT_MAX items in all, counting index entries and
+   * each collection's item (400 `batch_too_large`), each document at most once. Returns each
+   * document as written (null for a delete).
+   */
+  async batch(ops: BatchOp[]): Promise<(SiteDocument | null)[]> {
+    if (!Array.isArray(ops) || ops.length === 0) {
+      throw badRequest('A batch has at least one write', 'invalid_batch')
+    }
+    if (ops.length > TRANSACT_MAX) throw this.batchTooLarge(ops.length)
+    const plans = ops.map(planOf)
+    const keys = new Set(plans.map(p => `${p.collection}#${p.id}`))
+    if (keys.size !== plans.length) {
+      throw badRequest('A batch writes each document at most once', 'invalid_batch')
+    }
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.attempt(plans)
+      } catch (err) {
+        if (!(err instanceof ConditionFailed)) throw err
+        if (attempt >= MAX_ATTEMPTS) {
+          throw new ApiError(429, 'busy', 'Too many writes to this data at once: try again')
+        }
+        await sleep(Math.random() * 10 * attempt)
+      }
+    }
+  }
+
+  private batchTooLarge(count: number) {
+    return badRequest(
+      `A batch writes at most ${TRANSACT_MAX} items, counting each document's index entries and each collection it touches; this one needs ${count}. Split it.`,
+      'batch_too_large'
+    )
+  }
+
+  /** One try at a batch: read, judge, and write in one transact (ConditionFailed: lost a race). */
+  private async attempt(plans: Plan[]): Promise<(SiteDocument | null)[]> {
+    const now = this.now()
+    const nowIso = now.toISOString()
+    const [collections, current] = await Promise.all([
+      this.collectionItems(),
+      this.table.getMany(
+        plans.flatMap(p => [
+          { pk: this.docPk(p.collection), sk: p.id },
+          this.sizeKey(p.collection, p.id),
+        ])
+      ),
+    ])
+    const byName = new Map(collections.map(c => [c.sk.slice('data#'.length), c]))
+    const touched = new Map<string, { item: CollectionItem; existed: boolean }>()
+    const touch = (name: string) => {
+      let t = touched.get(name)
+      if (!t) {
+        const existing = byName.get(name)
+        const k = this.collectionKey(name)
+        t = existing
+          ? { item: { ...existing }, existed: true }
+          : { item: { ...k, bytes: 0, docs: 0, n: 0 }, existed: false }
+        touched.set(name, t)
+      }
+      return t.item
+    }
+    const ops: TransactOp[] = []
+    const results: (SiteDocument | null)[] = []
+    let added = 0
+
+    plans.forEach((p, i) => {
+      const old = current[i * 2] as DocItem | null
+      const size = current[i * 2 + 1] as SizeItem | null
+      const docKey = { pk: this.docPk(p.collection), sk: p.id }
+      if (p.ifAbsent && old) {
+        throw conflict(`${p.collection}/${p.id} exists already`)
+      }
+      if (p.rev !== undefined && old?._rev !== p.rev) {
+        throw conflict(
+          old
+            ? `${p.collection}/${p.id} changed since revision ${p.rev}: read it again`
+            : `${p.collection}/${p.id} is gone`
+        )
+      }
+      if (p.kind === 'update' && !old) throw notFound(`No document ${p.collection}/${p.id}`)
+
+      let next: DocItem | null = null
+      if (p.kind === 'put') {
+        const d = cleanDocument(p.value)
+        next = { ...docKey, d, _rev: newId(), _updated: nowIso, size: bytesOf(d) }
+        if (p.expiresIn !== undefined) {
+          next.expiresAt = new Date(now.getTime() + p.expiresIn * 1000).toISOString()
+        }
+      } else if (p.kind === 'update' && old) {
+        const d = applyPatch(old.d, p.value)
+        next = { ...docKey, d, _rev: newId(), _updated: nowIso, size: bytesOf(d) }
+        if (old.expiresAt) next.expiresAt = old.expiresAt
+      }
+      if (next && next.size > DOCUMENT_MAX_BYTES) {
+        throw tooLarge(
+          `A document is at most ${DOCUMENT_MAX_BYTES / 1024} KB of JSON; ${p.collection}/${p.id} would be ${Math.ceil(next.size / 1024)} KB`
+        )
+      }
+      results.push(next ? toDocument(next) : null)
+      if (!old && !next && !size) return
+
+      const col = touch(p.collection)
+      // An expired document's size, kept past its expiry, comes off the usage now.
+      const oldBytes = old ? old.size : (size?.bytes ?? 0)
+      const oldDocs = old || size ? 1 : 0
+      col.bytes += (next?.size ?? 0) - oldBytes
+      col.docs += (next ? 1 : 0) - oldDocs
+      added += (next?.size ?? 0) - oldBytes
+
+      if (next) ops.push({ put: next, cond: old ? fieldEquals('_rev', old._rev) : ifAbsent })
+      else if (old) ops.push({ delete: docKey, cond: fieldEquals('_rev', old._rev) })
+
+      for (const [name, info] of Object.entries(col.indexes ?? {})) {
+        if (info.state === 'dropping') continue
+        const pk = this.entryPk(p.collection, name)
+        const was = old ? entrySk(info.fields, old.d, p.id, false) : null
+        const sk = next ? entrySk(info.fields, next.d, p.id, true) : null
+        if (was && was !== sk) ops.push({ delete: { pk, sk: was } })
+        // Written even when unchanged: a building index may not have it yet.
+        if (sk) ops.push({ put: { pk, sk, id: p.id, expiresAt: next?.expiresAt } })
+      }
+
+      const sizeKey = this.sizeKey(p.collection, p.id)
+      if (next?.expiresAt) ops.push({ put: { ...sizeKey, bytes: next.size } })
+      else if (size) ops.push({ delete: sizeKey })
+    })
+
+    for (const { item, existed } of touched.values()) {
+      const n = item.n
+      ops.push({
+        put: { ...item, n: n + 1 },
+        cond: existed ? fieldEquals('n', n) : ifAbsent,
+      })
+    }
+
+    if (added > 0) {
+      const total = collections.reduce((sum, c) => sum + c.bytes, 0) + added
+      if (total > this.opts.quotaBytes) {
+        throw tooLarge(
+          `This site's data would be over its quota of ${formatBytes(this.opts.quotaBytes)}: delete some documents, or ask an admin to raise it`,
+          'quota_exceeded'
+        )
+      }
+    }
+    if (ops.length > TRANSACT_MAX) throw this.batchTooLarge(ops.length)
+    if (ops.length > 0) await this.table.transact(ops)
+    return results
+  }
+
+  /** A page of a collection's documents (see ListOptions). */
+  async list(collection: string, opts: ListOptions = {}): Promise<ListPage> {
+    checkName('collection', collection)
+    const limit = opts.limit ?? LIST_DEFAULT_LIMIT
+    if (!Number.isInteger(limit) || limit < 1 || limit > LIST_MAX_LIMIT) {
+      throw badRequest(`limit is 1 to ${LIST_MAX_LIMIT}`, 'invalid_limit')
+    }
+    const reverse = opts.order === 'desc'
+    const where = Object.entries(opts.where ?? {})
+      .filter(([, c]) => c !== undefined)
+      .map(([field, c]) => [field, normalise(field, c)] as const)
+
+    if (where.length === 0 && !opts.filter) {
+      const page = await this.table.query(this.docPk(collection), {
+        limit,
+        cursor: opts.cursor,
+        reverse,
+      })
+      return { items: (page.items as DocItem[]).map(toDocument), cursor: page.cursor }
+    }
+
+    const matches = (doc: SiteDocument) =>
+      where.every(([f, c]) => holds(doc[f], c)) && (!opts.filter || opts.filter(doc))
+
+    if (!opts.filter) {
+      const indexes = (await this.collectionItem(collection))?.indexes ?? {}
+      const chosen = chooseIndex(indexes, where)
+      if (chosen) {
+        if (chosen.info.state === 'building') {
+          throw conflict(
+            `The index on ${chosen.info.fields.join(', ')} of ${collection} is still being built: try again in a minute`,
+            'index_building'
+          )
+        }
+        return this.listByIndex(collection, chosen, where, matches, limit, reverse, opts.cursor)
+      }
+    }
+    return this.readAll(
+      collection,
+      where.map(([f]) => f),
+      matches,
+      limit,
+      reverse,
+      opts.cursor
+    )
+  }
+
+  private async listByIndex(
+    collection: string,
+    chosen: { name: string; info: IndexInfo; used: number },
+    where: (readonly [string, Normalised])[],
+    matches: (doc: SiteDocument) => boolean,
+    limit: number,
+    reverse: boolean,
+    cursor: string | undefined
+  ): Promise<ListPage> {
+    const conds = new Map(where)
+    const fields = chosen.info.fields.slice(0, chosen.used)
+    const last = conds.get(fields[fields.length - 1] as string) as Normalised
+    let prefix = ''
+    for (const f of last.kind === 'eq' ? fields : fields.slice(0, -1)) {
+      prefix += encodeValue((conds.get(f) as { value: IndexValue }).value)
+    }
+    let skPrefix = prefix
+    let start: string | undefined
+    let stop: ((sk: string) => boolean) | undefined
+    if (last.kind === 'prefix') skPrefix = prefix + tagOf('') + escapeString(last.prefix)
+    if (last.kind === 'range') {
+      const bound = (last.gt ?? last.gte ?? last.lt ?? last.lte) as IndexValue
+      skPrefix = prefix + tagOf(bound)
+      const at = (v: IndexValue) => prefix + encodeValue(v)
+      const past = (v: IndexValue) => at(v) + HIGH
+      const lower =
+        last.gt !== undefined ? past(last.gt) : last.gte !== undefined ? at(last.gte) : undefined
+      const upper =
+        last.lt !== undefined ? at(last.lt) : last.lte !== undefined ? past(last.lte) : undefined
+      if (!reverse) {
+        start = lower
+        if (upper !== undefined) {
+          const u = upper
+          stop = sk => compareSk(sk, u) >= 0
+        }
+      } else {
+        start = upper
+        if (lower !== undefined) {
+          const l = lower
+          stop = sk => compareSk(sk, l) <= 0
+        }
+      }
+    }
+    const page = await this.table.query(this.entryPk(collection, chosen.name), {
+      skPrefix,
+      limit,
+      reverse,
+      cursor: cursor ?? (start === undefined ? undefined : encodeCursor(start)),
+    })
+    const entries: TableItem[] = []
+    let ended = !page.cursor
+    for (const e of page.items) {
+      if (stop?.(e.sk)) {
+        ended = true
+        break
+      }
+      entries.push(e)
+    }
+    const docs = await this.table.getMany(
+      entries.map(e => ({ pk: this.docPk(collection), sk: e.id as string }))
+    )
+    // An entry is written with its document, but the document may change after the entry is read.
+    const items = (docs as (DocItem | null)[])
+      .filter((d): d is DocItem => d !== null)
+      .map(toDocument)
+      .filter(matches)
+    const lastEntry = entries[entries.length - 1]
+    return ended || !lastEntry ? { items } : { items, cursor: encodeCursor(lastEntry.sk) }
+  }
+
+  /** A list with no index: the whole collection, if it has at most SCAN_MAX documents. */
+  private async readAll(
+    collection: string,
+    fields: string[],
+    matches: (doc: SiteDocument) => boolean,
+    limit: number,
+    reverse: boolean,
+    cursor: string | undefined
+  ): Promise<ListPage> {
+    const page = await this.table.query(this.docPk(collection), { limit: SCAN_MAX + 1, reverse })
+    if (page.items.length > SCAN_MAX) {
+      const what = fields.length ? fields.join(', ') : 'the fields you filter by'
+      throw badRequest(
+        `${collection} has more than ${SCAN_MAX} documents, so a list by ${what} needs an index: declare one in fling.json ("indexes": { "${collection}": [${fields.map(f => JSON.stringify(f)).join(', ') || '"<field>"'}] })`,
+        'declare_index'
+      )
+    }
+    const after = cursor === undefined ? undefined : decodeCursor(cursor)
+    const all = (page.items as DocItem[])
+      .filter(i => after === undefined || (reverse ? -1 : 1) * compareSk(i.sk, after) > 0)
+      .map(toDocument)
+      .filter(matches)
+    const items = all.slice(0, limit)
+    const last = items[items.length - 1]
+    return all.length > limit && last ? { items, cursor: encodeCursor(last.id) } : { items }
+  }
+
+  /** Changes a collection's item (its indexes), retrying when a write lands in between. */
+  private async changeCollection(
+    collection: string,
+    change: (item: CollectionItem) => boolean
+  ): Promise<CollectionItem> {
+    for (let attempt = 1; ; attempt++) {
+      const existing = await this.collectionItem(collection)
+      const item: CollectionItem = existing
+        ? { ...existing, indexes: { ...existing.indexes } }
+        : { ...this.collectionKey(collection), bytes: 0, docs: 0, n: 0, indexes: {} }
+      if (!change(item)) return item
+      try {
+        await this.table.put(
+          { ...item, n: item.n + 1 },
+          existing ? fieldEquals('n', existing.n) : ifAbsent
+        )
+        return item
+      } catch (err) {
+        if (!(err instanceof ConditionFailed) || attempt >= MAX_ATTEMPTS) throw err
+        await sleep(Math.random() * 10 * attempt)
+      }
+    }
+  }
+
+  /**
+   * Declares an index on a collection: ready at once when the collection is empty, otherwise
+   * building until `backfillIndex` has been through it. Declaring one it has already is a no-op;
+   * one still being dropped is 409 `index_dropping`.
+   */
+  async declareIndex(collection: string, fields: readonly string[]): Promise<IndexInfo> {
+    checkName('collection', collection)
+    const f = checkIndexFields(fields)
+    const name = indexName(f)
+    const item = await this.changeCollection(collection, c => {
+      const had = c.indexes?.[name]
+      if (had?.state === 'dropping') {
+        throw conflict(
+          `The index on ${f.join(', ')} of ${collection} is still being removed: declare it again once it has gone`,
+          'index_dropping'
+        )
+      }
+      if (had) return false
+      c.indexes = { ...c.indexes, [name]: { fields: f, state: c.docs > 0 ? 'building' : 'ready' } }
+      return true
+    })
+    return item.indexes?.[name] as IndexInfo
+  }
+
+  /**
+   * Writes a building index's entries for one page of the collection's documents (`limit`), and
+   * marks the index ready after the last. Resumable: call again with the cursor it returns. A
+   * document written meanwhile keeps its own entry, so it is skipped here.
+   */
+  async backfillIndex(
+    collection: string,
+    fields: readonly string[],
+    opts: { cursor?: string; limit?: number } = {}
+  ): Promise<Step> {
+    checkName('collection', collection)
+    const name = indexName(checkIndexFields(fields))
+    const info = (await this.collectionItem(collection))?.indexes?.[name]
+    if (!info || info.state !== 'building') return { done: true }
+    const page = await this.table.query(this.docPk(collection), {
+      limit: opts.limit ?? 50,
+      cursor: opts.cursor,
+    })
+    await Promise.all(
+      (page.items as DocItem[]).map(async doc => {
+        const sk = entrySk(info.fields, doc.d, doc.sk, false)
+        if (!sk) return
+        try {
+          // Rewriting the document as read, on its revision, keeps the entry from going stale.
+          await this.table.transact([
+            { put: doc, cond: fieldEquals('_rev', doc._rev) },
+            {
+              put: {
+                pk: this.entryPk(collection, name),
+                sk,
+                id: doc.sk,
+                expiresAt: doc.expiresAt,
+              },
+            },
+          ])
+        } catch (err) {
+          if (!(err instanceof ConditionFailed)) throw err
+        }
+      })
+    )
+    if (page.cursor) return { done: false, cursor: page.cursor }
+    await this.changeCollection(collection, c => {
+      const had = c.indexes?.[name]
+      if (had?.state !== 'building') return false
+      c.indexes = { ...c.indexes, [name]: { ...had, state: 'ready' } }
+      return true
+    })
+    return { done: true }
+  }
+
+  /** Stops an index answering and being kept; `purgeIndex` then deletes its entries. */
+  async dropIndex(collection: string, fields: readonly string[]): Promise<void> {
+    checkName('collection', collection)
+    const name = indexName(checkIndexFields(fields))
+    await this.changeCollection(collection, c => {
+      const had = c.indexes?.[name]
+      if (!had || had.state === 'dropping') return false
+      c.indexes = { ...c.indexes, [name]: { ...had, state: 'dropping' } }
+      return true
+    })
+  }
+
+  /**
+   * Deletes up to `limit` of a dropped index's entries, and forgets the index once none are left.
+   * Resumable: call again until it is done.
+   */
+  async purgeIndex(
+    collection: string,
+    fields: readonly string[],
+    opts: { limit?: number } = {}
+  ): Promise<Step> {
+    checkName('collection', collection)
+    const name = indexName(checkIndexFields(fields))
+    const info = (await this.collectionItem(collection))?.indexes?.[name]
+    if (!info || info.state !== 'dropping') return { done: true }
+    const pk = this.entryPk(collection, name)
+    if (!(await this.drain(pk, undefined, { left: opts.limit ?? 500 }))) return { done: false }
+    await this.changeCollection(collection, c => {
+      if (c.indexes?.[name]?.state !== 'dropping') return false
+      const { [name]: _gone, ...rest } = c.indexes ?? {}
+      c.indexes = rest
+      return true
+    })
+    return { done: true }
+  }
+
+  /**
+   * Takes the sizes of documents that have expired off the usage, up to `limit` of them.
+   * Resumable: call again with the cursor it returns.
+   */
+  async sweepExpired(opts: { cursor?: string; limit?: number } = {}): Promise<Step> {
+    const page = await this.table.query(this.usagePk, {
+      skPrefix: 'x#',
+      limit: opts.limit ?? 100,
+      cursor: opts.cursor,
+    })
+    for (const item of page.items) {
+      const [, collection, id] = item.sk.split('#') as [string, string, string]
+      // A write of the id meanwhile settles it; this one only finds it gone, or not yet.
+      if (!(await this.get(collection, id))) await this.batch([{ delete: [collection, id] }])
+    }
+    return page.cursor ? { done: false, cursor: page.cursor } : { done: true }
+  }
+
+  /**
+   * Deletes up to `limit` of the site's data items (documents, index entries, collections and
+   * sizes), for a site being purged. Resumable: call again until it is done.
+   */
+  async deleteAll(opts: { limit?: number } = {}): Promise<Step> {
+    const budget = { left: opts.limit ?? 500 }
+    for (const c of await this.collectionItems()) {
+      const collection = c.sk.slice('data#'.length)
+      for (const name of Object.keys(c.indexes ?? {})) {
+        if (!(await this.drain(this.entryPk(collection, name), undefined, budget))) {
+          return { done: false }
+        }
+      }
+      if (!(await this.drain(this.docPk(collection), undefined, budget))) return { done: false }
+      await this.table.delete(c.pk, c.sk)
+    }
+    if (!(await this.drain(this.usagePk, 'x#', budget))) return { done: false }
+    return { done: true }
+  }
+
+  /** Deletes a partition's items (with a prefix) within the budget; whether none are left. */
+  private async drain(
+    pk: string,
+    skPrefix: string | undefined,
+    budget: { left: number }
+  ): Promise<boolean> {
+    for (;;) {
+      if (budget.left <= 0) {
+        return (await this.table.query(pk, { skPrefix, limit: 1 })).items.length === 0
+      }
+      const page = await this.table.query(pk, { skPrefix, limit: Math.min(budget.left, 100) })
+      if (page.items.length === 0) return true
+      budget.left -= page.items.length
+      for (let i = 0; i < page.items.length; i += TRANSACT_MAX) {
+        await this.table.transact(
+          page.items.slice(i, i + TRANSACT_MAX).map(item => ({ delete: { pk, sk: item.sk } }))
+        )
+      }
+    }
+  }
+}
+
+/**
+ * The index a list's `where` uses: one whose first fields are exactly the fields named, with
+ * equality on all but the last of them; the one with fewest fields when several are.
+ */
+function chooseIndex(
+  indexes: Record<string, IndexInfo>,
+  where: (readonly [string, Normalised])[]
+): { name: string; info: IndexInfo; used: number } | undefined {
+  const named = new Map(where)
+  const used = where.length
+  let best: { name: string; info: IndexInfo; used: number } | undefined
+  for (const [name, info] of Object.entries(indexes)) {
+    if (info.state === 'dropping' || info.fields.length < used) continue
+    const head = info.fields.slice(0, used)
+    if (!head.every(f => named.has(f))) continue
+    if (!head.slice(0, -1).every(f => named.get(f)?.kind === 'eq')) continue
+    if (!best || info.fields.length < best.info.fields.length) best = { name, info, used }
+  }
+  return best
+}
+
+function formatBytes(n: number): string {
+  if (n >= 1024 * 1024) return `${Math.round((n / 1024 / 1024) * 10) / 10} MB`
+  if (n >= 1024) return `${Math.round((n / 1024) * 10) / 10} KB`
+  return `${n} bytes`
+}
+
+/** A site's data, bound to its id. */
+export const siteData = (table: Table, opts: SiteDataOptions) => new SiteData(table, opts)

@@ -402,6 +402,8 @@ export interface SiteServerState {
   target?: string
   stopped?: true
   limits?: Partial<ServerLimits>
+  /** the site data quota an admin raised for this site, in bytes (the instance's is `SITE_DATA_BYTES`) */
+  dataBytes?: number
   /**
    * The pending version a publish could not take live only because these declared secrets were
    * unset (409 `secrets_missing`): setting the last of them takes it live (servers/api.ts). Only

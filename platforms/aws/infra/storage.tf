@@ -161,3 +161,22 @@ resource "aws_s3_bucket_policy" "this" {
 
   depends_on = [aws_s3_bucket_public_access_block.this]
 }
+
+# Site files (the API's servers/site-files.ts): with site servers and open egress, a site's page
+# uploads to and downloads from the sites bucket through links its server makes, so the bucket
+# answers CORS for the sites' origins. The links carry the authority; CORS only lets a site's page
+# read the answer. CloudFront forwards no Origin header to the bucket, so pages it serves are as
+# before. With egress "none" site files are off, and there is no rule.
+resource "aws_s3_bucket_cors_configuration" "sites" {
+  count = local.servers_on && var.servers.egress == "open" ? 1 : 0
+
+  bucket = aws_s3_bucket.sites.id
+
+  cors_rule {
+    allowed_methods = ["GET", "HEAD", "PUT"]
+    allowed_origins = ["https://*.${var.hostname}"]
+    allowed_headers = ["content-type"]
+    expose_headers  = ["content-length", "content-type", "content-disposition"]
+    max_age_seconds = 3600
+  }
+}

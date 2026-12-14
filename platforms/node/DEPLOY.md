@@ -126,8 +126,10 @@ docker compose up -d --build      # or set FLING_IMAGE to a published image and 
   Uploads are bound by `Content-MD5` (`S3_UPLOAD_DIGEST=md5`); a file whose MD5 an older CLI did
   not send goes through the host. Caddy passes only the bucket's path-style URLs
   (`/<bucket>/*`, so `S3_FORCE_PATH_STYLE=true`) to MinIO and answers 404 for the rest of its
-  API, its admin routes included. Any other S3-compatible store works in MinIO's place: set
-  `S3_*` in `fling.env` and drop the `minio` and `minio-init` services.
+  API, its admin routes included. MinIO answers CORS for `https://*.$SITES_DOMAIN`
+  (`MINIO_API_CORS_ALLOW_ORIGIN`), so a site's page can PUT, GET and HEAD its site files through
+  the links its server makes. Any other S3-compatible store works in MinIO's place: set `S3_*` in
+  `fling.env`, give its bucket the same CORS rule, and drop the `minio` and `minio-init` services.
 - **Ticks and migrations.** The host migrates the schema and the data on start and runs the ticks
   on timers in its process. `TICK_SECRET` opens `POST /ticks/notify`, `/ticks/maintain` and
   `/ticks/migrate` to an outside scheduler; every tick is safe to repeat.

@@ -2,6 +2,12 @@
 # (platforms/gcp/src/blobs/gcs.ts). Private: the service reads and writes it as its own service
 # account, and clients upload and download through V4 signed URLs. Bucket names are global:
 # var.bucket_prefix keeps them unique.
+#
+# Site files (the API's servers/site-files.ts) are uploaded and downloaded by a site's page through
+# signed URLs its server makes, so the bucket answers CORS for them. Cloud Storage takes no
+# wildcard subdomain in an origin, so the rule names any origin: a signed URL is the authority, no
+# cookie is involved, and CORS only lets a page read the answer. A browser sends Content-Type and
+# x-goog-content-length-range with an upload, so the preflight allows both.
 
 resource "google_storage_bucket" "sites" {
   project  = var.project_id
@@ -12,6 +18,13 @@ resource "google_storage_bucket" "sites" {
   public_access_prevention    = "enforced"
   # Holds every published site: never emptied by Terraform.
   force_destroy = false
+
+  cors {
+    origin          = ["*"]
+    method          = ["GET", "HEAD", "PUT"]
+    response_header = ["content-type", "content-length", "content-disposition", "x-goog-content-length-range"]
+    max_age_seconds = 3600
+  }
 
   # Chunked MCP uploads are staged under uploads/<id>/ for at most an hour; sweep any leftovers.
   lifecycle_rule {

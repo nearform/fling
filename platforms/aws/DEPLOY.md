@@ -236,6 +236,9 @@ Values reach the function two ways, and the function's own environment wins:
 | `SERVER_RPS` | no (`100`) | Requests per second one site's server is given before it is throttled. An admin may raise it for one site. AWS: rounded up to a step Lambda takes (100 to 1000 by 100, then by 1000, at most 10000). |
 | `SERVER_ENVIRONMENTS` | no (`2`) | How many copies of one site's server may run at once. AWS only (the `live` endpoint's `maxEnvironments`); Cloudflare has no equivalent. An admin may raise it for one site. AWS: at least 2, and `SERVERS_MAX_SITES` × this × 2 vCPU must fit the account's quota (see [Site servers](#site-servers)). |
 | `SERVER_BODY_BYTES` | no (`10485760`) | The largest request body a site server is sent. An admin may raise it for one site. |
+| `SITE_DATA_BYTES` | no (`104857600`) | The most bytes of site data one site's server may keep. An admin may raise it for one site. |
+| `SITE_FILES_BYTES` | no (`1073741824`) | The most bytes of site files one site's server may keep, counting uploads in flight. An admin may raise it for one site. |
+| `SITE_FILE_BYTES` | no (`26214400`) | The largest site file. An admin may raise it for one site. |
 | `INSTANCE_NAME` | no (`Fling`) | The name the UI, the CLI and the MCP descriptions show. |
 | `SITE_DEFAULT_ACCESS` | no (`only_me`) | Who can open a new site whose first deploy names no access level: `only_me` (its owner alone) or `members` (everyone signed in). Published as `defaultAccess` in the metadata, so the CLI, the MCP servers and the web say who a new site is open to. It applies to sites created after the deploy that sets it; existing sites keep their access. |
 | `INSTALL_COMMAND` | no (`npm install -g` + the CLI package) | How the Get started page tells people to install the CLI. |

@@ -128,6 +128,11 @@ export const SiteDetailSchema = SiteWithAudienceSchema.extend({
   awaitingSecrets: z.object({ versionId: z.string(), secrets: z.array(z.string()) }).optional(),
   /** what the archive policy will do to it and when, while the policy is live (`archivePolicy`) */
   archiveDue: SiteArchiveDueSchema.optional(),
+  /**
+   * the caller may read its site data and files (`data.read`, the `siteData` capability): the
+   * site page's Data tab. `write`: they may also change them (`data.write`, the site not archived)
+   */
+  siteData: z.object({ write: z.boolean() }).optional(),
 })
 export type SiteDetail = z.infer<typeof SiteDetailSchema>
 

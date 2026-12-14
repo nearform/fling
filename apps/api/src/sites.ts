@@ -123,6 +123,7 @@ import {
   userActor,
 } from './policy.ts'
 import { syncRoutes } from './route-sync.ts'
+import { serverDataOn } from './servers/data-route.ts'
 import { limitsOf, publicServerMessage, serverSite, serversOn } from './servers/index.ts'
 import {
   accessOfSite,
@@ -1033,6 +1034,9 @@ export async function siteDetail(deps: Deps, user: User, name: string): Promise<
       ? { awaitingSecrets: { ...site.server.awaiting } }
       : {}),
     ...(due ? { archiveDue: due } : {}),
+    ...(serverDataOn(deps) && can(actor, 'data.read', site)
+      ? { siteData: { write: !site.archived && can(actor, 'data.write', site) } }
+      : {}),
   }
 }
 

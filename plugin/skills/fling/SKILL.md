@@ -497,12 +497,35 @@ The full guide is `docs/site-servers.md` in the Fling repository, linked from th
   the live server's log.
 - Tell the server's code to log the viewer's `id`, never their email: everyone who publishes the
   site reads its logs.
-- **Site data:** where the `fling_data` tool exists, a server keeps documents and files with `db`
-  and `files` from `@nearform/fling/server` (`fling_server_template` shows a todo list, with an
-  index in `fling.json`). `fling_data { name }` sums up what a site keeps; `action` `ls`, `get`,
-  `put`, `delete` and `files` look at or change it for its owner. `clear` deletes it all: ask the
-  user first, then pass `confirm` as the site's name. Locally, `fling_dev` keeps data in the
-  folder's `.fling/`, which is never published.
+- **Site data:** where the `fling_data` tool exists (the `siteData` capability), a server can
+  remember things. Reach for it when the app must keep what visitors do (a poll, a sign-up list,
+  a board, a tracker) instead of suggesting an outside database; suggest a hosted SQL database
+  over a secret only when the user needs joins or ad-hoc queries.
+  - `db` (from `@nearform/fling/server`): collections of JSON documents, up to 64 KB each.
+    `collection(name).get/put/create/update/delete/list`, `db.batch` (all or nothing, 25 items),
+    `expiresIn` for things that should go away, `db.id()` for ids that sort by time.
+  - **Indexes:** a `list({ where })` on a field needs an index once a collection passes 1,000
+    documents (else `declare_index`). Declare them in `fling.json`: `"indexes": { "posts":
+    ["state", ["author", "createdAt"]] }`, up to three fields each (equality first, then a range).
+    Add one whenever the server lists by a field. A new index builds for a few minutes after the
+    deploy (`index_building` on a large collection meanwhile); say so when the deploy reports it.
+  - `files`: for anything a visitor uploads or downloads. The server hands the page
+    `files.uploadUrl(key, { size, type })` (the page PUTs the file with exactly the returned
+    headers) and `files.downloadUrl(key)`; never stream big files through the server.
+  - `watch`: where `siteRealtime` is on, `collection.watch({ where? })` gives the page a socket
+    URL that hears `{ collection, id, op }` on each change; the page then fetches again through
+    `/api`. Use it for anything several people look at at once. Elsewhere it answers
+    `realtime_off`: poll instead, and write the page to work either way.
+  - `fling_server_template` shows a todo server that uses `db`, an index and upload links.
+  - `fling_data { name }` sums up what a site keeps (documents, indexes and their states, files,
+    quotas): call it after a deploy or a test to check what the server stored. `action` `ls`
+    (with `where` on an indexed field), `get`, `put`, `delete` and `files` look at or change it,
+    for the site's owners. `clear` deletes everything: ask the user first, then pass `confirm` as
+    the site's name.
+  - Locally `fling_dev` keeps data in the folder's `.fling/`, never published, builds indexes at
+    once and has no realtime.
+  - Quota errors (`quota_exceeded`, `too_large`) are for the user: tell them what the site holds
+    (`fling_data`) and that an admin can raise the site's quota.
 
 ## How a site is doing (metrics)
 

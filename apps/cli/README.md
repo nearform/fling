@@ -560,7 +560,7 @@ usage of both quotas, and `fling deploy` says how much data the server has and i
 | `fling data <name> ls <collection> [--where field=value]… [--limit n] [--cursor c] [--desc]` | documents by id, or by an index; a value is JSON when it parses (`n=3`, `done=true`), else text. `--cursor` pages on |
 | `fling data <name> get\|rm <collection> <id>` | one document, or delete it |
 | `fling data <name> put <collection> <id> [json]` | write a document, from the argument or stdin |
-| `fling data <name> files [prefix]` | the files, by key |
+| `fling data <name> files [prefix] [--limit n] [--cursor c]` | the files, by key, a page at a time |
 | `fling data <name> export [--out file.zip]` | every document (one JSON line each) and file, in a zip |
 | `fling data <name> import <file.zip>` | write an export's documents and files into the site, keeping their ids |
 | `fling data <name> clear --yes` | delete every document and file; the live version's indexes stay |

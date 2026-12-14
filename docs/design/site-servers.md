@@ -24,7 +24,8 @@ backend: one bundled file, run for `/api/*` on the site's own host.
 - **Isolated per site.** An isolate per version on Cloudflare, a Lambda Web Function per site on
   AWS. No site reaches another's data, the instance's credentials or Fling's storage.
 - **Useful on day one.** Outbound network (where the instance allows it) and secrets are in v1, so
-  the first servers can proxy an API with a key or post to Slack. Storage comes later (§19).
+  the first servers can proxy an API with a key or post to Slack. A server keeps its state in its
+  site data and site files ([site-data.md](site-data.md)).
 
 ## 2. What authors write
 
@@ -65,7 +66,7 @@ secret('OPENAI_KEY')          // process.env lookup that throws a clear error wh
 | `node:http` servers; Express where the platform's Node compatibility allows | `child_process`, a writable filesystem |
 | `node:crypto`, `Buffer`, streams | WebSockets (Web Functions refuse upgrades) |
 | Pure-JS npm packages | State kept in memory: an isolate or environment can go at any time |
-| Secrets as `env.NAME` and `process.env.NAME` | Secrets by a reserved name (`RESERVED_SECRET_NAMES`: `AWS_*`, `LAMBDA_*`, `FLING_*`, `_X_AMZN*`, `PORT`, `HOST`, `PATH`, `TZ`, `LANG`, `_HANDLER`, `FILES`), refused with 400 `invalid_secret_name` on every platform |
+| Secrets as `env.NAME` and `process.env.NAME` | Secrets by a reserved name (`RESERVED_SECRET_NAMES`: `AWS_*`, `LAMBDA_*`, `FLING_*`, `_X_AMZN*`, `PORT`, `HOST`, `PATH`, `TZ`, `LANG`, `_HANDLER`, `FILES`, `DATA`), refused with 400 `invalid_secret_name` on every platform |
 | Timers and I/O within a request | On Cloudflare, timers or I/O at the module's top level: the isolate refuses them while it loads, so the start fails |
 
 ## 3. A worked example
@@ -577,6 +578,8 @@ Instance configuration:
 | `SERVER_BODY_BYTES` | `10485760` | The largest request body |
 | `SITE_SECRETS_KEY` | (none) | A secret: 32 random bytes that seal site secrets, required when `SERVERS` is on |
 | `SITE_DATA_KEY` | (none) | A secret, at least 32 characters: signs each server's token for its site data where servers reach it over HTTP (AWS with egress `open`, the Node runtimes); without it, site data is off there |
+| `SITE_DATA_BYTES`, `SITE_FILES_BYTES`, `SITE_FILE_BYTES` | 100 MB, 1 GB, 25 MB | Site data and site files per site, and one file; admins raise them per site ([site-data.md](site-data.md#11-limits)) |
+| `SITE_WATCHERS` | `100` | Sockets watching one site's data at once |
 
 ## 17. Reviews
 
@@ -647,6 +650,7 @@ Still to check, none of which changes the author contract:
 - Per-host egress allowlists, as an instance option.
 - `"cors"` in `fling.json`, to opt in to cross-origin calls.
 - `fling dev --isolate`, running the server on workerd.
-- A per-site store.
 - Edge caching for public sites, keyed by version.
 - Servers on Paths.
+
+The per-site store, site data and site files, has its own design record: [site-data.md](site-data.md).

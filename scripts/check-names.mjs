@@ -38,6 +38,7 @@ const ALLOWED = {
   // package and import its server helper (`<package>/server`).
   'docs/site-servers.md': [PACKAGE],
   'docs/design/site-servers.md': [PACKAGE],
+  'docs/design/site-data.md': [PACKAGE],
   'examples/site-servers/workshop-quote/package.json': [PACKAGE],
   'examples/site-servers/llm-proxy/package.json': [PACKAGE],
   'examples/site-servers/llm-proxy/server.ts': [PACKAGE],

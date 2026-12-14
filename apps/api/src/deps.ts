@@ -27,7 +27,7 @@ import { slackOn } from './slack/config.ts'
 import { Records } from './store/records.ts'
 import type { Store } from './store/types.ts'
 import { MemoryTable } from './table/memory.ts'
-import { type Deps, systemClock } from './types.ts'
+import { type Deps, type ServerDataWay, systemClock } from './types.ts'
 import { viewCountingOn } from './view-counting.ts'
 import { FLUSH_INTERVAL_MS, ViewCounter } from './views.ts'
 
@@ -45,6 +45,8 @@ export interface Adapters {
   servers?: SiteServers
   /** site servers' logs; default: kept in memory */
   serverLogs?: ServerLogs
+  /** the platform's way in for site servers to site data and site files (servers/data-route.ts) */
+  serverData?: ServerDataWay
   /** the Slack Web API; default: slack.com, when the Slack app's secrets are set */
   slack?: SlackClient
 }
@@ -99,6 +101,7 @@ export function buildDeps(
     ...(mailer ? { mailer } : {}),
     ...(servers ? { servers } : {}),
     ...(serverLogs ? { serverLogs } : {}),
+    ...(servers && opts.serverData ? { serverData: opts.serverData } : {}),
     ...(slack ? { slack } : {}),
     ...(config.viewCounts
       ? {

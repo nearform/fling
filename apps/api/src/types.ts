@@ -8,6 +8,7 @@ import type { RouteTable } from './route-table/types.ts'
 import type { ServerLogs, SiteServers } from './servers/types.ts'
 import type { SlackClient } from './slack/client.ts'
 import type { Store, User } from './store/types.ts'
+import type { Table } from './table/types.ts'
 import type { ViewCounter } from './views.ts'
 
 export interface Clock {
@@ -43,6 +44,11 @@ export interface Deps {
   /** Site servers' logs (servers/types.ts); with servers on, buildDeps keeps them in memory by default. */
   serverLogs?: ServerLogs
   /**
+   * How site servers reach site data and site files (servers/data-route.ts), where the platform
+   * gives them a way in. Absent: none, and the `siteData` and `siteFiles` capabilities are off.
+   */
+  serverData?: ServerDataWay
+  /**
    * Where the views a page's beacon reports are counted (views.ts), held in memory and written in
    * batches; one per runtime instance. Absent: SITE_VIEW_COUNTS is off.
    */
@@ -60,6 +66,19 @@ export interface Deps {
    * and in tests.
    */
   waitReady?: (url: string, paths: readonly string[]) => Promise<{ ready: boolean }>
+}
+
+/** A platform's way in for site servers to site data and site files (`Deps.serverData`). */
+export interface ServerDataWay {
+  /** the instance's Table, where site data and the site files' usage are kept */
+  table: Table
+  /**
+   * The origin a server reaches the site-data route on over HTTP, with its per-site token
+   * (`FLING_DATA_URL`, `FLING_DATA_TOKEN`: AWS with egress open, the Node runtimes). Absent: the
+   * platform hands each server the handler itself, bound to its site (Cloudflare's `SiteData`
+   * entrypoint, `env.DATA`).
+   */
+  origin?: string
 }
 
 export type AuthVia = 'session' | 'api_key' | 'oauth'

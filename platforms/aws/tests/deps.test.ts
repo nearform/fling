@@ -65,4 +65,37 @@ describe('buildAwsDeps', () => {
     const none = loadBaseConfig({ APP_ENV: 'development' })
     expect(buildAwsDeps({ ...none, secrets }).deps.mailer).toBeUndefined()
   })
+
+  it('gives servers a way to their site data only with egress open', () => {
+    const env = {
+      SERVER_FUNCTION_PREFIX: 'fling-',
+      SERVER_INSTANCE: 'fling',
+      SERVER_ROLE_ARN: 'arn:aws:iam::123456789012:role/server',
+      SERVER_ZIP_BUCKET: 'zips',
+      SITES_DISTRIBUTION_ARN: 'arn:aws:cloudfront::123456789012:distribution/X',
+    }
+    const config = (egress: string) => ({
+      ...loadBaseConfig({
+        APP_ENV: 'production',
+        APP_ORIGIN: 'https://fling.example.test',
+        ALLOWED_EMAIL_DOMAINS: 'example.test',
+        TABLE_NAME: 'table',
+        SITES_BUCKET: 'bucket',
+        KVS_ARN: 'arn:aws:cloudfront::123456789012:key-value-store/x',
+        OIDC_ISSUER: 'https://idp.example.test',
+        OIDC_CLIENT_ID: 'client',
+        SERVERS: 'members',
+        SERVERS_EGRESS: egress,
+      }),
+      secrets: {
+        ...secrets,
+        oidcClientSecret: 'x',
+        siteSecretsKey: 'a1'.repeat(32),
+        siteDataKey: 'd'.repeat(40),
+      },
+    })
+    const open = buildAwsDeps(config('open'), { env }).deps
+    expect(open.serverData?.origin).toBe('https://fling.example.test')
+    expect(buildAwsDeps(config('none'), { env }).deps.serverData).toBeUndefined()
+  })
 })

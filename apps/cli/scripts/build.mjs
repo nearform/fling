@@ -3,8 +3,9 @@
 // dependency stays external so npm installs it.
 //
 // Beside it, for site servers: the package's `./server` export (the helpers a server imports) is
-// the core's Node implementation of them, dist/helper.mjs, typed by dist/server.d.ts; and
-// dist/entry.mjs is the core's Node entry that `fling dev` runs a server behind. Both .mjs files
+// the core's Node implementation of them, dist/helper.mjs (with dist/data-client.mjs, its `db`
+// and `files`), typed by dist/server.d.ts; and
+// dist/entry.mjs is the core's Node entry that `fling dev` runs a server behind. The .mjs files
 // are the core's own (apps/api/src/servers/node), copied as they are: the local runtime
 // (NodeSiteServers, bundled into cli.js) finds them next to the module it runs from.
 import { chmod, copyFile, readFile, rm } from 'node:fs/promises'
@@ -33,5 +34,6 @@ await chmod(outfile, 0o755)
 const node = join(root, '../api/src/servers/node')
 await copyFile(join(node, 'entry.mjs'), join(root, 'dist/entry.mjs'))
 await copyFile(join(node, 'helper.mjs'), join(root, 'dist/helper.mjs'))
+await copyFile(join(node, 'data-client.mjs'), join(root, 'dist/data-client.mjs'))
 await copyFile(join(root, 'src/server/index.d.ts'), join(root, 'dist/server.d.ts'))
 console.log(`built ${outfile}`)

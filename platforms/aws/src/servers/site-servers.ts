@@ -423,6 +423,7 @@ export class AwsSiteServers implements SiteServers {
     const names = Object.keys(secrets).join(',')
     const environment: Record<string, string> = {
       ...secrets,
+      ...opts.env,
       [ENTRY_ENV.version]: version.id,
       ...(names ? { [ENTRY_ENV.secretNames]: names } : {}),
       [ENTRY_ENV.timeoutSeconds]: String(opts.limits.timeoutSeconds),

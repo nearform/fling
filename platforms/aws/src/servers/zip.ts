@@ -1,6 +1,6 @@
 /**
  * A version's Web Function zip: the server runtime at its root (index.mjs, the entry Lambda
- * starts, with entry.mjs and helper.mjs: scripts/server-entry.mjs), the author's bundle as
+ * starts, with entry.mjs, helper.mjs and data-client.mjs: scripts/server-entry.mjs), the author's bundle as
  * server.mjs, and the version's own files under files/ for `file()`. The files come from the
  * version's manifest in Blobs, never a listing, and leave out what `file()` never serves (dotfiles,
  * anything under _fling/). A server reads its files from the zip because the server's role has no
@@ -21,13 +21,13 @@ const CONCURRENCY = 16
 /** Kept as they are: compressing them again gains nothing. */
 const STORED = /\.(png|jpe?g|gif|webp|avif|ico|woff2?|zip|gz|br|mp4|webm|mp3|pdf)$/i
 
-/** The server runtime's three files, by their name in the zip. */
+/** The server runtime's files, by their name in the zip. */
 export type ServerRuntime = Record<string, Uint8Array>
 
 /** The runtime from a directory scripts/server-entry.mjs wrote (the API's zip: server-entry/). */
 export async function loadServerRuntime(dir: URL): Promise<ServerRuntime> {
   const out: ServerRuntime = {}
-  for (const name of [ENTRY_FILE, 'entry.mjs', 'helper.mjs']) {
+  for (const name of [ENTRY_FILE, 'entry.mjs', 'helper.mjs', 'data-client.mjs']) {
     out[name] = new Uint8Array(await readFile(new URL(name, dir)))
   }
   return out

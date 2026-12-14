@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import type * as Core from '@fling/api/servers/node/data-client'
 import {
   describeServerError,
   type FlingServerHelpers,
@@ -87,6 +88,13 @@ describe('the server helper types', () => {
     }
     const back: Pick<typeof Helpers, 'viewer' | 'file' | 'secret'> = contract
     expect(back).toBeDefined()
+  })
+
+  it("give db and files the core client's types, both ways", () => {
+    const core = {} as ReturnType<typeof Core.dataClient>
+    const shipped: Pick<typeof Helpers, 'db' | 'files'> = core
+    const again: ReturnType<typeof Core.dataClient> = shipped
+    expect(again).toBeDefined()
   })
 })
 

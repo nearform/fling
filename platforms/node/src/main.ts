@@ -13,7 +13,8 @@
  * - **Live rooms**: in process, fanned out through Postgres LISTEN/NOTIFY when the Table is on a
  *   server (several processes share it); `LIVE_URL` is `ws(s)://<app host>/api/live`.
  * - **Mail**: `MAIL_DRIVER=smtp` through SmtpMailer, or the core's `file` and `memory`.
- * - **Site servers** (SERVERS on): Node child processes, as in dev.
+ * - **Site servers** (SERVERS on): Node child processes, as in dev. They reach their site data and
+ *   site files at the app origin's site-data route, with a token SITE_DATA_KEY signs.
  * - **Ticks**: the core's platform runtime (@fling/api/runtime), with the Table's purge of expired
  *   items beside maintenance: in process, the notifications every minute and maintenance every
  *   MAINTAIN_EVERY_MS (15 minutes); and the endpoints (host.ts) for an outside scheduler when
@@ -104,6 +105,8 @@ deps = buildDeps(config, {
   serverLogs,
   ...(mailer ? { mailer } : {}),
   ...(config.servers.publish.kind === 'off' ? {} : { servers }),
+  // Servers reach their site data at the app origin, with their token (SITE_DATA_KEY).
+  serverData: { table, origin: config.appOrigin },
 })
 // Postgres keeps expired items until they are purged; maintenance purges them.
 const extras: TickExtras = { maintain: [purgeExpiredExtra(table)] }

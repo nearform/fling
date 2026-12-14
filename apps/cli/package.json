@@ -18,6 +18,7 @@
     "dist/cli.js",
     "dist/entry.mjs",
     "dist/helper.mjs",
+    "dist/data-client.mjs",
     "dist/server.d.ts",
     "README.md"
   ],

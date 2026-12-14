@@ -40,7 +40,10 @@
  *   /api/* gives a member their viewer, validates, refuses a cross-origin write, keeps its bundle
  *   and build inputs unserved, sends anonymous visitors to sign in and, restricted, answers an
  *   outsider as a missing site; `fling logs` has the request with the viewer id; a node:http
- *   server, rolled back to a version without one; the remote MCP's template published as it is)
+ *   server, rolled back to a version without one; the remote MCP's template published as it is;
+ *   where on, site data and files: a server writes and lists documents by id, hands out an upload
+ *   link the scenario PUTs a file to and a download link it reads back, and a second site reads
+ *   none of the first's data, nor with a token forged from its own)
  *   → soft delete (where deletes are recoverable, local runs only: a site with a Path and a comment, deleted with
  *   the CLI, 404s and frees its name for a new site; an admin lists it (any credential) and,
  *   from the browser session only, restores it under a new name with its Path and comment; a Path
@@ -94,6 +97,7 @@ import {
   type LiveServerMessage,
   RELEASE_HEADER,
   type RestoreResult,
+  SERVER_HELPER_MODULE,
   SiteDetailSchema,
 } from '@fling/shared'
 import { SITE_SEEN_PATH } from '@fling/shared/route-keys'
@@ -1042,6 +1046,11 @@ export async function runScenario(opts: ScenarioOptions): Promise<void> {
         step,
         propagationMs,
       })
+      if (meta.capabilities.siteData === true && meta.capabilities.siteFiles === true) {
+        await siteDataStep({ nonce, work, fling, made, opts, step, propagationMs })
+      } else {
+        step('site data: not on this instance (the siteData capability is off; skipped)')
+      }
     } else {
       step('site servers: not on this instance (the servers capability is off; skipped)')
     }
@@ -3625,6 +3634,197 @@ function exampleCopy(example: string, dest: string, deps: string[] = []): string
     symlinkSync(realpathSync(installed), join(dest, 'node_modules', dep), 'dir')
   }
   return dest
+}
+
+/**
+ * The e2e's site data server: documents by id, upload and download links, and, where the runtime
+ * gives it a token (FLING_DATA_TOKEN: the Node runtimes, AWS), a call to the site-data route with
+ * another site's id on its own token's signature, which must be refused.
+ */
+const DATA_SERVER = `import { db, files } from '${SERVER_HELPER_MODULE}'
+
+const json = (body, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+const failed = err => json({ error: err.code ?? 'error', message: err.message }, err.status ?? 500)
+
+export default {
+  async fetch(request) {
+    const url = new URL(request.url)
+    const path = url.pathname
+    try {
+      if (path === '/api/health') return json({ ok: true })
+      const notes = db.collection('notes')
+      if (path === '/api/notes' && request.method === 'POST') {
+        const { text } = await request.json()
+        const id = await db.id()
+        return json(await notes.put(id, { text }))
+      }
+      if (path === '/api/notes') return json(await notes.list({ limit: 50 }))
+      if (path.startsWith('/api/notes/')) return json({ note: await notes.get(path.slice(11)) })
+      if (path === '/api/upload') {
+        const { key, size, type } = await request.json()
+        return json(await files.uploadUrl(key, { size, type }))
+      }
+      if (path === '/api/download') return json(await files.downloadUrl(url.searchParams.get('key')))
+      if (path === '/api/way') {
+        const token = process.env.FLING_DATA_TOKEN
+        return json(token ? { way: 'token', site: token.slice(0, token.lastIndexOf('.')) } : { way: 'binding' })
+      }
+      if (path === '/api/forge') {
+        const { site, id } = await request.json()
+        const token = process.env.FLING_DATA_TOKEN
+        const forged = site + token.slice(token.lastIndexOf('.'))
+        const res = await fetch(process.env.FLING_DATA_URL + '/get', {
+          method: 'POST',
+          headers: { authorization: 'Bearer ' + forged, 'content-type': 'application/json' },
+          body: JSON.stringify({ collection: 'notes', id }),
+        })
+        return json({ status: res.status, body: await res.text() })
+      }
+      return json({ error: 'No such endpoint' }, 404)
+    } catch (err) {
+      return failed(err)
+    }
+  },
+}
+`
+
+/**
+ * Site data and site files (the `siteData` and `siteFiles` capabilities): a server writes notes
+ * and lists them by id; it hands out a link the scenario uploads a file to, then a link it
+ * downloads the file back from. A second site's server, the same code, finds none of the first's
+ * notes and, where servers hold a token, a token for the first site forged from its own is
+ * refused.
+ */
+async function siteDataStep(ctx: {
+  nonce: string
+  work: string
+  fling: (...args: string[]) => Promise<unknown>
+  made: string[]
+  opts: ScenarioOptions
+  step: (line: string) => void
+  propagationMs: number
+}) {
+  const { nonce, work, fling, made, opts, step, propagationMs } = ctx
+  const viewer = opts.member?.siteCookie ? opts.member : opts.session
+  const cookie: Record<string, string> = viewer.siteCookie ? { cookie: viewer.siteCookie } : {}
+
+  const publish = async (label: string) => {
+    const name = `e2e-${nonce}-${label}`
+    const dir = siteDir(work, label, {
+      'index.html': page(label, `${label} ${nonce}`),
+      'fling.json': JSON.stringify({ server: 'server.mjs', health: '/api/health' }),
+      'server.mjs': DATA_SERVER,
+    })
+    made.push(name)
+    const out = (await fling('deploy', dir, '--name', name, '--access', 'members')) as {
+      status: string
+      site: CliSite
+    }
+    check(out.status === 'live', `deploy ${name}: ${JSON.stringify(out)}`)
+    const base = viewer.siteCookie
+      ? out.site.url
+      : ((await fling('share', name)) as CliSite).shareUrl
+    check(base, `no address for ${name}`)
+    await eventually(`${name}'s server answers`, `${base}api/health`, r => r.status === 200, {
+      timeoutMs: propagationMs,
+      headers: cookie,
+    })
+    const call = async (method: string, path: string, body?: unknown) => {
+      const res = await fetch(`${base}${path.replace(/^\//, '')}`, {
+        method,
+        headers: {
+          ...cookie,
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+      const text = await res.text()
+      let parsed: unknown = null
+      try {
+        parsed = JSON.parse(text)
+      } catch {
+        // not JSON
+      }
+      return { status: res.status, text, json: parsed as Record<string, unknown> | null }
+    }
+    return { name, call }
+  }
+
+  const first = await publish('data-a')
+  const written: string[] = []
+  for (const text of ['one', 'two', 'three']) {
+    const res = await first.call('POST', '/api/notes', { text: `${text} ${nonce}` })
+    const id = res.json?.id
+    check(
+      res.status === 200 && typeof id === 'string',
+      `POST /api/notes: ${res.status} ${res.text}`
+    )
+    written.push(id)
+  }
+  const listed = await first.call('GET', '/api/notes')
+  const ids = ((listed.json?.items as { id: string }[] | undefined) ?? []).map(n => n.id)
+  check(
+    listed.status === 200 && JSON.stringify(ids) === JSON.stringify(written),
+    `GET /api/notes (by id, in the order written): ${listed.text}`
+  )
+  const one = await first.call('GET', `/api/notes/${written[1]}`)
+  check(
+    (one.json?.note as { text?: string } | null)?.text === `two ${nonce}`,
+    `GET /api/notes/<id>: ${one.text}`
+  )
+  step(`site data: ${first.name}'s server wrote 3 notes and lists them by id, in order`)
+
+  const content = `site file ${nonce}\n`
+  const bytes = new TextEncoder().encode(content)
+  const key = `uploads/${nonce}.txt`
+  const link = await first.call('POST', '/api/upload', {
+    key,
+    size: bytes.byteLength,
+    type: 'text/plain',
+  })
+  const upload = link.json as { url?: string; headers?: Record<string, string> } | null
+  check(link.status === 200 && upload?.url, `POST /api/upload: ${link.status} ${link.text}`)
+  const put = await fetch(upload.url, {
+    method: 'PUT',
+    headers: upload.headers ?? {},
+    body: bytes,
+  })
+  check(put.ok, `PUT to the upload link: ${put.status} ${await put.text()}`)
+  const download = await first.call('GET', `/api/download?key=${encodeURIComponent(key)}`)
+  const downloadUrl = (download.json as { url?: string } | null)?.url
+  check(download.status === 200 && downloadUrl, `GET /api/download: ${download.text}`)
+  const fetched = await fetch(downloadUrl)
+  const got = await fetched.text()
+  check(fetched.ok && got === content, `GET the download link: ${fetched.status} ${got}`)
+  step('site files: an upload link took the file, a download link gave it back')
+
+  const second = await publish('data-b')
+  const peek = await second.call('GET', `/api/notes/${written[0]}`)
+  const none = await second.call('GET', '/api/notes')
+  check(
+    peek.status === 200 &&
+      peek.json?.note === null &&
+      ((none.json?.items as unknown[] | undefined) ?? []).length === 0,
+    `${second.name} sees ${first.name}'s notes: ${peek.text} ${none.text}`
+  )
+  const way = await first.call('GET', '/api/way')
+  if (way.json?.way === 'token') {
+    const forged = await second.call('POST', '/api/forge', { site: way.json.site, id: written[0] })
+    const answer = forged.json as { status?: number; body?: string } | null
+    check(
+      answer?.status === 401 && !(answer.body ?? '').includes(nonce),
+      `a token for ${first.name} forged by ${second.name}'s server: ${forged.text}`
+    )
+    step(
+      `isolation: ${second.name} reads none of ${first.name}'s notes; a token for it forged from its own is refused (401)`
+    )
+  } else {
+    step(
+      `isolation: ${second.name} reads none of ${first.name}'s notes (its binding is bound to its own site)`
+    )
+  }
 }
 
 /**

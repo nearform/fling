@@ -16,8 +16,9 @@
 // of the local Worker Loader, as deployed, except that local workerd doesn't enforce SERVER_CPU_MS.
 //
 // The archive policy (ARCHIVE_INACTIVE_DAYS, ARCHIVE_WARN_DAYS, DELETE_ARCHIVED_DAYS,
-// PURGE_DELETED_DAYS) goes as vars from the environment when set, as the e2e sets them. So does a
-// Slack app's SLACK_SIGNING_SECRET and SLACK_BOT_TOKEN.
+// PURGE_DELETED_DAYS) goes as vars from the environment when set, as the e2e sets them. So do a
+// Slack app's SLACK_SIGNING_SECRET and SLACK_BOT_TOKEN, and a short site data index grace
+// (SITE_DATA_INDEX_GRACE_SECONDS).
 //
 // Secrets: SESSION_SECRET and SITE_HMAC_KEY from the environment when both are set (the e2e),
 // else from .dev.vars, created with random values the first time. SITE_SECRETS_KEY (site servers)
@@ -67,6 +68,7 @@ for (const key of [
   'PURGE_DELETED_DAYS',
   'SLACK_SIGNING_SECRET',
   'SLACK_BOT_TOKEN',
+  'SITE_DATA_INDEX_GRACE_SECONDS',
 ]) {
   if (process.env[key]) vars[key] = process.env[key]
 }

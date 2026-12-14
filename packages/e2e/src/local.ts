@@ -69,6 +69,12 @@ const ARCHIVE_POLICY = {
   DELETE_ARCHIVED_DAYS: '30',
   PURGE_DELETED_DAYS: '30',
 }
+
+/**
+ * A site data index's grace on every runtime, short, so one the scenario declares builds at the
+ * next tick it runs (`POST /dev/maintain`) rather than minutes later.
+ */
+const SITE_DATA = { SITE_DATA_INDEX_GRACE_SECONDS: '1' }
 const tsx = join(REPO, 'node_modules', '.bin', 'tsx')
 
 /**
@@ -103,6 +109,7 @@ async function awsRuntime(): Promise<Runtime> {
           MAIL_FROM: 'fling@mail.fling.lvh.me',
           INVITES: 'on',
           ...ARCHIVE_POLICY,
+          ...SITE_DATA,
           ...SLACK,
         },
       }),
@@ -139,6 +146,7 @@ async function cloudflareRuntime(): Promise<Runtime> {
             SESSION_SECRET: secret(),
             SITE_HMAC_KEY: secret(),
             ...ARCHIVE_POLICY,
+            ...SITE_DATA,
             ...SLACK,
           },
         }
@@ -258,6 +266,7 @@ async function nodeRuntime(): Promise<Runtime> {
           INVITES: 'on',
           SERVERS: 'members',
           ...ARCHIVE_POLICY,
+          ...SITE_DATA,
           ...SLACK,
         },
       }),

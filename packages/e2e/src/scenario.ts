@@ -43,7 +43,8 @@
  *   server, rolled back to a version without one; the remote MCP's template published as it is;
  *   where on, site data and files: a server writes and lists documents by id, hands out an upload
  *   link the scenario PUTs a file to and a download link it reads back, and a second site reads
- *   none of the first's data, nor with a token forged from its own)
+ *   none of the first's data, nor with a token forged from its own; a version declaring an index
+ *   says so, and, where the runtime has `/dev/maintain`, lists by it once the tick has built it)
  *   → soft delete (where deletes are recoverable, local runs only: a site with a Path and a comment, deleted with
  *   the CLI, 404s and frees its name for a new site; an admin lists it (any credential) and,
  *   from the browser session only, restores it under a new name with its Path and comment; a Path
@@ -1047,7 +1048,7 @@ export async function runScenario(opts: ScenarioOptions): Promise<void> {
         propagationMs,
       })
       if (meta.capabilities.siteData === true && meta.capabilities.siteFiles === true) {
-        await siteDataStep({ nonce, work, fling, made, opts, step, propagationMs })
+        await siteDataStep({ appOrigin, nonce, work, fling, made, opts, step, propagationMs })
       } else {
         step('site data: not on this instance (the siteData capability is off; skipped)')
       }
@@ -3656,11 +3657,14 @@ export default {
       if (path === '/api/health') return json({ ok: true })
       const notes = db.collection('notes')
       if (path === '/api/notes' && request.method === 'POST') {
-        const { text } = await request.json()
+        const { text, tag } = await request.json()
         const id = await db.id()
-        return json(await notes.put(id, { text }))
+        return json(await notes.put(id, { text, tag }))
       }
+      const tag = url.searchParams.get('tag')
+      if (path === '/api/notes' && tag) return json(await notes.list({ where: { tag }, limit: 50 }))
       if (path === '/api/notes') return json(await notes.list({ limit: 50 }))
+      if (path === '/api/indexes') return json(await db.usage())
       if (path.startsWith('/api/notes/')) return json({ note: await notes.get(path.slice(11)) })
       if (path === '/api/upload') {
         const { key, size, type } = await request.json()
@@ -3698,6 +3702,7 @@ export default {
  * refused.
  */
 async function siteDataStep(ctx: {
+  appOrigin: string
   nonce: string
   work: string
   fling: (...args: string[]) => Promise<unknown>
@@ -3710,19 +3715,25 @@ async function siteDataStep(ctx: {
   const viewer = opts.member?.siteCookie ? opts.member : opts.session
   const cookie: Record<string, string> = viewer.siteCookie ? { cookie: viewer.siteCookie } : {}
 
-  const publish = async (label: string) => {
+  const publish = async (label: string, config: Record<string, unknown> = {}) => {
     const name = `e2e-${nonce}-${label}`
     const dir = siteDir(work, label, {
       'index.html': page(label, `${label} ${nonce}`),
-      'fling.json': JSON.stringify({ server: 'server.mjs', health: '/api/health' }),
+      'fling.json': JSON.stringify({ server: 'server.mjs', health: '/api/health', ...config }),
       'server.mjs': DATA_SERVER,
     })
-    made.push(name)
+    const again = made.includes(name)
+    if (!again) made.push(name)
     const out = (await fling('deploy', dir, '--name', name, '--access', 'members')) as {
       status: string
       site: CliSite
+      indexes?: { added: { collection: string; fields: string[] }[] }
     }
-    check(out.status === 'live', `deploy ${name}: ${JSON.stringify(out)}`)
+    // Published again with only fling.json changed, the files are the live version's.
+    check(
+      out.status === 'live' || (again && out.status === 'unchanged'),
+      `deploy ${name}: ${JSON.stringify(out)}`
+    )
     const base = viewer.siteCookie
       ? out.site.url
       : ((await fling('share', name)) as CliSite).shareUrl
@@ -3749,13 +3760,14 @@ async function siteDataStep(ctx: {
       }
       return { status: res.status, text, json: parsed as Record<string, unknown> | null }
     }
-    return { name, call }
+    return { name, call, indexes: out.indexes }
   }
 
   const first = await publish('data-a')
   const written: string[] = []
   for (const text of ['one', 'two', 'three']) {
-    const res = await first.call('POST', '/api/notes', { text: `${text} ${nonce}` })
+    const tag = text === 'two' ? 'b' : 'a'
+    const res = await first.call('POST', '/api/notes', { text: `${text} ${nonce}`, tag })
     const id = res.json?.id
     check(
       res.status === 200 && typeof id === 'string',
@@ -3775,6 +3787,8 @@ async function siteDataStep(ctx: {
     `GET /api/notes/<id>: ${one.text}`
   )
   step(`site data: ${first.name}'s server wrote 3 notes and lists them by id, in order`)
+
+  await siteIndexStep({ ...ctx, publish, written })
 
   const content = `site file ${nonce}\n`
   const bytes = new TextEncoder().encode(content)
@@ -3825,6 +3839,70 @@ async function siteDataStep(ctx: {
       `isolation: ${second.name} reads none of ${first.name}'s notes (its binding is bound to its own site)`
     )
   }
+}
+
+/**
+ * A site data index (part of siteDataStep): the site published again with `fling.json` declaring
+ * one, which the deploy's result shows added; where the runtime has `/dev/maintain` (its index
+ * grace short, SITE_DATA_INDEX_GRACE_SECONDS), the tick builds it and the server lists by it.
+ */
+async function siteIndexStep(ctx: {
+  appOrigin: string
+  step: (line: string) => void
+  propagationMs: number
+  written: string[]
+  publish: (
+    label: string,
+    config?: Record<string, unknown>
+  ) => Promise<{
+    name: string
+    call: (
+      method: string,
+      path: string,
+      body?: unknown
+    ) => Promise<{ status: number; text: string; json: Record<string, unknown> | null }>
+    indexes?: { added: { collection: string; fields: string[] }[] }
+  }>
+}) {
+  const { appOrigin, step, written } = ctx
+  const again = await ctx.publish('data-a', { indexes: { notes: ['tag'] } })
+  check(
+    again.indexes?.added.some(i => i.collection === 'notes' && i.fields.join() === 'tag') === true,
+    `deploy declaring notes(tag): ${JSON.stringify(again.indexes)}`
+  )
+  step(`site data: ${again.name} published with an index on notes(tag), added and building`)
+  const tick = async () => {
+    const res = await fetch(`${appOrigin}/dev/maintain`, {
+      method: 'POST',
+      headers: { accept: 'application/json' },
+    })
+    const json = (res.headers.get('content-type') ?? '').includes('application/json')
+    await res.arrayBuffer()
+    return res.status === 200 && json
+  }
+  const deadline = Date.now() + Math.max(30_000, ctx.propagationMs)
+  let state: string | undefined
+  for (;;) {
+    if (!(await tick())) {
+      step('site data: no /dev/maintain to run the tick here (index build skipped)')
+      return
+    }
+    const usage = await again.call('GET', '/api/indexes')
+    const notes = (
+      usage.json?.collections as { name: string; indexes: { state: string }[] }[] | undefined
+    )?.find(c => c.name === 'notes')
+    state = notes?.indexes[0]?.state
+    if (state === 'ready') break
+    check(Date.now() < deadline, `notes(tag) never built: ${usage.text}`)
+    await new Promise(r => setTimeout(r, 500))
+  }
+  const byTag = await again.call('GET', '/api/notes?tag=a')
+  const ids = ((byTag.json?.items as { id: string }[] | undefined) ?? []).map(n => n.id)
+  check(
+    byTag.status === 200 && JSON.stringify(ids) === JSON.stringify([written[0], written[2]]),
+    `GET /api/notes?tag=a (by the index): ${byTag.text}`
+  )
+  step('site data: the maintenance tick built notes(tag), and the server lists by it')
 }
 
 /**

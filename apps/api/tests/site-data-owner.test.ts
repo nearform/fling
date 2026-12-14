@@ -166,11 +166,33 @@ describe('who reads and changes a site’s data', () => {
     expect((await env.store.listAuditEntries(50)).length).toBe(before)
   })
 
+  it('the site detail says who may read and change the data, as policy decides', async () => {
+    const { alice, bob, boss } = await people()
+    const detail = async (res: Response) => (await json(res)).siteData
+    expect(await detail(await api(env, alice.key, 'GET', '/api/sites/srv'))).toEqual({
+      write: true,
+    })
+    expect(await detail(await api(env, bob.key, 'GET', '/api/sites/srv'))).toBeUndefined()
+    expect(await detail(await api(env, boss.key, 'GET', '/api/sites/srv'))).toEqual({
+      write: false,
+    })
+    expect(await detail(await browser(boss.session, 'GET', '/api/sites/srv'))).toEqual({
+      write: true,
+    })
+    expect((await api(env, alice.key, 'POST', '/api/sites/srv/archive')).status).toBe(200)
+    expect(await detail(await api(env, alice.key, 'GET', '/api/sites/srv'))).toEqual({
+      write: false,
+    })
+  })
+
   it('answers 404 where site data is off', async () => {
     start(false)
     const alice = await createUser(env, ALICE)
     await deploy(alice.key, 'srv')
     expect((await api(env, alice.key, 'GET', '/api/sites/srv/data')).status).toBe(404)
+    expect(
+      (await json(await api(env, alice.key, 'GET', '/api/sites/srv'))).siteData
+    ).toBeUndefined()
   })
 
   it("an archived site's data is read-only", async () => {

@@ -114,6 +114,19 @@ been through the collection (meanwhile a large collection's lists answer 409 `in
 list skips and deletes entries that no longer fit their document. Without an index, a list reads
 the whole collection, up to 1,000 documents, and past that fails with 400 `declare_index`.
 
+**Site file** — an object a site's server keeps in the instance's Blobs, under
+`site-data/<siteId>/<key>` (`apps/api/src/servers/site-files.ts`, `SiteFiles`): outside every
+version, so it belongs to the site, is never served as a page and never travels with pull or
+publish. A key is 1 to 512 characters with no NUL, no leading or doubled `/` and no `.` or `..`
+segment. Browsers reach one only through links the server makes: an upload link
+(`presignSizedPut`) takes one body of exactly the declared size and type for 15 minutes, and a
+download link lasts 5 minutes unless asked (at most an hour) and is an attachment unless the type is
+an image (not SVG), audio, video or PDF. A site keeps at most `SITE_FILES_BYTES` (1 GB unless set),
+each file at most `SITE_FILE_BYTES` (25 MB), both raised per site by an admin
+(`SiteServerState.filesBytes`, `fileBytes`); a link reserves its size in the usage item
+(`su#<siteId>`/`files`) and settles on the object's real size once it has expired. Past a quota is
+413 `quota_exceeded`, a file too large 413 `too_large`.
+
 **Path publish** — a deploy to one top-level folder of a site (`DeployRequest.path`, e.g.
 `PAY-412`, spelled as in `packages/shared/src/publish-path.ts`): the files sent (each under the
 folder, else 400 `outside_path`) become the **Path**'s new version, making the Path on first use.

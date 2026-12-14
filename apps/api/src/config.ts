@@ -231,6 +231,22 @@ const envSchema = z.object({
       .min(0)
       .default(100 * 1024 * 1024)
   ),
+  SITE_FILES_BYTES: z.preprocess(
+    blank,
+    z.coerce
+      .number()
+      .int()
+      .min(0)
+      .default(1024 * 1024 * 1024)
+  ),
+  SITE_FILE_BYTES: z.preprocess(
+    blank,
+    z.coerce
+      .number()
+      .int()
+      .min(0)
+      .default(25 * 1024 * 1024)
+  ),
 })
 
 export type EnvKey = keyof typeof envSchema.shape
@@ -292,6 +308,8 @@ export const SETTING_GROUP: Record<EnvKey, SettingGroup> = {
   SERVER_ENVIRONMENTS: 'features',
   SERVER_BODY_BYTES: 'features',
   SITE_DATA_BYTES: 'features',
+  SITE_FILES_BYTES: 'features',
+  SITE_FILE_BYTES: 'features',
   MAIL_DRIVER: 'mail',
   MAIL_FROM: 'mail',
   MAIL_FROM_NAME: 'mail',
@@ -563,6 +581,16 @@ export interface ServersConfig {
    * raise it for one site (`SiteRecord.server.dataBytes`, servers/site-data)
    */
   dataBytes: number
+  /**
+   * the most bytes of site files one site may keep (`SITE_FILES_BYTES`, default 1 GB); admins may
+   * raise it for one site (`SiteRecord.server.filesBytes`, servers/site-files.ts)
+   */
+  filesBytes: number
+  /**
+   * the largest site file (`SITE_FILE_BYTES`, default 25 MB); admins may raise it for one site
+   * (`SiteRecord.server.fileBytes`)
+   */
+  fileBytes: number
 }
 
 /** `SERVERS` as config holds it. */
@@ -814,6 +842,8 @@ export function loadBaseConfig(env: Record<string, string | undefined> = process
         bodyBytes: e.SERVER_BODY_BYTES,
       },
       dataBytes: e.SITE_DATA_BYTES,
+      filesBytes: e.SITE_FILES_BYTES,
+      fileBytes: e.SITE_FILE_BYTES,
     },
     settings: [],
   }

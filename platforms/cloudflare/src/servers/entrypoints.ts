@@ -5,6 +5,10 @@
  * - `SiteFiles`, the server's `FILES`: read-only, the version's own published files
  *   (`sites/<siteId>/<v>/` in R2), GET and HEAD only, 404 for a dotfile, anything under `_fling/`
  *   (the bundle among them) or outside the version. Fling's `file()` helper reads through it.
+ * - `SiteData`, the server's `DATA`: the core's site-data handler (@fling/api data-route.ts) bound
+ *   to the site its props name, which the isolate can't change; the helpers' `db` and `files` call
+ *   it (`POST https://data.invalid/<op>`). It needs no network, so it works with
+ *   `globalOutbound: null`.
  * - `ServerTail`, its tail consumer: what the server printed, and its uncaught exceptions, as
  *   `output` lines of the site's log (R2ServerLogs, logs.ts).
  *
@@ -13,7 +17,10 @@
  */
 import { WorkerEntrypoint } from 'cloudflare:workers'
 import type { Fetcher, R2Bucket } from '@cloudflare/workers-types'
+import { handleSiteData } from '@fling/api/servers/data-route'
 import { serverFilePath } from '@fling/shared'
+import type { Env } from '../env.ts'
+import { instanceOf } from '../instance.ts'
 import { serverLogsIn, type TailEvent, tailLines } from './logs.ts'
 import type { ServerBindings } from './runtime.ts'
 
@@ -45,6 +52,12 @@ export class SiteFiles extends WorkerEntrypoint<FilesEnv, { prefix: string }> {
   }
 }
 
+export class SiteData extends WorkerEntrypoint<Env, { siteId: string }> {
+  async fetch(request: Request): Promise<Response> {
+    return handleSiteData(instanceOf(this.env).deps, this.ctx.props.siteId, request)
+  }
+}
+
 export class ServerTail extends WorkerEntrypoint<FilesEnv, { siteId: string; versionId: string }> {
   async tail(events: TailEvent[]) {
     const { siteId, versionId } = this.ctx.props
@@ -68,5 +81,6 @@ export function serverBindings(
   return {
     files: prefix => make('SiteFiles', { prefix }),
     tail: props => make('ServerTail', props),
+    ...(exports.SiteData ? { data: (siteId: string) => make('SiteData', { siteId }) } : {}),
   }
 }

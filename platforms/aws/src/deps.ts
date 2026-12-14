@@ -2,7 +2,8 @@
  * The AWS adapters for the drivers config selects (DynamoDB, S3, CloudFront KeyValueStore; the
  * production defaults), handed to the core's buildDeps; with live rooms on, the API Gateway
  * WebSocket hub (live.ts) over the same Store; with MAIL_DRIVER=ses, the SES mailer (mail/ses.ts);
- * with SERVERS on, site servers on Lambda Web Functions and their logs in CloudWatch (servers/).
+ * with SERVERS on, site servers on Lambda Web Functions and their logs in CloudWatch (servers/),
+ * reaching their site data at the app origin when SERVERS_EGRESS is `open`.
  * Any other driver is the core's own memory/fs adapter.
  */
 
@@ -22,10 +23,8 @@ export function buildAwsDeps(
   config: Config,
   opts: { connections?: Connections; env?: Record<string, string | undefined> } = {}
 ): { deps: Deps; live: ApiGatewayLiveHub | null; servers: AwsSiteServers | null } {
-  const store =
-    config.storeDriver === 'dynamo'
-      ? new Records(new DynamoTable(config.tableName ?? ''))
-      : undefined
+  const table = config.storeDriver === 'dynamo' ? new DynamoTable(config.tableName ?? '') : null
+  const store = table ? new Records(table) : undefined
   const blobs = config.storageDriver === 's3' ? new S3Blobs(config.sitesBucket ?? '') : undefined
   const settings = awsServersSettings(opts.env ?? process.env, config)
   const servers = settings && blobs ? awsSiteServers(settings, blobs) : null
@@ -33,6 +32,11 @@ export function buildAwsDeps(
     store,
     blobs,
     ...(servers ? { servers: servers.servers, serverLogs: servers.logs } : {}),
+    // Servers reach their site data over HTTPS at the app origin, so only with egress open: with
+    // `none` their VPC has no route out, and site data is off.
+    ...(table && config.servers.egress === 'open'
+      ? { serverData: { table, origin: config.appOrigin } }
+      : {}),
     routeTable:
       config.kvsDriver === 'cloudfront' ? new CloudFrontRouteTable(config.kvsArn ?? '') : undefined,
     mailer:

@@ -1,5 +1,5 @@
 // The runtime every site server's Web Function zip carries beside the author's bundle: src/servers/
-// web-entry.ts bundled to index.mjs, and the core's entry.mjs and helper.mjs as they are (plain
+// web-entry.ts bundled to index.mjs, and the core's entry.mjs, helper.mjs and data-client.mjs as they are (plain
 // JavaScript, node:* only). build.mjs writes them into the API's own zip (dist/lambda/server-entry/),
 // where the API reads them when it builds a revision's zip (src/servers/zip.ts); the tests build
 // them into a temporary directory.
@@ -11,7 +11,7 @@ import { build } from 'esbuild'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const require = createRequire(import.meta.url)
 
-/** The three files of the server runtime, written into `outdir`. */
+/** The files of the server runtime, written into `outdir`. */
 export async function buildServerEntry(outdir) {
   mkdirSync(outdir, { recursive: true })
   await build({
@@ -25,7 +25,7 @@ export async function buildServerEntry(outdir) {
     legalComments: 'none',
     logLevel: 'warning',
   })
-  for (const name of ['entry', 'helper']) {
+  for (const name of ['entry', 'helper', 'data-client']) {
     copyFileSync(require.resolve(`@fling/api/servers/node/${name}`), `${outdir}/${name}.mjs`)
   }
 }

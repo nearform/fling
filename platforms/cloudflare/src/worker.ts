@@ -9,7 +9,8 @@
  * - The sites host (`*.<SITES_DOMAIN>`): the shared routing decision over the route table and R2
  *   (sites.ts), the views pages' beacons report (counted per isolate, written after the response
  *   at most every FLUSH_INTERVAL_MS, @fling/api/views), and site servers' `/api/*` through the
- *   Worker Loader (src/servers/), whose isolates are handed the `SiteFiles` and `ServerTail` entrypoints exported from here.
+ *   Worker Loader (src/servers/), whose isolates are handed the `SiteFiles`, `SiteData` and
+ *   `ServerTail` entrypoints exported from here.
  * - `scheduled` (the crons in wrangler.jsonc), each a tick of the core's platform runtime
  *   (@fling/api/runtime) inside `ctx.waitUntil`: every minute (`* * * * *`, with mail) the
  *   notifications outbox is drained (@fling/api/notifications); every 15 minutes maintenance runs
@@ -23,28 +24,24 @@
  *
  * Config is the env: vars for the instance's values, secrets for SESSION_SECRET, SITE_HMAC_KEY
  * and OIDC_CLIENT_SECRET, read by the same @fling/api/config every platform uses. Deps are built
- * once per isolate.
+ * once per isolate (instance.ts).
  */
-import { exports } from 'cloudflare:workers'
 import type { ExecutionContext, ScheduledController } from '@cloudflare/workers-types'
-import { createApp } from '@fling/api/app'
 import { isApiPath, MCPB_PATH, uiHeaders } from '@fling/api/app-host'
-import { type Config, loadBaseConfig, secretsFromEnv } from '@fling/api/config'
 import { purgeExpiredExtra, runTick, type TickExtra } from '@fling/api/runtime'
 import type { Deps } from '@fling/api/types'
 import { DOWNLOAD_ROUTE, R2Blobs, UPLOAD_ROUTE } from './blobs/r2.ts'
-import { buildCloudflareDeps, CLOUDFLARE_DRIVERS } from './deps.ts'
-import { type Env, stringVars } from './env.ts'
+import type { Env } from './env.ts'
+import { instanceOf } from './instance.ts'
 import { handleLiveUpgrade, LIVE_PATH } from './live.ts'
 import { CachedRouteTable } from './route-table/cached.ts'
-import { serverBindings } from './servers/entrypoints.ts'
 import { R2ServerLogs, serverLogsIn } from './servers/logs.ts'
 import { CloudflareSiteServers } from './servers/runtime.ts'
 import { handleSiteRequest } from './sites.ts'
 import { D1Table } from './table/d1.ts'
 
 export { LiveRoom } from './live.ts'
-export { ServerTail, SiteFiles } from './servers/entrypoints.ts'
+export { ServerTail, SiteData, SiteFiles } from './servers/entrypoints.ts'
 
 /** The every-minute cron: the notifications outbox's tick. Any other cron purges expired items. */
 const NOTIFY_CRON = '* * * * *'
@@ -82,22 +79,6 @@ async function serveUi(request: Request, env: Env, https: boolean): Promise<Resp
   return out
 }
 
-interface Instance {
-  config: Config
-  deps: Deps
-  app: ReturnType<typeof createApp>
-  appHost: string
-}
-
-let instance: Instance | undefined
-
-function init(env: Env): Instance {
-  const vars = { ...CLOUDFLARE_DRIVERS, ...stringVars(env) }
-  const config: Config = { ...loadBaseConfig(vars), secrets: secretsFromEnv(vars) }
-  const deps = buildCloudflareDeps(config, env, { serverBindings: serverBindings(exports) })
-  return { config, deps, app: createApp(deps), appHost: new URL(config.appOrigin).host }
-}
-
 /**
  * A view counted in the isolate's ViewCounter (built once with the deps, so views batch across
  * the isolate's requests), written after the response at most every FLUSH_INTERVAL_MS.
@@ -116,8 +97,7 @@ function hostOf(request: Request) {
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    instance ??= init(env)
-    const { config, deps, app, appHost } = instance
+    const { config, deps, app, appHost } = instanceOf(env)
     const host = hostOf(request)
 
     if (host === appHost) {
@@ -167,8 +147,7 @@ export default {
   },
 
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
-    instance ??= init(env)
-    const { deps } = instance
+    const { deps } = instanceOf(env)
     // The runtime logs a failed tick; there is no one else to tell.
     if (controller.cron === NOTIFY_CRON) {
       ctx.waitUntil(runTick(deps, 'notify').catch(() => {}))

@@ -65,6 +65,7 @@ run "without_servers" {
       length(aws_iam_role_policy.servers) == 0 &&
       length(aws_s3_bucket.server_zips) == 0 &&
       length(aws_ssm_parameter.site_secrets_key) == 0 &&
+      length(aws_ssm_parameter.site_data_key) == 0 &&
       length(aws_ssm_parameter.sites_distribution_arn) == 0 &&
       length(aws_vpc.servers) == 0 &&
       length(aws_lambdacore_network_connector.servers) == 0 &&
@@ -130,6 +131,7 @@ run "with_servers_fenced" {
       length(aws_s3_bucket.server_zips) == 1 &&
       aws_s3_bucket_versioning.server_zips[0].versioning_configuration[0].status == "Enabled" &&
       length(aws_ssm_parameter.site_secrets_key) == 1 &&
+      length(aws_ssm_parameter.site_data_key) == 1 &&
       length(aws_subnet.servers) == 2 &&
       length(aws_lambdacore_network_connector.servers) == 1
     )

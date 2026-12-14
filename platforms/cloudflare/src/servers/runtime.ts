@@ -2,8 +2,9 @@
  * Site servers on the Worker Loader: the Cloudflare SiteServers. Each version's server runs in an
  * isolate of its own, named `site:<siteId>:<versionId>:<run>` and loaded the first time it is
  * asked for: the bundle read from R2, Fling's main module and helpers beside it (isolate.ts),
- * `nodejs_compat`, its declared site secrets, `PORT` and `FILES` (SiteFiles, the version's own
- * files) as its env and nothing else of the Worker's; no outbound network unless SERVERS_EGRESS is
+ * `nodejs_compat`, its declared site secrets, `PORT`, `FILES` (SiteFiles, the version's own
+ * files) and `DATA` (SiteData, the site's data and files) as its env and nothing else of the
+ * Worker's; no outbound network unless SERVERS_EGRESS is
  * `open`; at most SERVER_CPU_MS of CPU per request; what it prints to ServerTail (entrypoints.ts).
  *
  * `<run>` names what the version runs with: a keyed hash of its options (the secrets' values, the
@@ -58,6 +59,8 @@ export interface ServerBindings {
   files(prefix: string): Fetcher
   /** ServerTail for one version's output */
   tail(props: { siteId: string; versionId: string }): Fetcher
+  /** SiteData bound to one site: its site data and files (absent: the Worker doesn't export it) */
+  data?(siteId: string): Fetcher
 }
 
 export interface CloudflareSiteServersOptions {
@@ -362,13 +365,14 @@ export class CloudflareSiteServers implements SiteServers {
           [BUNDLE_MODULE]: { js: await object.text() },
           [SERVER_HELPER_MODULE]: { js: helperModule(Object.keys(secrets)) },
         },
-        // Fling's two after the secrets: a secret can't take their place. The core refuses a
-        // reserved name (RESERVED_SECRET_NAMES, PORT and FILES among them) when it is set or
-        // declared, and none reaches the isolate.
+        // Fling's own after the secrets: a secret can't take their place. The core refuses a
+        // reserved name (RESERVED_SECRET_NAMES, PORT, FILES and DATA among them) when it is set
+        // or declared, and none reaches the isolate.
         env: {
           ...secrets,
           PORT: String(SERVER_PORT),
           FILES: bindings.files(version.files),
+          ...(bindings.data ? { DATA: bindings.data(site.id) } : {}),
         },
         limits: { cpuMs: options.limits.cpuMs },
         tails: [bindings.tail({ siteId: site.id, versionId: version.id })],

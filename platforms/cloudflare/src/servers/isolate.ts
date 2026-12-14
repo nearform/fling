@@ -14,6 +14,9 @@
  * `FlingProbe` (PROBE_ENTRYPOINT) is the start probe's way in: one request to the server, and the
  * first lines it printed, over RPC, so no request the server answers can pose as the probe's.
  */
+// The helpers' `db` and `files`, the same client every platform's helpers are (data-client.mjs),
+// as source text: bundled `with { type: 'text' }` by wrangler's esbuild and the tests' alike.
+import DATA_CLIENT from '@fling/api/servers/node/data-client-source' with { type: 'text' }
 import { SERVER_START_LOG_LINES } from '@fling/shared'
 import { VIEWER_HEADER } from '@fling/shared/route-keys'
 
@@ -138,9 +141,25 @@ export default {
 }
 `
 
-/** Fling's helpers in the isolate: the version's declared secret names are written in. */
+/**
+ * Fling's helpers in the isolate: the version's declared secret names are written in, and the
+ * site data client, whose transport is `env.DATA` (the SiteData entrypoint, bound to the site).
+ */
 export const helperModule = (secretNames: readonly string[]) => `
 import { env } from 'cloudflare:workers'
+
+${DATA_CLIENT}
+
+export const { db, files } = dataClient(() => {
+  const data = env.DATA
+  if (!data) return null
+  return (op, init) =>
+    data.fetch('https://data.invalid/' + encodeURIComponent(op) + (init.query ?? ''), {
+      method: 'POST',
+      headers: { 'content-type': init.contentType },
+      body: init.body,
+    })
+})
 
 const VIEWER_HEADER = ${JSON.stringify(VIEWER_HEADER)}
 const SECRETS = new Set(${JSON.stringify([...secretNames])})
@@ -188,5 +207,5 @@ export function secret(name) {
   return value
 }
 
-export default { viewer, file, secret }
+export default { viewer, file, secret, db, files }
 `

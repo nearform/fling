@@ -284,6 +284,16 @@ describe('AwsSiteServers', () => {
     expect(only?.spec.environment).not.toHaveProperty('FLING_SECRET_NAMES')
   })
 
+  it("puts Fling's own environment (the way to site data) beside the secrets", async () => {
+    const h = make()
+    const s = site()
+    const v = await h.putVersion(s, 'v1', { '_fling/server.mjs': SERVER_FIXTURES.fetch() })
+    const env = { FLING_DATA_URL: 'https://fling.test/api/_site-data', FLING_DATA_TOKEN: 't.mac' }
+    await h.servers.activate(s, v, options({ env }))
+    const [revision] = await h.functions.listRevisions(`${PREFIX}${s.id}`)
+    expect(revision?.spec.environment).toMatchObject(env)
+  })
+
   it('reconfigure with the same options makes no revision; a new secret makes one, live at once', async () => {
     const h = make()
     const s = site()

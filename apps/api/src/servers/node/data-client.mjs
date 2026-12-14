@@ -71,6 +71,9 @@ export function dataClient(transport) {
         }
         return call('list', { collection: name, options })
       },
+      // A socket URL for a page to hear this collection's changes (or one value of an indexed
+      // field's, `where: { field: value }`): { url, expires }.
+      watch: options => call('watch', { collection: name, options }),
     }
   }
 

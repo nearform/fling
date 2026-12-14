@@ -79,6 +79,12 @@ export interface ServerDataWay {
    * entrypoint, `env.DATA`).
    */
   origin?: string
+  /**
+   * Keeps a call's background work (site data's change pings) alive past its answer: what it
+   * returns is awaited before the call answers. Absent: the work runs on its own, as it may in a
+   * process that outlives the answer.
+   */
+  later?: (work: Promise<unknown>) => unknown
 }
 
 export type AuthVia = 'session' | 'api_key' | 'oauth'

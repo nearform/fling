@@ -14,6 +14,7 @@ import {
   RESERVED_SITE_NAMES,
   type SettingGroup,
   type SettingValue,
+  SITE_WATCHERS_DEFAULT,
 } from '@fling/shared'
 import { z } from 'zod'
 import { emailAllowed } from './auth/identity.ts'
@@ -247,6 +248,10 @@ const envSchema = z.object({
       .min(0)
       .default(25 * 1024 * 1024)
   ),
+  SITE_WATCHERS: z.preprocess(
+    blank,
+    z.coerce.number().int().min(0).max(100_000).default(SITE_WATCHERS_DEFAULT)
+  ),
   // Local runs and tests only (production ignores it): how long a site data index's grace lasts.
   SITE_DATA_INDEX_GRACE_SECONDS: z.preprocess(
     blank,
@@ -315,6 +320,7 @@ export const SETTING_GROUP: Record<EnvKey, SettingGroup> = {
   SITE_DATA_BYTES: 'features',
   SITE_FILES_BYTES: 'features',
   SITE_FILE_BYTES: 'features',
+  SITE_WATCHERS: 'features',
   SITE_DATA_INDEX_GRACE_SECONDS: 'features',
   MAIL_DRIVER: 'mail',
   MAIL_FROM: 'mail',
@@ -605,6 +611,11 @@ export interface ServersConfig {
    */
   fileBytes: number
   /**
+   * the most sockets that may watch one site's data at once (`SITE_WATCHERS`, default 100), where
+   * the hub can count them (servers/site-data/realtime.ts)
+   */
+  watchers: number
+  /**
    * how long after a site data index is declared or dropped its backfill or purge waits
    * (`SITE_DATA_INDEX_GRACE_SECONDS`, local runs and tests only, so the e2e needn't wait); absent,
    * INDEX_GRACE_MS (servers/site-data)
@@ -863,6 +874,7 @@ export function loadBaseConfig(env: Record<string, string | undefined> = process
       dataBytes: e.SITE_DATA_BYTES,
       filesBytes: e.SITE_FILES_BYTES,
       fileBytes: e.SITE_FILE_BYTES,
+      watchers: e.SITE_WATCHERS,
       ...(e.SITE_DATA_INDEX_GRACE_SECONDS !== undefined && !production
         ? { indexGraceMs: e.SITE_DATA_INDEX_GRACE_SECONDS * 1000 }
         : {}),

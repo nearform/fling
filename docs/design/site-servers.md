@@ -576,6 +576,7 @@ Instance configuration:
 | `SERVER_ENVIRONMENTS` | `2` | Copies of one site's server at once, AWS only |
 | `SERVER_BODY_BYTES` | `10485760` | The largest request body |
 | `SITE_SECRETS_KEY` | (none) | A secret: 32 random bytes that seal site secrets, required when `SERVERS` is on |
+| `SITE_DATA_KEY` | (none) | A secret, at least 32 characters: signs each server's token for its site data where servers reach it over HTTP (AWS with egress `open`, the Node runtimes); without it, site data is off there |
 
 ## 17. Reviews
 

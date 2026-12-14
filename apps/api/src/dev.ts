@@ -67,9 +67,14 @@ const reviewShell = resolve(repoRoot, 'apps/web/dist-review/review-shell.html')
 const robotsTxt = resolve(repoRoot, 'apps/web/sites-robots.txt')
 
 /** The dev secrets, made once per root and kept, so sessions and site passes survive a restart. */
-const devSecrets = ((): { session: string; siteHmac: string; siteSecrets: string } => {
+const devSecrets = ((): {
+  session: string
+  siteHmac: string
+  siteSecrets: string
+  siteData: string
+} => {
   const file = resolve(fsRoot, 'dev-secrets.json')
-  let kept: { session?: string; siteHmac?: string; siteSecrets?: string } = {}
+  let kept: { session?: string; siteHmac?: string; siteSecrets?: string; siteData?: string } = {}
   try {
     kept = JSON.parse(readFileSync(file, 'utf8'))
   } catch {}
@@ -77,6 +82,7 @@ const devSecrets = ((): { session: string; siteHmac: string; siteSecrets: string
     session: kept.session ?? randomBytes(32).toString('base64url'),
     siteHmac: kept.siteHmac ?? randomBytes(32).toString('base64url'),
     siteSecrets: kept.siteSecrets ?? randomBytes(32).toString('hex'),
+    siteData: kept.siteData ?? randomBytes(32).toString('base64url'),
   }
   if (JSON.stringify(made) !== JSON.stringify(kept)) {
     mkdirSync(fsRoot, { recursive: true })
@@ -102,6 +108,7 @@ const env = {
   SESSION_SECRET: process.env.SESSION_SECRET ?? devSecrets.session,
   SITE_HMAC_KEY: process.env.SITE_HMAC_KEY ?? devSecrets.siteHmac,
   SITE_SECRETS_KEY: process.env.SITE_SECRETS_KEY ?? devSecrets.siteSecrets,
+  SITE_DATA_KEY: process.env.SITE_DATA_KEY ?? devSecrets.siteData,
 }
 
 const base = loadBaseConfig(env)
@@ -134,6 +141,8 @@ deps = buildDeps(config, {
   blobs,
   serverLogs,
   ...(config.servers.publish.kind === 'off' ? {} : { servers }),
+  // Servers reach their site data here, over loopback, with their token.
+  serverData: { table, origin: `http://localhost:${API_PORT}` },
 })
 process.on('exit', () => void servers.close())
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {

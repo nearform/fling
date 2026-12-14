@@ -44,6 +44,12 @@ export interface ServerVersion {
 export interface ServerOptions {
   /** the site's secrets, by name: only those the version declares (`fling.json` `secrets`) */
   secrets: Record<string, string>
+  /**
+   * Fling's own environment for it beside the secrets: `FLING_DATA_URL` and `FLING_DATA_TOKEN`,
+   * where the platform's servers reach site data over HTTP (servers/data-route.ts). Empty or
+   * absent elsewhere.
+   */
+  env?: Record<string, string>
   /** what it may reach (`SERVERS_EGRESS`): nothing outside, or the internet */
   egress: 'none' | 'open'
   /** the instance's limits, with any an admin raised for this site */

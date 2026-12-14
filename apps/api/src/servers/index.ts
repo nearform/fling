@@ -58,6 +58,7 @@ import {
 import { canPublishServer, type Principal } from '../policy.ts'
 import type { ServerMark, SiteRecord, User, VersionRecord } from '../store/types.ts'
 import type { Deps } from '../types.ts'
+import { serverDataEnv } from './data-route.ts'
 import { checkSecretName, secretValues } from './secrets.ts'
 import type { ServerOptions, ServerSite, ServerVersion, SiteServers } from './types.ts'
 
@@ -220,7 +221,10 @@ export function limitsOf(deps: Deps, site: Pick<SiteRecord, 'server'>): ServerLi
   return limits
 }
 
-/** How a version's server runs: its declared secrets' values, the egress, the limits. */
+/**
+ * How a version's server runs: its declared secrets' values, Fling's own environment (the way to
+ * its site data, where that is over HTTP), the egress, the limits.
+ */
 export async function optionsFor(
   deps: Deps,
   site: SiteRecord,
@@ -228,7 +232,12 @@ export async function optionsFor(
 ): Promise<{ options: ServerOptions; missing: string[] }> {
   const { values, missing } = await secretValues(deps, site.id, mark.secrets)
   return {
-    options: { secrets: values, egress: deps.config.servers.egress, limits: limitsOf(deps, site) },
+    options: {
+      secrets: values,
+      env: serverDataEnv(deps, site.id),
+      egress: deps.config.servers.egress,
+      limits: limitsOf(deps, site),
+    },
     missing,
   }
 }

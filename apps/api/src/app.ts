@@ -26,6 +26,7 @@ import { mcpRoutes } from './routes/mcp.ts'
 import { notificationRoutes } from './routes/notifications.ts'
 import { oauthRoutes } from './routes/oauth.ts'
 import { SLACK_EVENTS_BASE, slackRoutes } from './routes/slack.ts'
+import { SITE_DATA_PATH, serverDataOn, siteDataRoute } from './servers/data-route.ts'
 import type { AppEnv, Deps } from './types.ts'
 
 export interface AppOptions {
@@ -70,13 +71,17 @@ export function createApp(deps: Deps, opts: AppOptions = {}) {
   app.get(INSTANCE_METADATA_PATH, c => {
     c.header('Cache-Control', `public, max-age=${INSTANCE_METADATA_MAX_AGE}`)
     c.header('Access-Control-Allow-Origin', '*')
-    return c.json(instanceMetadata(c.get('deps').config))
+    const d = c.get('deps')
+    return c.json(instanceMetadata(d.config, { serverData: serverDataOn(d) }))
   })
   app.route('/auth', authRoutes)
   // The instance's Slack app's events (link previews): signed by Slack, no session. Under /api/,
   // which every platform's host and edge send to the API, and mounted first, so the API's sign-in
   // check never sees Slack's requests.
   if (deps.slack) app.route(SLACK_EVENTS_BASE, slackRoutes)
+  // Site servers' calls to their site data and files, with a per-site token (servers/data-route.ts):
+  // no session, so mounted before the API's sign-in check. 404 where servers have no such way in.
+  app.post(`${SITE_DATA_PATH}/:op`, c => siteDataRoute(c.get('deps'), c.req.raw))
   app.route('/api', apiRoutes)
   // Remote MCP connector: OAuth AS metadata + endpoints, and the MCP endpoint itself.
   app.route('/', oauthRoutes)

@@ -2,7 +2,8 @@
  * Site servers run by Node, one child process per version: the local runtime's SiteServers (the
  * dev server's sites host, the conformance suites). Each child runs entry.mjs on the version's
  * bundle, copied out of Blobs to `<workDir>/<siteId>/<versionId>/server.mjs`, listening on a
- * loopback port of its own. Its environment is the version's declared secrets, PORT,
+ * loopback port of its own. Its environment is the version's declared secrets, Fling's own
+ * (`ServerOptions.env`: FLING_DATA_URL and FLING_DATA_TOKEN, its way to its site data), PORT,
  * FLING_FILES_DIR and FLING_SECRET_NAMES, and nothing of the parent's: no credentials, no paths.
  * What it prints goes to ServerLogs as `output` lines, and the first lines of each start are kept
  * for the start probe.
@@ -263,6 +264,7 @@ export class NodeSiteServers implements SiteServers {
     const files = this.opts.filesDir?.(version) ?? null
     const env: Record<string, string> = {
       ...options.secrets,
+      ...options.env,
       PORT: String(port),
       FLING_SECRET_NAMES: Object.keys(options.secrets).join(','),
       ...(files ? { FLING_FILES_DIR: files } : {}),

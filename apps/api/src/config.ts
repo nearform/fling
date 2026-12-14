@@ -390,6 +390,12 @@ export interface Secrets {
    * Required when SERVERS is on (buildDeps); nothing else is derived from it.
    */
   siteSecretsKey?: string
+  /**
+   * Signs the token a site's server calls the site-data route with (`SITE_DATA_KEY`: at least 32
+   * characters; servers/data-route.ts), where a platform's servers reach site data over HTTP (AWS
+   * with egress open, the Node runtimes). Without it they have no way in, and site data is off.
+   */
+  siteDataKey?: string
   /** CloudFront adds `x-origin-verify: <secret>`; unset → no check. */
   originVerifySecret?: string
   /** The SMTP server's password for SMTP_USER (`SMTP_PASSWORD`; the `smtp` mail driver). */
@@ -424,6 +430,7 @@ export const SECRET_SETTINGS: Record<keyof Secrets, { name: string; group: Setti
   sessionSecret: { name: 'SESSION_SECRET', group: 'platform' },
   siteHmacKey: { name: 'SITE_HMAC_KEY', group: 'platform' },
   siteSecretsKey: { name: 'SITE_SECRETS_KEY', group: 'features' },
+  siteDataKey: { name: 'SITE_DATA_KEY', group: 'features' },
   originVerifySecret: { name: 'ORIGIN_VERIFY_SECRET', group: 'platform' },
   smtpPassword: { name: 'SMTP_PASSWORD', group: 'mail' },
   databaseUrl: { name: 'DATABASE_URL', group: 'platform' },
@@ -959,6 +966,13 @@ function definedOnly<T extends object>(value: T): T {
   return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T
 }
 
+function siteDataKeyOf(value: string | undefined): string | undefined {
+  const key = value?.trim()
+  if (!key) return undefined
+  if (key.length < 32) throw new Error('SITE_DATA_KEY must be at least 32 characters')
+  return key
+}
+
 function tickSecretOf(value: string | undefined): string | undefined {
   const secret = value?.trim()
   if (!secret) return undefined
@@ -983,6 +997,7 @@ export function secretsFromEnv(env: Record<string, string | undefined> = process
     sessionSecret,
     siteHmacKey,
     siteSecretsKey: env.SITE_SECRETS_KEY?.trim() || undefined,
+    siteDataKey: siteDataKeyOf(env.SITE_DATA_KEY),
     originVerifySecret: env.ORIGIN_VERIFY_SECRET?.trim() || undefined,
     smtpPassword: env.SMTP_PASSWORD?.trim() || undefined,
     databaseUrl: env.DATABASE_URL?.trim() || undefined,

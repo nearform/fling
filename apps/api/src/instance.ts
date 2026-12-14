@@ -59,7 +59,13 @@ function notificationCapabilities(config: Config) {
   return { notifications: channels.length > 0, email: channels.includes('email') }
 }
 
-export function instanceMetadata(config: Config): InstanceMetadata {
+/** What the instance offers beyond its config: what the platform's deps give it. */
+export interface InstanceWays {
+  /** site servers reach their site data and files (`serverDataOn`, servers/data-route.ts) */
+  serverData?: boolean
+}
+
+export function instanceMetadata(config: Config, ways: InstanceWays = {}): InstanceMetadata {
   return {
     version: INSTANCE_METADATA_VERSION,
     name: config.instanceName,
@@ -82,6 +88,11 @@ export function instanceMetadata(config: Config): InstanceMetadata {
       // Site servers (SERVERS), and whether they reach the internet (SERVERS_EGRESS).
       servers: config.servers.publish.kind !== 'off',
       serversEgress: config.servers.publish.kind !== 'off' && config.servers.egress === 'open',
+      // Site data and site files: servers on and the platform gave them a way in (Deps.serverData).
+      siteData: ways.serverData === true,
+      siteFiles: ways.serverData === true,
+      // Change pings over the live rooms: not yet offered.
+      siteRealtime: false,
       // A deleted site's files are kept and an admin can restore it (SITE_DELETE, deletion.ts).
       recoverableDeletes: config.siteDelete === 'soft',
       // Sites nobody uses are archived (ARCHIVE_INACTIVE_DAYS, archive-policy.ts): the keep flag.

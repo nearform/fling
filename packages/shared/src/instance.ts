@@ -213,6 +213,15 @@ export const CONFIGURED_CAPABILITIES = [
   'servers',
   /** a site server may reach the internet (`SERVERS_EGRESS=open`); without it, nothing outside */
   'serversEgress',
+  /**
+   * a site server keeps documents in its site data (`db` of the server helpers): servers are on
+   * and the platform gives them a way in (off on AWS with `SERVERS_EGRESS=none`)
+   */
+  'siteData',
+  /** a site server keeps files beside its site, reached by short-lived links (`files`): as siteData */
+  'siteFiles',
+  /** a site's pages hear its site data change (change pings over the live rooms) */
+  'siteRealtime',
   /** a deleted site's files are kept and an admin can restore it (`SITE_DELETE`, deletion.ts) */
   'recoverableDeletes',
   /**

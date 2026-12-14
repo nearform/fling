@@ -53,6 +53,7 @@ import { readForms } from '../forms.ts'
 import { instanceMetadata, notificationChannels } from '../instance.ts'
 import { ApiError, errorRef, logUnexpected, reportFault } from '../lib/errors.ts'
 import { canInstance, type Principal } from '../policy.ts'
+import { serverDataOn } from '../servers/data-route.ts'
 import type { StoredManifest } from '../sites.ts'
 import type { User } from '../store/types.ts'
 import type { Deps } from '../types.ts'
@@ -322,7 +323,7 @@ function mayUse(principal: Principal, tool: SharedTool): boolean {
  * group tools.
  */
 export function createRemoteMcpServer(deps: Deps, user: User, principal: Principal): McpServer {
-  const instance = instanceMetadata(deps.config)
+  const instance = instanceMetadata(deps.config, { serverData: serverDataOn(deps) })
   const { tools, instructions } = catalogueFor(deps, instance)
   const server = new McpServer(
     { name: 'fling', title: deps.config.instanceName, version: SERVER_VERSION },

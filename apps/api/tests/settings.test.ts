@@ -111,6 +111,7 @@ describe('GET /api/admin/settings', () => {
       sessionSecret: 'session-secret-value-0123456789abcdef',
       siteHmacKey: 'hmac-key-value-0123456789abcdefghijk',
       siteSecretsKey: 'b2'.repeat(32),
+      siteDataKey: 'site-data-key-value-0123456789abcdef',
       originVerifySecret: 'origin-verify-value-0123456789',
       smtpPassword: 'smtp-password-value-0123456789',
       slackSigningSecret: 'slack-signing-secret-0123456789',

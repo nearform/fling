@@ -8,8 +8,11 @@
 //   file(path)       a Response with one of the version's own files (FLING_FILES_DIR); 404 for a
 //                    missing one, a dotfile or anything under _fling/
 //   secret(name)     a site secret (process.env); throws, naming it, when it isn't set
+//   db, files        the site's data and files (data-client.mjs, beside this file), over HTTP to
+//                    FLING_DATA_URL with FLING_DATA_TOKEN, where the platform set them
 import { readFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
+import { dataClient, FlingDataError } from './data-client.mjs'
 
 const VIEWER_HEADER = 'x-fling-viewer'
 
@@ -81,4 +84,18 @@ export function secret(name) {
   return value
 }
 
-export default { viewer, file, secret }
+export { FlingDataError }
+
+export const { db, files } = dataClient(() => {
+  const url = process.env.FLING_DATA_URL
+  const token = process.env.FLING_DATA_TOKEN
+  if (!url || !token) return null
+  return (op, init) =>
+    fetch(`${url}/${encodeURIComponent(op)}${init.query ?? ''}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': init.contentType },
+      body: init.body,
+    })
+})
+
+export default { viewer, file, secret, db, files }

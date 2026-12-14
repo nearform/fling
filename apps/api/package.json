@@ -51,7 +51,13 @@
     "./servers/node": "./src/servers/node/runtime.ts",
     "./servers/node/restart": "./src/servers/node/restart.ts",
     "./servers/node/entry": "./src/servers/node/entry.mjs",
-    "./servers/node/helper": "./src/servers/node/helper.mjs"
+    "./servers/node/helper": "./src/servers/node/helper.mjs",
+    "./servers/node/data-client": "./src/servers/node/data-client.mjs",
+    "./servers/node/data-client-source": {
+      "types": "./src/servers/node/data-client-source.d.ts",
+      "default": "./src/servers/node/data-client.mjs"
+    },
+    "./servers/data-route": "./src/servers/data-route.ts"
   },
   "scripts": {
     "dev": "tsx watch src/dev.ts",

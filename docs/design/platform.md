@@ -117,16 +117,17 @@ Each element uses the same headings:
     caller's input can make, reads as absent on every backend, and `put` and `transact` refuse it.
     Values may hold any string, NUL and lone surrogates included; field names may hold NUL but no
     lone surrogate (DynamoDB refuses one), and `fieldEquals` compares a value with none.
-- **Conformance:** `tableConformance`, `storeConformance` with `store-notifications`, and
-  `migrationsConformance` (`packages/conformance/src/`).
+- **Conformance:** `tableConformance`, `storeConformance` with `store-notifications`,
+  `migrationsConformance` and `siteDataConformance`, which runs site data (documents, indexes,
+  expiry, batches, quotas, two sites kept apart) over the adapter (`packages/conformance/src/`).
 - **Gates:** nothing. Every platform needs it.
 
 ### 3.2 Blobs
 
 - **Port:** `Blobs` (`apps/api/src/blobs/types.ts`).
 - **Semantics:**
-  - Methods: `presignPut`, `presignGet`, `head`, `put`, `get`, `copy`, `delete` and
-    `deletePrefix`.
+  - Methods: `presignPut`, `presignSizedPut`, `presignGet`, `head`, `list`, `put`, `get`,
+    `copy`, `delete` and `deletePrefix`.
   - **A presigned PUT accepts only the bytes whose digest was signed.** The manifest carries each
     file's SHA-256 and, from clients that send it, its MD5 (base64). `presignPut` binds whichever
     one its store checks: the SHA-256 on S3 and R2 and through the core's signed routes, the MD5
@@ -144,7 +145,17 @@ Each element uses the same headings:
     URLs expire. On such a store a deploy reads each uploaded byte once more. One finalize of a
     version runs at a time (a claim in the Table, `Store.claimFinalize`, on every store), so no
     second one copies over, or discards, what the first checked and made live.
-  - A presigned GET expires and is tied to its key.
+  - A presigned GET expires and is tied to its key. Its `contentDisposition` and `contentType`,
+    when given, are signed into it and override how the response is served.
+  - **`presignSizedPut`** binds one body of exactly a size and type, with no digest: how a
+    browser uploads a site file it has not hashed. S3 and S3-compatible stores sign
+    Content-Length and Content-Type, Cloud Storage `x-goog-content-length-range`, and a store
+    that binds neither (Azure) signs the host's upload route, which checks both. A browser
+    reaches these URLs from a site's origin, so a store reached directly answers CORS for
+    `https://*.<sites domain>` (its platform's Terraform sets the rule), and the core's signed
+    routes answer it themselves (`apps/api/src/blobs/cors.ts`).
+  - **`list(prefix, {cursor, limit})`** pages objects in key order, with each one's size and
+    last write; `head` gives the stored Content-Type and last write where the store keeps them.
   - `deletePrefix` pages past one listing.
   - The port has no multipart upload. Large uploads through MCP are chunked in the Table and
     assembled on the server.
@@ -163,7 +174,8 @@ Each element uses the same headings:
     logs), never under `sites/`; aborting unfinished multipart uploads bucket-wide is harmless. Soft delete, restore and purge are the core's alone, through `Blobs` as it is and the
     `Store`'s deleted-site records (covered by `storeConformance`); a platform adds nothing.
 - **Conformance:** `blobsConformance`.
-- **Gates:** nothing.
+- **Gates:** nothing. Site files use it, under `site-data/<siteId>/`
+  ([site-data.md](site-data.md)); they are on with site data (`siteFiles`).
 
 ### 3.3 Route table and sites host
 
@@ -207,7 +219,8 @@ Each element uses the same headings:
 
 ### 3.4 Live hub
 
-- **Port:** `LiveHub.publish(siteId, message)` (`apps/api/src/live.ts`).
+- **Port:** `LiveHub.publish(siteId, message)` and `LiveHub.ping(siteId, rooms, change)`
+  (`apps/api/src/live.ts`).
 - **Semantics:**
   - The core owns rooms (`joinRoom`, `receive`, `leaveRoom`, `broadcast`) and the 60-second
     tickets. A hub only keeps a site's WebSocket connections and sends to them.
@@ -217,10 +230,18 @@ Each element uses the same headings:
     `LiveFanout` (`apps/api/src/live-memory.ts`): every room event goes to the other processes,
     which keep their peers as remote presence.
   - The transport is WebSockets at `LIVE_URL`.
+  - **Site-data rooms.** A watch ticket admits a receive-only socket to one named room of a site
+    (`sd:<siteId>:…`), with the site's watcher cap in the ticket. A watcher is no peer: nobody
+    hears it, and what it sends is ignored. `ping` reaches each watcher of any of the rooms once.
+    The hub refuses a socket past the cap, counting the site's watchers as well as it can (exactly
+    in one Durable Object, by stored records on AWS, per process on the Node host). A hub that
+    lives long enough coalesces a document's pings (`PingCoalescer`). The design is in
+    [site-data.md](site-data.md#10-realtime-watches).
 - **Conformance:** `liveHubConformance`: welcome, join and leave, pointers to the room's others
-  only, `publish` to the site's room and no other, and a closed or gone connection forgotten.
+  only, `publish` to the site's room and no other, `ping` to each watcher of the rooms named
+  once and to nobody else, a watcher never a peer, and a closed or gone connection forgotten.
   `storeConformance` covers the live connection records.
-- **Gates:** `live`.
+- **Gates:** `live`, and with site data `siteRealtime`.
 
 ### 3.5 Mailer
 
@@ -243,8 +264,14 @@ Each element uses the same headings:
   - Gives a server its declared secrets and nothing of the host environment.
   - Isolates sites from each other and from Fling's storage and credentials.
   - Enforces wall time (streams included), body size and the egress setting (`none` or `open`).
-- **Conformance:** `siteServersConformance` and `serverLogsConformance`.
-- **Gates:** `servers` and `serversEgress`.
+  - **Site data and site files** are the core's (`handleSiteData`,
+    `apps/api/src/servers/data-route.ts`); a platform only gives servers a way in
+    (`Deps.serverData`): a binding bound to the site (Cloudflare's `SiteData` entrypoint, `env.DATA`)
+    or HTTPS to the app origin with a per-site token signed by `SITE_DATA_KEY`. Without one, site
+    data is off. The design is in [site-data.md](site-data.md).
+- **Conformance:** `siteServersConformance` and `serverLogsConformance`; `siteDataConformance`
+  over the Table (§3.1).
+- **Gates:** `servers` and `serversEgress`; `siteData` and `siteFiles` with a way in.
 
 ### 3.7 Ticks and migrations
 

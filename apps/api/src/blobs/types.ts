@@ -1,7 +1,7 @@
 /**
  * Blob storage port (the sites bucket). Implementations: `fs.ts` (dev/tests) here, S3 in
- * platforms/aws, R2 in platforms/cloudflare. `packages/conformance/src/blobs.ts` holds them to
- * the same behaviour.
+ * platforms/s3, R2 in platforms/cloudflare, Cloud Storage in platforms/gcp and Blob Storage in
+ * platforms/azure. `packages/conformance/src/blobs.ts` holds them to the same behaviour.
  */
 export interface PresignedPut {
   url: string
@@ -19,6 +19,48 @@ export interface PresignPutOptions {
   md5?: string
   /** seconds (default 900) */
   expiresIn?: number
+}
+
+/** What a size-bound presigned PUT is bound to: one body of exactly this size and type. */
+export interface PresignSizedPutOptions {
+  /** the body's length in bytes */
+  size: number
+  contentType: string
+  /** seconds (default 900) */
+  expiresIn?: number
+}
+
+/** How a presigned GET's response is served, over what the object was stored with. */
+export interface PresignGetOptions {
+  /** seconds (default 900) */
+  expiresIn?: number
+  /** the response's Content-Disposition (default: the store's; `attachment` on a core route) */
+  contentDisposition?: string
+  /** the response's Content-Type (default: the object's) */
+  contentType?: string
+}
+
+/** One object a listing found. */
+export interface BlobListItem {
+  key: string
+  size: number
+  /** when it was last written (ISO 8601) */
+  updated: string
+}
+
+export interface BlobListPage {
+  /** in key order */
+  items: BlobListItem[]
+  /** set when more may follow: pass it back for the next page */
+  cursor?: string
+}
+
+/** An object's size, and its stored Content-Type and last write where the store keeps them. */
+export interface BlobHead {
+  size: number
+  contentType?: string
+  /** ISO 8601 */
+  updated?: string
 }
 
 export interface Blobs {
@@ -40,13 +82,29 @@ export interface Blobs {
    */
   presignPut(key: string, opts: PresignPutOptions): Promise<PresignedPut>
   /**
-   * A GET URL for one object, good for `expiresIn` seconds (default 900): how a pull hands out a
-   * version's files without their bytes passing through the API. Fetching it after it expires, or
-   * with the URL changed, is refused.
+   * A PUT URL for one body of exactly `size` bytes and `contentType`, with no digest: how a
+   * browser uploads a site file it has not hashed. Each store binds what it can: S3 and
+   * S3-compatible stores sign Content-Length and Content-Type, Cloud Storage signs
+   * `x-goog-content-length-range` and Content-Type, and a store that can bind neither (Azure SAS)
+   * signs the host's upload route (host-uploads.ts), which checks both itself. The core's signed
+   * routes (FsBlobs, R2Blobs) check them too. The client sends exactly the headers returned; a
+   * browser sets Content-Length from the body.
    */
-  presignGet(key: string, opts?: { expiresIn?: number }): Promise<string>
+  presignSizedPut(key: string, opts: PresignSizedPutOptions): Promise<PresignedPut>
+  /**
+   * A GET URL for one object, good for `expiresIn` seconds (default 900): how a pull hands out a
+   * version's files, and a site server a site file, without their bytes passing through the API.
+   * Fetching it after it expires, or with the URL changed, is refused. `contentDisposition` and
+   * `contentType` are signed into the URL and override how the response is served.
+   */
+  presignGet(key: string, opts?: PresignGetOptions): Promise<string>
   /** null when the object doesn't exist */
-  head(key: string): Promise<{ size: number } | null>
+  head(key: string): Promise<BlobHead | null>
+  /**
+   * The objects whose keys start with `prefix`, in key order, a page of at most `limit` (default
+   * 1000) at a time. The cursor is the store's own: pass back only one this method returned.
+   */
+  list(prefix: string, opts?: { cursor?: string; limit?: number }): Promise<BlobListPage>
   /** Server-side write (remote MCP publishes; chunked-upload staging). */
   put(
     key: string,

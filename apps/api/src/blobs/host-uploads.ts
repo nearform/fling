@@ -11,6 +11,11 @@
  * - A store adapter that checks only an MD5 uses `presignPut` here for a file whose MD5 the client
  *   did not send (an older CLI), so every client keeps deploying on every store. The bytes then
  *   pass through the host, so its request-size limit applies.
+ * - A store that can't bind a PUT to a size (Azure SAS) uses `presignSizedPut` here for a site
+ *   file: the URL carries the size, signed with the Content-Type, and `handle` takes exactly one
+ *   body of that size (`PUT <baseUrl>/blob-upload/<key>?exp=&size=&sig=`).
+ * - A site's page reaches the routes from its own origin, so they answer CORS for the sites
+ *   domain (cors.ts) when `sites` is given.
  *
  * The Node host (platforms/node) mounts `handle` on the app host; the Cloudflare Worker serves the
  * same routes with R2's own checks (R2Blobs).
@@ -18,14 +23,26 @@
 import { createHash } from 'node:crypto'
 import { MAX_FILE_BYTES } from '@fling/shared'
 import { bodyUpTo } from '../lib/body.ts'
+import { preflight, type SiteOrigins, withCors } from './cors.ts'
 import {
+  downloadHeaders,
+  downloadOf,
   keyFromPath,
   signDownload,
+  signSizedUpload,
   signUpload,
+  sizedUploadOf,
   verifyDownload,
+  verifySizedUpload,
   verifyUpload,
 } from './signed-url.ts'
-import type { Blobs, PresignedPut, PresignPutOptions } from './types.ts'
+import type {
+  Blobs,
+  PresignedPut,
+  PresignGetOptions,
+  PresignPutOptions,
+  PresignSizedPutOptions,
+} from './types.ts'
 
 /** Where a host mounts the routes (the Worker's R2 routes have the same paths). */
 export const HOST_UPLOAD_ROUTE = '/blob-upload'
@@ -36,6 +53,8 @@ export interface HostUploadsOptions {
   secret: string
   /** the origin the host serves the routes on (the app origin) */
   baseUrl: string
+  /** where sites are served, whose pages may reach the routes (CORS); none without it */
+  sites?: SiteOrigins
   now?: () => number
 }
 
@@ -55,7 +74,11 @@ export class HostUploads {
     return signUpload({ ...this.signer, route: HOST_UPLOAD_ROUTE }, key, opts)
   }
 
-  async presignGet(key: string, opts: { expiresIn?: number } = {}): Promise<string> {
+  async presignSizedPut(key: string, opts: PresignSizedPutOptions): Promise<PresignedPut> {
+    return signSizedUpload({ ...this.signer, route: HOST_UPLOAD_ROUTE }, key, opts)
+  }
+
+  async presignGet(key: string, opts: PresignGetOptions = {}): Promise<string> {
     return signDownload({ ...this.signer, route: HOST_DOWNLOAD_ROUTE }, key, opts)
   }
 
@@ -65,33 +88,36 @@ export class HostUploads {
   }
 
   async handle(request: Request): Promise<Response> {
+    if (request.method === 'OPTIONS') return preflight(request, this.signer.sites)
+    return withCors(request, await this.answer(request), this.signer.sites)
+  }
+
+  private async answer(request: Request): Promise<Response> {
     const url = new URL(request.url)
-    const exp = url.searchParams.get('exp') ?? undefined
-    const sig = url.searchParams.get('sig') ?? undefined
-    const download = keyFromPath(url.pathname, HOST_DOWNLOAD_ROUTE)
+    const download = downloadOf(request, HOST_DOWNLOAD_ROUTE)
     if (download !== null && request.method === 'GET') {
-      if (!verifyDownload(this.signer, { key: download, exp, sig })) {
-        return refuse(403, 'Bad signature')
-      }
-      const object = await this.blobs.get(download)
+      if (!verifyDownload(this.signer, download)) return refuse(403, 'Bad signature')
+      const object = await this.blobs.get(download.key)
       if (!object) return refuse(404, 'No such object')
       return new Response(object as Uint8Array<ArrayBuffer>, {
-        headers: {
-          'content-type': 'application/octet-stream',
-          'content-length': String(object.byteLength),
-          'cache-control': 'private, no-store',
-          // Never rendered on the app origin, whatever the bytes are.
-          'x-content-type-options': 'nosniff',
-          'content-disposition': 'attachment',
-        },
+        headers: downloadHeaders(download, object.byteLength),
       })
     }
     const key = keyFromPath(url.pathname, HOST_UPLOAD_ROUTE)
     if (key === null || request.method !== 'PUT') return refuse(404, 'Not an upload')
+    const sized = sizedUploadOf(request, HOST_UPLOAD_ROUTE)
+    if (sized) {
+      if (!verifySizedUpload(this.signer, sized)) return refuse(403, 'Bad signature')
+      const body = await bodyUpTo(request, sized.size)
+      if (!body) return refuse(413, 'Larger than the size signed')
+      if (body.byteLength !== sized.size) return refuse(400, 'Not the size signed')
+      await this.blobs.put(key, body, { contentType: sized.contentType })
+      return new Response(null, { status: 200 })
+    }
     const signed = {
       key,
-      exp,
-      sig,
+      exp: url.searchParams.get('exp') ?? undefined,
+      sig: url.searchParams.get('sig') ?? undefined,
       contentType: request.headers.get('content-type') ?? '',
       cacheControl: request.headers.get('cache-control') ?? '',
       checksum: request.headers.get('x-amz-checksum-sha256') ?? '',

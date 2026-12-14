@@ -57,7 +57,10 @@ describe('presignGet', () => {
   const presigned = (endpoint: string) => {
     const service = new BlobServiceClient(endpoint, credential)
     const blobs = new AzureBlobs(service, service.getContainerClient('sites'), {
-      uploads: { presignPut: async () => ({ url: '', headers: {} }) },
+      uploads: {
+        presignPut: async () => ({ url: '', headers: {} }),
+        presignSizedPut: async () => ({ url: '', headers: {} }),
+      },
     })
     return blobs.presignGet('sites/a/index.html')
   }

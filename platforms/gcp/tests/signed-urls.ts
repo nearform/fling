@@ -4,8 +4,11 @@
  * documents (https://cloud.google.com/storage/docs/authentication/signatures and
  * .../canonical-requests): the RSA-SHA256 signature over the canonical request (method, path,
  * query, the signed headers with the values the request sends, UNSIGNED-PAYLOAD), checked with the
- * signing key's public half; X-Goog-Date plus X-Goog-Expires; and, on a PUT that sends
- * Content-MD5, the body's MD5 (400 BadDigest). Only a request that passes goes on to the store.
+ * signing key's public half; X-Goog-Date plus X-Goog-Expires; on a PUT that sends Content-MD5, the
+ * body's MD5 (400 BadDigest); and on one that sends `x-goog-content-length-range`, the body's
+ * length (400 EntityTooSmall or EntityTooLarge). Only a request that passes goes on to the store,
+ * and a GET's `response-content-disposition` and `response-content-type` are applied to its
+ * answer, as Cloud Storage applies them.
  *
  * So the Blobs conformance suite proves GcsBlobs signs what Cloud Storage would refuse to accept
  * otherwise. It does not prove Cloud Storage itself refuses it: only a real bucket can, and no
@@ -78,6 +81,21 @@ export function verifyingStore(publicKey: KeyObject) {
         .digest('base64')
       if (actual !== md5) return refuse(400, 'BadDigest')
     }
-    return fetch(url, { method, headers, ...(body ? { body } : {}) })
+    const range = headers.get('x-goog-content-length-range')
+    if (method === 'PUT' && range !== null) {
+      const [min, max] = range.split(',').map(Number) as [number, number]
+      const length = body?.byteLength ?? 0
+      if (length < min) return refuse(400, 'EntityTooSmall')
+      if (length > max) return refuse(400, 'EntityTooLarge')
+      headers.delete('x-goog-content-length-range')
+    }
+    const res = await fetch(url, { method, headers, ...(body ? { body } : {}) })
+    const disposition = q.get('response-content-disposition')
+    const type = q.get('response-content-type')
+    if (method !== 'GET' || !res.ok || (disposition === null && type === null)) return res
+    const served = new Response(res.body, res)
+    if (disposition !== null) served.headers.set('content-disposition', disposition)
+    if (type !== null) served.headers.set('content-type', type)
+    return served
   }
 }

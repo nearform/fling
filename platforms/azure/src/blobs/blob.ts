@@ -7,12 +7,15 @@
  * So `presignPut` signs the host's upload route (HostUploads, @fling/api/blobs/host-uploads): the
  * host checks the SHA-256 itself and writes the bytes with `put`. Every upload passes through the
  * Container App and its request-size limit (32 MiB, above MAX_FILE_BYTES); `uploadDigest` is the
- * port's default, `sha256`, so publication needs no staging copy.
+ * port's default, `sha256`, so publication needs no staging copy. A sized PUT (a site file) can't
+ * be bound by a SAS either, so `presignSizedPut` signs the host's route too, which takes exactly
+ * one body of the signed size and type.
  *
  * Downloads: `presignGet` is a read-only SAS for one blob, good for `expiresIn` seconds. With a
  * token credential (the host's managed identity) it is a user delegation SAS, signed with a key
  * the service hands the identity (Storage Blob Data Contributor allows it) and kept for an hour;
  * with an account key (Azurite) it is a service SAS. On an https endpoint the SAS takes https only.
+ * A Content-Disposition or Content-Type asked for is signed into the SAS (`rscd`, `rsct`).
  *
  * `copy` is a server-side Copy Blob within the account, which keeps Content-Type and
  * Cache-Control. Its source is named by a short read SAS (as `presignGet` signs one), since Copy
@@ -28,7 +31,14 @@ import {
   StorageSharedKeyCredential,
   type UserDelegationKey,
 } from '@azure/storage-blob'
-import type { Blobs, PresignedPut, PresignPutOptions } from '@fling/api/blobs'
+import type {
+  BlobListPage,
+  Blobs,
+  PresignedPut,
+  PresignGetOptions,
+  PresignPutOptions,
+  PresignSizedPutOptions,
+} from '@fling/api/blobs'
 
 const isNotFound = (err: unknown) => (err as { statusCode?: number } | null)?.statusCode === 404
 
@@ -45,7 +55,7 @@ const DELETE_CONCURRENCY = 32
 
 export interface AzureBlobsOptions {
   /** where `presignPut` sends uploads: the core's HostUploads on the platform's host */
-  uploads: Pick<Blobs, 'presignPut'>
+  uploads: Pick<Blobs, 'presignPut' | 'presignSizedPut'>
   now?: () => number
 }
 
@@ -70,13 +80,19 @@ export class AzureBlobs implements Blobs {
     return this.opts.uploads.presignPut(key, opts)
   }
 
-  async presignGet(key: string, opts: { expiresIn?: number } = {}): Promise<string> {
+  presignSizedPut(key: string, opts: PresignSizedPutOptions): Promise<PresignedPut> {
+    return this.opts.uploads.presignSizedPut(key, opts)
+  }
+
+  async presignGet(key: string, opts: PresignGetOptions = {}): Promise<string> {
     const blob = this.blob(key)
     const values = {
       containerName: this.container.containerName,
       blobName: key,
       permissions: BlobSASPermissions.parse('r'),
       expiresOn: new Date(this.now() + (opts.expiresIn ?? 900) * 1000),
+      ...(opts.contentDisposition ? { contentDisposition: opts.contentDisposition } : {}),
+      ...(opts.contentType ? { contentType: opts.contentType } : {}),
       ...(blob.url.startsWith('https:') ? { protocol: SASProtocol.Https } : {}),
     }
     const credential = this.service.credential
@@ -107,7 +123,11 @@ export class AzureBlobs implements Blobs {
   async head(key: string) {
     try {
       const props = await this.blob(key).getProperties()
-      return { size: props.contentLength ?? 0 }
+      return {
+        size: props.contentLength ?? 0,
+        ...(props.contentType ? { contentType: props.contentType } : {}),
+        ...(props.lastModified ? { updated: props.lastModified.toISOString() } : {}),
+      }
     } catch (err) {
       if (isNotFound(err)) return null
       throw err
@@ -159,6 +179,26 @@ export class AzureBlobs implements Blobs {
 
   async delete(key: string) {
     await this.blob(key).deleteIfExists()
+  }
+
+  /** One page of the listing; the cursor is the service's continuation token. */
+  async list(
+    prefix: string,
+    opts: { cursor?: string; limit?: number } = {}
+  ): Promise<BlobListPage> {
+    const pages = this.container.listBlobsFlat({ prefix }).byPage({
+      maxPageSize: opts.limit ?? 1000,
+      ...(opts.cursor ? { continuationToken: opts.cursor } : {}),
+    })
+    for await (const page of pages) {
+      const items = page.segment.blobItems.map(b => ({
+        key: b.name,
+        size: b.properties.contentLength ?? 0,
+        updated: b.properties.lastModified.toISOString(),
+      }))
+      return page.continuationToken ? { items, cursor: page.continuationToken } : { items }
+    }
+    return { items: [] }
   }
 
   async deletePrefix(prefix: string) {

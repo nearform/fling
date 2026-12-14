@@ -63,7 +63,11 @@ export async function createGcpHost(opts: GcpHostOptions): Promise<GcpHost> {
   const { config, table } = opts
   const uploads = new HostUploads(
     { put: (...a) => blobs.put(...a), get: k => blobs.get(k) },
-    { secret: config.secrets.sessionSecret, baseUrl: config.appOrigin }
+    {
+      secret: config.secrets.sessionSecret,
+      baseUrl: config.appOrigin,
+      sites: { sitesDomain: config.sitesDomain, siteScheme: config.siteScheme },
+    }
   )
   const blobs = opts.blobs(uploads)
   // One cache for the API's writes and the sites host's reads, so this process sees its writes at once.

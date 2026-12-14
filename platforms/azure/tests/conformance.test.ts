@@ -42,7 +42,10 @@ describe.runIf(AZURITE_ENDPOINT)('Azurite', () => {
   }, 60_000)
   blobsConformance('AzureBlobs', () => {
     const blobs: AzureBlobs = new AzureBlobs(azurite.service, azurite.container, {
-      uploads: { presignPut: (key, opts) => host.presignPut(key, opts) },
+      uploads: {
+        presignPut: (key, opts) => host.presignPut(key, opts),
+        presignSizedPut: (key, opts) => host.presignSizedPut(key, opts),
+      },
     })
     const host = new HostUploads(blobs, { secret: 'u'.repeat(40), baseUrl: HOST })
     return {

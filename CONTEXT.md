@@ -142,7 +142,10 @@ each file at most `SITE_FILE_BYTES` (25 MB), both raised per site by an admin
 a `data/<collection>.jsonl` per collection, the files under `files/`, and `fling-data.json` naming
 them. The owner API (`GET /api/sites/:name/data/export`) streams it; `fling data export` builds the
 same zip from the API's pages and download links, and `import` writes one back in pages of
-documents (ids kept, `_expires` as the time left) and upload links. Reading and changing a site's
+documents (ids kept, `_expires` as the time left) and upload links. The site page's **Data tab**
+(`apps/web/src/components/site/SiteData.tsx`, `lib/site-data.ts`) builds it in the browser the same
+way, leaving out files whose storage won't answer the app's origin, and is offered where the site
+detail's `siteData` says the viewer may read the data. Reading and changing a site's
 data is `data.read` and `data.write` in `policy.ts`: its owners, and admins (changes only from the
 browser session, audited).
 

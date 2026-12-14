@@ -27,7 +27,8 @@ then removing yourself.
 | Archive, bring back from the archive, delete | Yes | No |<!-- requires: archivePolicy -->
 | [Keep it](/guide/publish/sites-nobody-uses) from being archived for nobody using it | Yes | No |<!-- /requires -->
 | Delete anyone's comment | Yes | No, only their own |<!-- requires: servers -->
-| Set its site secrets, read its server's logs | Yes | Yes |<!-- /requires -->
+| Set its site secrets, read its server's logs | Yes | Yes |<!-- /requires --><!-- requires: siteData -->
+| See, export and delete its server's [data and files](/guide/servers/data) | Yes | No |<!-- /requires -->
 
 Owners and publishers can always open the site, whatever its
 [access level](/guide/share/who-can-open). Both can be people or [groups](/guide/share/groups).
@@ -64,7 +65,7 @@ publishers** section. Add people and groups to **Owners** or **Publishers**. Eac
 once.
 
 A publisher sees the section without being able to change it. Their site page also leaves out
-the **Access** section, the share link and the **Settings** tab.
+the **Access** section, the share link and the **Data** and **Settings** tabs.
 
 ## When it goes wrong
 

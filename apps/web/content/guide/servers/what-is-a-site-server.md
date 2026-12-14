@@ -27,9 +27,11 @@ Use a site server when a page is nearly enough but needs one thing a browser can
   only ever sees the answer.
 - **Answer differently for each person**: the server knows who is signed in.
 
-Don't use one for an app that needs a database, background jobs or memory between requests: a
-server has no storage, and it can be stopped and started at any time. To collect answers from
-reviewers, use a [form](/guide/feedback/forms) instead; it needs no server.
+Don't use one for background jobs or for memory between requests: a server can be stopped and
+started at any time, and nothing it holds in memory survives that. Anything it must keep goes
+somewhere else.<!-- requires: siteData --> On {{instance:name}} that can be the site's own
+[data and files](/guide/servers/data).<!-- /requires --> To collect answers from reviewers, use a
+[form](/guide/feedback/forms) instead; it needs no server.
 
 ## Who can publish one
 

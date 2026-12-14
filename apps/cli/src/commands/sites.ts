@@ -13,9 +13,11 @@ import {
   describeRoles,
   describeRollback,
   describeSiteArchive,
+  formatDataBytes,
   privateAudience,
   recoverableDeletesOf,
   type Site,
+  type SiteDataSummary,
   type SiteDetail,
   type SiteSort,
   sharedVia,
@@ -32,6 +34,7 @@ import { type CommandContext, requireClient } from '../context.ts'
 import { CliError } from '../errors.ts'
 import { loadFreshInstance, loadInstanceWith } from '../instance.ts'
 import { waitWithSpinner } from '../ready.ts'
+import { getDataSummary } from '../site-data.ts'
 import {
   accessLevelsEnabled,
   archiveSite,
@@ -213,23 +216,40 @@ const membersOf = (ctx: CommandContext) =>
   ctx.config.instance ? privateAudience(ctx.config.instance) : 'anyone signed in to this Fling'
 
 export async function runInfo(ctx: CommandContext, name: string): Promise<void> {
-  const site = await getSite(requireClient(ctx), name)
+  const client = requireClient(ctx)
+  const site = await getSite(client, name)
   const access =
     site.audience && audiencesEnabled(ctx.config.instance)
       ? [`${chalk.bold('Who:'.padEnd(14))}${describeAudience(site, membersOf(ctx))}`]
       : []
-  ctx.out.data(site, () =>
+  // A server's data and files against their quotas, for whoever may read them (owners, admins).
+  const data =
+    site.server && ctx.config.instance?.capabilities.siteData === true
+      ? await getDataSummary(client, name).catch(() => null)
+      : null
+  ctx.out.data(data ? { ...site, data } : site, () =>
     [
       ...describeSite(site),
       ...access,
       ...rolesRows(site),
       ...archiveRows(site),
+      ...(data ? dataRows(data) : []),
       '',
       chalk.dim(
         `${site.versions.length} version(s) — \`fling versions ${name}\`; files — \`fling files ${name}\``
       ),
     ].join('\n')
   )
+}
+
+/** The `Data:` and `Files:` rows of `fling info`: what the server keeps, of its quotas. */
+function dataRows(data: SiteDataSummary): string[] {
+  const documents = data.data.collections.reduce((n, c) => n + c.documents, 0)
+  const pct = (used: number, of: number) => (of > 0 ? ` (${Math.round((used / of) * 100)}%)` : '')
+  return [
+    `${chalk.bold('Data:'.padEnd(14))}${formatDataBytes(data.data.bytes)} of ${formatDataBytes(data.data.quotaBytes)}${pct(data.data.bytes, data.data.quotaBytes)} · ${documents} document${documents === 1 ? '' : 's'} in ${data.data.collections.length} collection${data.data.collections.length === 1 ? '' : 's'}`,
+    `${chalk.bold('Files:'.padEnd(14))}${formatDataBytes(data.files.bytes)} of ${formatDataBytes(data.files.quotaBytes)}${pct(data.files.bytes, data.files.quotaBytes)} · ${data.files.files} file${data.files.files === 1 ? '' : 's'}, each at most ${formatDataBytes(data.files.fileBytes)}`,
+  ]
 }
 
 /** `fling stats [name]`: a site's views and pushes, or without a name your live sites', counts only. */

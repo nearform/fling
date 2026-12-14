@@ -1,7 +1,8 @@
 /**
- * `fling dev [dir] [--as <email> [--guest]] [--port <n>] [--spa]`: serve a folder the way its site
- * will be served, with its site server running beside it and rebuilt on save (dev-server.ts), until
- * Ctrl-C. Needs no sign-in: nothing leaves the computer.
+ * `fling dev [dir] [--as <email> [--guest]] [--port <n>] [--spa] [--reset-data]`: serve a folder
+ * the way its site will be served, with its site server running beside it and rebuilt on save
+ * (dev-server.ts), until Ctrl-C. Needs no sign-in: nothing leaves the computer. The server's site
+ * data and files are kept in `.fling/` in the folder (dev-data.ts); `--reset-data` empties them.
  *
  * It prints where it serves, the server's entry, the viewer and which declared secrets it found
  * in `.env` / `.env.local` (a missing one is a warning, the local `secrets_missing`), then every
@@ -9,9 +10,10 @@
  */
 import { stat } from 'node:fs/promises'
 import { basename, resolve } from 'node:path'
-import { formatLogLine } from '@fling/shared'
+import { formatDataBytes, formatLogLine, type SiteDataSummary } from '@fling/shared'
 import chalk from 'chalk'
 import type { CommandContext } from '../context.ts'
+import { DEV_DATA_DIR } from '../dev-data.ts'
 import { type DevServer, type DevStatus, startDevServer } from '../dev-server.ts'
 import { CliError } from '../errors.ts'
 
@@ -20,6 +22,21 @@ export interface DevCommandOptions {
   guest?: boolean
   port?: string
   spa?: boolean
+  resetData?: boolean
+}
+
+/**
+ * `data: .fling/data (3 collections, 41 documents) · files: .fling/files (12 files, 8.1 MB)`:
+ * where `fling dev` keeps the site's data, and how much there is.
+ */
+export function describeDevData(data: SiteDataSummary): string {
+  const documents = data.data.collections.reduce((n, c) => n + c.documents, 0)
+  const n = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`
+  return (
+    `data: ${DEV_DATA_DIR}/data (${n(data.data.collections.length, 'collection')}, ${n(documents, 'document')}) · ` +
+    `files: ${DEV_DATA_DIR}/files (${n(data.files.files, 'file')}, ${formatDataBytes(data.files.bytes)}) · ` +
+    'realtime: off in fling dev'
+  )
 }
 
 /** The lines `fling dev` starts with. */
@@ -34,7 +51,11 @@ export function describeDev(status: DevStatus): string[] {
   const secrets = status.secrets.length
     ? `secrets: ${status.secrets.map(s => `${s.name} (from ${s.from})`).join(', ')}`
     : 'secrets: none'
-  return [`${where}${server}`, status.server ? `${viewer} · ${secrets}` : viewer]
+  return [
+    `${where}${server}`,
+    status.server ? `${viewer} · ${secrets}` : viewer,
+    ...(status.server && status.data ? [describeDevData(status.data)] : []),
+  ]
 }
 
 export async function runDev(
@@ -61,6 +82,7 @@ export async function runDev(
     ...(opts.as ? { as: opts.as } : {}),
     guest: opts.guest,
     spa: opts.spa,
+    resetData: opts.resetData,
     onLog: line => ctx.out.text(formatLogLine(line)),
     onNote: n =>
       n.level === 'error'
@@ -70,9 +92,9 @@ export async function runDev(
           : ctx.log.info(n.text),
   })
   const status = dev.status()
-  const [first, second] = describeDev(status)
+  const [first, ...rest] = describeDev(status)
   ctx.log.info(first as string)
-  ctx.log.hint(second as string)
+  for (const line of rest) ctx.log.hint(line)
   if (status.missing.length) {
     ctx.log.warn(
       `Not in .env or .env.local: ${status.missing.join(', ')}. The server runs without ${status.missing.length === 1 ? 'it' : 'them'}; a deploy waits until ${status.missing.length === 1 ? "it's" : "they're"} set (\`${ctx.binName} secrets set\`).`

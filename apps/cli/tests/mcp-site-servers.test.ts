@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { type InstanceMetadata, SERVER_BUNDLE, SERVER_TEMPLATE } from '@fling/shared'
+import { type InstanceMetadata, SERVER_BUNDLE, SERVER_DATA_TEMPLATE } from '@fling/shared'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -63,10 +63,11 @@ describe('site server tools on the local MCP', () => {
     expect(off.filter(n => n === 'fling_logs' || n === 'fling_dev')).toEqual([])
   })
 
-  it('fling_server_template gives the dependency-free server, and no tool takes a secret value', async () => {
+  it('fling_server_template gives the server that keeps data (the Fling is not known offline), and no tool takes a secret value', async () => {
     const client = await connect(SERVERS_ON)
     const r = await client.callTool({ name: 'fling_server_template', arguments: {} })
-    expect(text(r)).toContain(SERVER_TEMPLATE)
+    expect(text(r)).toContain(SERVER_DATA_TEMPLATE)
+    expect(text(r)).toContain('"indexes"')
     const tools = (await client.listTools()).tools
     for (const tool of tools) {
       const props = Object.keys(tool.inputSchema.properties ?? {})
@@ -148,5 +149,53 @@ describe('site server tools on the local MCP', () => {
     const client = await connect(SERVERS_ON, m.fetch)
     const r = await client.callTool({ name: 'fling_logs', arguments: { name: 'my-app' } })
     expect(text(r)).toContain('06:12:03  GET /api/me  200  4 ms  v_abc  version 0123456789abcdef')
+  })
+})
+
+describe('fling_data on the local MCP', () => {
+  const DATA_ON: InstanceMetadata = {
+    ...SERVERS_ON,
+    capabilities: { ...SERVERS_ON.capabilities, siteData: true },
+  }
+
+  it('sums up and lists a site’s data through the owner API, only where the Fling has it', async () => {
+    const m = mockFetch({
+      'GET /.well-known/fling': () => jsonResponse(DATA_ON),
+      'GET /api/sites/todo/data': () =>
+        jsonResponse({
+          name: 'todo',
+          data: {
+            bytes: 100,
+            quotaBytes: 1000,
+            collections: [
+              {
+                name: 'todos',
+                documents: 2,
+                bytes: 100,
+                indexes: [{ fields: ['owner'], state: 'building' }],
+              },
+            ],
+          },
+          files: { files: 0, bytes: 0, quotaBytes: 1000, fileBytes: 100 },
+          realtime: false,
+        }),
+      'GET /api/sites/todo/data/collections/todos': url =>
+        jsonResponse({
+          items: [{ id: 't1', _rev: 'r', _updated: 'u', owner: url.searchParams.get('where') }],
+          cursor: null,
+        }),
+    })
+    const client = await connect(DATA_ON, m.fetch)
+    const summary = await client.callTool({ name: 'fling_data', arguments: { name: 'todo' } })
+    expect(text(summary)).toMatch(/todos\s+2 documents/)
+    expect(text(summary)).toContain('Index todos (owner) is building')
+    const ls = await client.callTool({
+      name: 'fling_data',
+      arguments: { name: 'todo', action: 'ls', collection: 'todos', where: { owner: 'u1' } },
+    })
+    expect(text(ls)).toContain('"owner":"owner=u1"')
+
+    const off = await (await connect(SERVERS_ON)).listTools()
+    expect(off.tools.map(t => t.name)).not.toContain('fling_data')
   })
 })

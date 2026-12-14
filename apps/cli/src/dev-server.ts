@@ -37,10 +37,18 @@ import {
   SERVER_BUNDLE,
   SERVER_PROBE_DEFAULT_PATH,
   SERVER_PROBE_TIMEOUT_MS,
+  type SiteDataSummary,
   type SiteViewer,
 } from '@fling/shared'
 import { markdownPages, renderMarkdownPage } from '@fling/shared/markdown'
 import { normalizeQuery, routeSiteRequest, viewerIdOf } from '@fling/shared/site-routing'
+import {
+  claimDevData,
+  DEV_DATA_PREFIX,
+  type DevData,
+  openDevData,
+  resetDevData,
+} from './dev-data.ts'
 import { localSecrets } from './dotenv.ts'
 import { CliError } from './errors.ts'
 import { buildManifest, contentTypeFor } from './manifest.ts'
@@ -79,6 +87,8 @@ export interface DevServerOptions {
   onLog?: (line: ServerLogLine) => void
   /** what the dev server has to say (a rebuild, a build failure, a missing secret) */
   onNote?: (note: { level: 'info' | 'warn' | 'error'; text: string }) => void
+  /** empty the site's data and files in `.fling/` before starting */
+  resetData?: boolean
 }
 
 export interface DevStatus {
@@ -94,6 +104,8 @@ export interface DevStatus {
   build: { ok: true; version: string } | { ok: false; error: string } | null
   /** the start probe after the last build: what the server answered, or why it didn't */
   probe: { path: string; status?: number; error?: string; logs: string[] } | null
+  /** the site's data and files in `.fling/` (dev-data.ts), as the last build found them */
+  data: SiteDataSummary | null
 }
 
 export interface DevServer {
@@ -202,7 +214,10 @@ export async function startDevServer(opts: DevServerOptions): Promise<DevServer>
     viewer,
     build: null,
     probe: null,
+    data: null,
   }
+  if (opts.resetData) await resetDevData(dir)
+  let devData: DevData | null = null
 
   /** The files a deploy would publish, by path. */
   async function scanFiles() {
@@ -254,6 +269,10 @@ export async function startDevServer(opts: DevServerOptions): Promise<DevServer>
       secrets,
       missing: env.missing,
     }
+    // The indexes fling.json declares, built before the server takes a request.
+    await devData?.reconcile(source.config.indexes).catch(error => {
+      note({ level: 'warn', text: `Site data indexes: ${(error as Error).message}` })
+    })
     let bytes: Uint8Array
     try {
       bytes = source.entry
@@ -279,6 +298,7 @@ export async function startDevServer(opts: DevServerOptions): Promise<DevServer>
       secrets: env.values,
       egress: 'open',
       limits: DEV_LIMITS,
+      ...(devData ? { env: devData.env() } : {}),
     })
     const path = source.config.health ?? SERVER_PROBE_DEFAULT_PATH
     const probe = await servers.probe(site, version, {
@@ -294,6 +314,7 @@ export async function startDevServer(opts: DevServerOptions): Promise<DevServer>
     }
     status = {
       ...status,
+      data: devData ? await devData.summary().catch(() => null) : null,
       build: { ok: true, version: v },
       probe: probe.ok
         ? { path, status: probe.status, logs: probe.logs }
@@ -313,6 +334,11 @@ export async function startDevServer(opts: DevServerOptions): Promise<DevServer>
     const host = req.headers.host ?? `localhost:${port}`
     const origin = `http://${host}`
     const url = new URL(req.url ?? '/', origin)
+    // The site's data handler and its files' links: never a site's own path (see dev-data.ts).
+    if (devData && url.pathname.startsWith(`${DEV_DATA_PREFIX}/`)) {
+      const answer = await devData.handle(toRequest(req, origin))
+      if (answer) return send(res, answer, req.method === 'HEAD')
+    }
     const route = {
       id: site.id,
       v: live ?? 'static',
@@ -442,6 +468,13 @@ export async function startDevServer(opts: DevServerOptions): Promise<DevServer>
     })
   }
   status.url = `http://localhost:${port}`
+  devData = openDevData(dir, {
+    name,
+    origin: status.url,
+    serverOrigin: `http://127.0.0.1:${port}`,
+    logs,
+  })
+  const release = await claimDevData(dir, status.url)
   await build()
 
   let watcher: FSWatcher | null = null
@@ -450,7 +483,7 @@ export async function startDevServer(opts: DevServerOptions): Promise<DevServer>
   if (opts.watch !== false) {
     watcher = watch(dir, { recursive: true }, (_event, file) => {
       const changed = String(file ?? '')
-      if (/(^|[/\\])(node_modules|\.git)([/\\]|$)/.test(changed)) return
+      if (/(^|[/\\])(node_modules|\.git|\.fling)([/\\]|$)/.test(changed)) return
       if (timer) clearTimeout(timer)
       timer = setTimeout(() => {
         building = building.then(build)
@@ -473,6 +506,7 @@ export async function startDevServer(opts: DevServerOptions): Promise<DevServer>
       http.closeAllConnections()
       await closed
       await servers.close()
+      await release()
       await rm(workDir, { recursive: true, force: true })
     },
   }

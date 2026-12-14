@@ -24,6 +24,7 @@ import { Command, InvalidArgumentError, Option } from 'commander'
 import { runAdminArchivePolicy, runAdminDeleted } from './commands/admin.ts'
 import { runLogin, runLogout, runUse, runWhoami } from './commands/auth.ts'
 import { runComment, runComments, runReact, runResolve, runUncomment } from './commands/comments.ts'
+import { type DataCommandOptions, runData } from './commands/data.ts'
 import { runDeploy } from './commands/deploy.ts'
 import { runDev } from './commands/dev.ts'
 import { runDoctor } from './commands/doctor.ts'
@@ -830,12 +831,13 @@ program
   .option('--guest', 'with --as: the viewer is a guest, invited from outside as a reviewer')
   .option('--port <port>', 'listen on this port (default: 47180, else a free one)')
   .option('--spa', 'single-page app: serve index.html for unknown paths')
+  .option('--reset-data', "empty the server's site data and files (in .fling/) before starting")
   .action(
     action(
       (
         ctx,
         dir: string | undefined,
-        opts: { as?: string; guest?: boolean; port?: string; spa?: boolean }
+        opts: { as?: string; guest?: boolean; port?: string; spa?: boolean; resetData?: boolean }
       ) => runDev(ctx, dir, opts)
     )
   )
@@ -884,6 +886,36 @@ program
       runLogs(ctx, name, opts)
     )
   )
+
+program
+  .command('data [args...]')
+  .helpGroup('Site servers:')
+  .description(
+    "a site server's data and files (owners and admins): `data <site>` sums them up; then ls <collection>, get|rm <collection> <id>, put <collection> <id> [json], files [prefix], export, import <file>, clear --yes"
+  )
+  .option(
+    '--where <field=value>',
+    'ls: only documents whose field has this value (repeatable; a declared index answers it)',
+    (value: string, list: string[] = []) => [...list, value]
+  )
+  .option('--limit <n>', 'ls, files: how many on a page', positiveInt('--limit'))
+  .option('--cursor <cursor>', 'ls, files: the next page, from the cursor the last one printed')
+  .option('--desc', 'ls: newest (or highest) first')
+  .option('--out <file>', 'export: the zip to write (default: <site>-data-<date>.zip)')
+  .option('--yes', 'clear: delete every document and file without asking')
+  .option('--from-dev [dir]', "export: fling dev's data in the folder (default: .), not a site's")
+  .option('--to-dev [dir]', "import: into fling dev's data in the folder (default: .)")
+  .addHelpText(
+    'after',
+    `
+Examples:
+  $ fling data photo-board                        collections, documents, indexes, files, quotas
+  $ fling data photo-board ls posts --where state=live --limit 20
+  $ fling data photo-board get posts 01JF…
+  $ fling data photo-board export --out board.zip
+  $ fling data import board.zip --to-dev ./photo-board`
+  )
+  .action(action((ctx, args: string[], opts: DataCommandOptions) => runData(ctx, args ?? [], opts)))
 
 // ---- admin ---------------------------------------------------------------------------------
 

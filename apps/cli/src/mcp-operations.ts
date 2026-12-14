@@ -21,6 +21,7 @@ import { getArchivePolicy, setKeep } from './archive-policy.ts'
 import { listDeleted } from './deleted.ts'
 import { CliError } from './errors.ts'
 import { getForms, getResponses } from './forms.ts'
+import { getDataSummary, remoteDataStore } from './site-data.ts'
 import { checkSince, readLogs } from './site-server.ts'
 import {
   archiveSite,
@@ -73,6 +74,8 @@ export function httpOperations(opts: {
 }): McpOperations {
   const { client, name: fling } = opts
   const sitePath = (name: string) => `/api/sites/${encodeURIComponent(name)}`
+  const data = (name: string) =>
+    remoteDataStore(client, name, { instanceName: fling, fetch: opts.fetch })
   const ops: McpOperations = {
     me: () => whoami(client),
 
@@ -178,6 +181,23 @@ export function httpOperations(opts: {
     listPaths: async name => ({ paths: await listPaths(client, name) }),
     siteLogs: (name, { since }) =>
       readLogs(client, name, { since: checkSince(since ?? '1h') }, fling),
+
+    dataSummary: name => getDataSummary(client, name, fling),
+    listDocuments: (name, collection, query) => data(name).documents(collection, query),
+    async getDocument(name, collection, id) {
+      const doc = await data(name).get(collection, id)
+      if (!doc) throw new OperationError(404, 'no_document', `No document ${id} in ${collection}`)
+      return doc
+    },
+    putDocument: (name, collection, id, doc) => data(name).put(collection, id, doc),
+    deleteDocument: async (name, collection, id) => ({
+      deleted: await data(name).delete(collection, id),
+    }),
+    listDataFiles: (name, query) => data(name).files(query),
+    async clearData(name, confirm) {
+      await data(name).clear(confirm)
+      return { done: true }
+    },
 
     listGroups: opts => listGroups(client, opts),
     groupDetail: slug => getGroup(client, slug),

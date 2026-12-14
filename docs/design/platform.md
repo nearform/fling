@@ -266,7 +266,7 @@ Each element uses the same headings:
   - Enforces wall time (streams included), body size and the egress setting (`none` or `open`).
   - **Site data and site files** are the core's (`handleSiteData`,
     `apps/api/src/servers/data-route.ts`); a platform only gives servers a way in
-    (`Deps.serverData`): a binding bound to the site (Cloudflare's `SiteData` entrypoint, `env.DATA`)
+    (`Deps.serverData`): a binding bound to the site (Cloudflare's `SiteData` entrypoint, `env.FLING_DATA`)
     or HTTPS to the app origin with a per-site token signed by `SITE_DATA_KEY`. Without one, site
     data is off. The design is in [site-data.md](site-data.md).
 - **Conformance:** `siteServersConformance` and `serverLogsConformance`; `siteDataConformance`

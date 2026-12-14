@@ -270,11 +270,12 @@ variable "servers" {
     the function's environment is as it was. Who may publish a server is still the instance's
     SERVERS value (var.instance); this only builds the infrastructure.
     - enabled: build it: the IAM fence on <namespace>-<env>-<name>-site-*, the servers' execution
-      role, the versioned zip bucket, the site-secrets-key parameter and the sites distribution's
-      /api/* behaviour.
+      role, the versioned zip bucket, the site-secrets-key and site-data-key parameters and the
+      sites distribution's /api/* behaviour.
     - egress: what servers may reach, the function's SERVERS_EGRESS. "none" (the default) also
       builds a VPC with no route out and a Lambda network connector into it, which every revision
-      uses; "open" builds neither, and servers reach the internet.
+      uses; "open" builds neither, servers reach the internet and Fling's site data, and the
+      sites bucket answers CORS for https://*.<sites domain> so pages can use site files' links.
     - vpc_cidr: that VPC's address range (nothing else ever routes to it).
   EOT
   type = object({

@@ -76,7 +76,7 @@ export function buildCloudflareDeps(
         ? new CloudflareMailer(env.EMAIL)
         : undefined,
     ...(servers ? { servers, serverLogs: serverLogsIn(env.BUCKET) } : {}),
-    // Servers reach their site data through the SiteData entrypoint (env.DATA), with no network.
+    // Servers reach their site data through the SiteData entrypoint (env.FLING_DATA), with no network.
     ...(servers && opts.serverBindings?.data ? { serverData: { table } } : {}),
   })
   return {

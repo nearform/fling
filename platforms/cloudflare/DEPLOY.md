@@ -288,12 +288,12 @@ the Worker does with each:
 
 An isolate's env is the version's declared site secrets (also `process.env`), `PORT`, `FILES`,
 the version's own files read-only (the `SiteFiles` entrypoint of the Fling Worker; never a dotfile
-or `_fling/`), and `DATA`, the site's data and files (the `SiteData` entrypoint, bound to the site
+or `_fling/`), and `FLING_DATA`, the site's data and files (the `SiteData` entrypoint, bound to the site
 by its props); it has no other binding, and nothing of the Worker's.
 
 **Site data and site files** ([the design](../../docs/design/site-data.md)) are on whenever servers
 are, with nothing to set up: documents go in D1 and files in R2 under `site-data/<siteId>/`, and
-`DATA` needs no network, so they work with `SERVERS_EGRESS=none`. There is no `SITE_DATA_KEY` here.
+`FLING_DATA` needs no network, so they work with `SERVERS_EGRESS=none`. There is no `SITE_DATA_KEY` here.
 Browsers upload and download files through the Worker's signed routes, which answer CORS for the
 sites' origins, so R2 needs no CORS rule. Pages watch the data through the site's Durable Object
 where live rooms are on. The maintenance cron builds new indexes, sweeps expired documents,

@@ -81,7 +81,8 @@ export function instanceMetadata(config: Config, ways: InstanceWays = {}): Insta
       comments: config.comments,
       // A site's forms and their responses (forms.ts in @fling/shared): responses are comments.
       forms: config.comments,
-      live: config.live,
+      // Review mode's rooms: live rooms, for a site's comments.
+      live: config.comments && config.live,
       ...notificationCapabilities(config),
       // People invited from outside the email policy, and the sign-in links they use (INVITES).
       invites: config.invites,

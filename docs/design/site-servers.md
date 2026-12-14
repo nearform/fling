@@ -66,7 +66,7 @@ secret('OPENAI_KEY')          // process.env lookup that throws a clear error wh
 | `node:http` servers; Express where the platform's Node compatibility allows | `child_process`, a writable filesystem |
 | `node:crypto`, `Buffer`, streams | WebSockets (Web Functions refuse upgrades) |
 | Pure-JS npm packages | State kept in memory: an isolate or environment can go at any time |
-| Secrets as `env.NAME` and `process.env.NAME` | Secrets by a reserved name (`RESERVED_SECRET_NAMES`: `AWS_*`, `LAMBDA_*`, `FLING_*`, `_X_AMZN*`, `PORT`, `HOST`, `PATH`, `TZ`, `LANG`, `_HANDLER`, `FILES`, `DATA`), refused with 400 `invalid_secret_name` on every platform |
+| Secrets as `env.NAME` and `process.env.NAME` | Secrets by a reserved name (`RESERVED_SECRET_NAMES`: `AWS_*`, `LAMBDA_*`, `FLING_*`, `_X_AMZN*`, `PORT`, `HOST`, `PATH`, `TZ`, `LANG`, `_HANDLER`, `FILES`), refused with 400 `invalid_secret_name` on every platform |
 | Timers and I/O within a request | On Cloudflare, timers or I/O at the module's top level: the isolate refuses them while it loads, so the start fails |
 
 ## 3. A worked example

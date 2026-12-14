@@ -76,7 +76,7 @@ export interface ServerDataWay {
    * The origin a server reaches the site-data route on over HTTP, with its per-site token
    * (`FLING_DATA_URL`, `FLING_DATA_TOKEN`: AWS with egress open, the Node runtimes). Absent: the
    * platform hands each server the handler itself, bound to its site (Cloudflare's `SiteData`
-   * entrypoint, `env.DATA`).
+   * entrypoint, `env.FLING_DATA`).
    */
   origin?: string
   /**

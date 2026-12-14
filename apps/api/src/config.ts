@@ -687,9 +687,10 @@ export interface Config {
   comments: boolean
   /**
    * Live rooms (review mode's realtime: who else is looking, their pointers, comment changes as
-   * they happen). On when comments are, `LIVE` is not off and the platform gave `LIVE_URL`, the
-   * WebSocket clients connect to (`wss://<app host>/api/live` on Cloudflare, the API Gateway stage
-   * on AWS, the dev server's own locally). Advertised as the `live` capability.
+   * they happen; and pages watching their site data). On when `LIVE` is not off and the platform
+   * gave `LIVE_URL`, the WebSocket clients connect to (`wss://<app host>/api/live` on Cloudflare,
+   * the API Gateway stage on AWS, the dev server's own locally), whether comments are on or not.
+   * Review's rooms, the `live` capability, need comments too; site data's watches don't.
    */
   live: boolean
   /** `LIVE_URL`: where clients open the live room's socket (`${liveUrl}?ticket=…`) */
@@ -834,7 +835,7 @@ export function loadBaseConfig(env: Record<string, string | undefined> = process
     kvsDriver: e.KVS_DRIVER ?? (production ? 'cloudfront' : 'memory'),
     fsRoot: e.FS_ROOT,
     comments: e.COMMENTS,
-    live: e.COMMENTS && e.LIVE && e.LIVE_URL !== undefined,
+    live: e.LIVE && e.LIVE_URL !== undefined,
     liveUrl: e.LIVE_URL,
     devLogin,
     secureCookies: appOrigin.startsWith('https:'),

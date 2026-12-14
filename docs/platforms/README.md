@@ -35,7 +35,7 @@ maps each element of the contract onto its cloud. All platform docs share one te
 | Live hub | API Gateway WebSocket | Durable Objects | Node host, one instance | Web PubSub | Machines + fan-out | third party | Node host + fan-out |
 | Mailer | SES | Email Service | SMTP | Communication Services | SMTP | SMTP | SMTP |
 | Site servers | Lambda Web Functions | Worker Loader | not yet (Cloud Run per site) | Container Apps sessions | a Machine per site | Vercel Sandbox | off (needs a sandbox) |
-| Site data and files | DynamoDB and S3, egress `open` only | D1 and R2, through `env.DATA` | off (no servers) | off (no servers) | Postgres and Tigris | Postgres and Blob | off (no servers) |
+| Site data and files | DynamoDB and S3, egress `open` only | D1 and R2, through `env.FLING_DATA` | off (no servers) | off (no servers) | Postgres and Tigris | Postgres and Blob | off (no servers) |
 | Realtime (watches) | API Gateway WebSocket | Durable Objects | off | off | Node host + fan-out | third party, or off | off |
 | Ticks | EventBridge Scheduler | Cron Triggers | Cloud Scheduler | Container Apps jobs | in-process timers | Cron Jobs | in-process timers |
 | Secrets | SSM | Worker secrets | Secret Manager | Key Vault | Fly secrets | environment variables | environment / Kubernetes secrets |

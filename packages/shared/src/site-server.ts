@@ -27,12 +27,12 @@ export const SITE_SECRET_NAME_RE = /^[A-Z_][A-Z0-9_]{0,63}$/
 /**
  * The names a site secret can't have, on every platform: what a server's runtime sets beside the
  * secrets (Lambda's `AWS_*`, `LAMBDA_*`, `_X_AMZN*` and `_HANDLER`; Fling's `FLING_*`, `PORT`,
- * `HOST` and Cloudflare's `FILES` and `DATA` bindings; the process's `PATH`, `TZ` and `LANG`). One list, so a
+ * `HOST` and Cloudflare's `FILES` binding; the process's `PATH`, `TZ` and `LANG`). One list, so a
  * site moves between platforms with its secrets.
  */
 export const RESERVED_SECRET_NAMES = {
   prefixes: ['AWS_', 'LAMBDA_', 'FLING_', '_X_AMZN'],
-  names: ['PORT', 'HOST', 'PATH', 'TZ', 'LANG', '_HANDLER', 'FILES', 'DATA'],
+  names: ['PORT', 'HOST', 'PATH', 'TZ', 'LANG', '_HANDLER', 'FILES'],
 } as const
 /** The reserved names, as people read them (`AWS_*, …, FILES`). */
 export const RESERVED_SECRET_NAMES_TEXT = [

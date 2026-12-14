@@ -191,7 +191,7 @@ known (`Deps.serverData`):
 
 | Platform | Way in | How the site is known |
 |---|---|---|
-| Cloudflare | The Fling Worker's `SiteData` entrypoint, handed to the isolate as `env.DATA` (`servers/entrypoints.ts`). Needs no network, so it works with `globalOutbound: null` | The entrypoint's props, set by the Worker; the isolate can't change them |
+| Cloudflare | The Fling Worker's `SiteData` entrypoint, handed to the isolate as `env.FLING_DATA` (`servers/entrypoints.ts`). Needs no network, so it works with `globalOutbound: null` | The entrypoint's props, set by the Worker; the isolate can't change them |
 | AWS, egress `open` | HTTPS to `/api/_site-data/<op>` on the app origin (`FLING_DATA_URL`) | `FLING_DATA_TOKEN`: the site's id and an HMAC of it under `SITE_DATA_KEY`, given to the server with its environment |
 | AWS, egress `none` | None: the VPC has no route out (decision D) | — |
 | Local runtimes (`pnpm dev`, `fling dev`) | HTTP to the local API, or to `fling dev`'s own `/_fling/` routes | The same token, under the dev key |
@@ -200,7 +200,7 @@ known (`Deps.serverData`):
 `siteData` and `siteFiles` are on where servers are and the platform gave a way in
 (`serverDataOn`): Cloudflare with servers on, and the HTTP way only with `SITE_DATA_KEY` set (at
 least 32 characters). Rotating the key makes servers' tokens stale until each is published again or
-its secrets change. `DATA`, like `FILES`, is a reserved secret name on every platform.
+its secrets change. The binding is `FLING_DATA`, under the `FLING_*` names already reserved on every platform.
 
 An interface endpoint into the AWS VPC, invoking an internal site-data function, would keep the
 logic in the core for about $7 a month per availability zone; gateway endpoints for DynamoDB and S3

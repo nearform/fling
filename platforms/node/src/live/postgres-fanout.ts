@@ -8,8 +8,9 @@
  *
  * Delivery is Postgres's: at most once, in commit order, only while the listening connection is up.
  * A listener whose connection drops connects again after a pause; what was said meanwhile is lost,
- * as live rooms allow. A notification payload holds under 8000 bytes, and a room event is at most
- * a few kilobytes (LIVE_MESSAGE_MAX_BYTES), so nothing is split.
+ * as live rooms allow. A notification payload holds under 8000 bytes. A room event is at most a
+ * few kilobytes (LIVE_MESSAGE_MAX_BYTES); a site data ping naming more rooms than fit is split
+ * into several, each naming some of them.
  */
 import type { PGlite } from '@electric-sql/pglite'
 import type { LiveEvent, LiveFanout } from '@fling/api/live-memory'
@@ -110,8 +111,14 @@ export class PostgresFanout implements LiveFanout {
       throw new Error(`live channel identifier too long: ${this.channel}`)
   }
 
-  async publish(event: LiveEvent) {
+  async publish(event: LiveEvent): Promise<void> {
     const payload = JSON.stringify(event)
+    if (Buffer.byteLength(payload) > MAX_PAYLOAD && 'rooms' in event && event.rooms.length > 1) {
+      const half = Math.ceil(event.rooms.length / 2)
+      await this.publish({ ...event, rooms: event.rooms.slice(0, half) })
+      await this.publish({ ...event, rooms: event.rooms.slice(half) })
+      return
+    }
     if (Buffer.byteLength(payload) > MAX_PAYLOAD) {
       console.warn(JSON.stringify({ level: 'warn', msg: 'live fan-out: event too large to send' }))
       return

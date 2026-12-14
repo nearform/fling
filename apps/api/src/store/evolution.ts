@@ -35,6 +35,8 @@ export type Kind =
   | 'reaction'
   | 'live'
   | 'liveref'
+  | 'watch'
+  | 'watchref'
   | 'oauthclient'
   | 'oauthreq'
   | 'oauthcode'

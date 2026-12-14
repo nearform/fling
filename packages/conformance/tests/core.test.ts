@@ -19,7 +19,7 @@ import { FsBlobs } from '@fling/api/blobs/fs'
 import { HostUploads } from '@fling/api/blobs/host-uploads'
 import { loadBaseConfig } from '@fling/api/config'
 import { buildDeps } from '@fling/api/deps'
-import type { Admission } from '@fling/api/live'
+import type { Admission, WatchAdmission } from '@fling/api/live'
 import { LocalFanout, MemoryLiveHub } from '@fling/api/live-memory'
 import type { MailResult } from '@fling/api/mail'
 import { FileMailer } from '@fling/api/mail/file'
@@ -179,11 +179,31 @@ async function memoryClient(hub: MemoryLiveHub, admission: Admission, gone: Weak
   return client
 }
 
+/** A MemoryLiveHub watcher as live-ws.ts drives it: refused before the handshake past the cap. */
+async function memoryWatcher(hub: MemoryLiveHub, watch: WatchAdmission) {
+  const got: LiveHubClient['got'][number][] = []
+  if (hub.watcherCount(watch.siteId) >= watch.max) throw new Error('429: too many watchers')
+  const conn = hub.watch(watch, { send: data => void got.push(JSON.parse(data)) })
+  if (!conn) throw new Error('too many watchers')
+  let closed = false
+  const client: LiveHubClient = {
+    got,
+    send: async m => conn.message(JSON.stringify(m)),
+    close: async () => {
+      if (!closed) await conn.close()
+      closed = true
+    },
+  }
+  return client
+}
+
 liveHubConformance('MemoryLiveHub', () => {
   const hub = new MemoryLiveHub()
   const gone = new WeakSet<object>()
   return {
     publish: (siteId, message) => hub.publish(siteId, message),
+    ping: (siteId, rooms, change) => hub.ping(siteId, rooms, change),
+    watch: watch => memoryWatcher(hub, watch),
     connect: admission => memoryClient(hub, admission, gone),
     drop: async client => void gone.add(client),
   }
@@ -197,6 +217,9 @@ liveHubConformance('MemoryLiveHub across processes (a shared fan-out)', () => {
   let n = 0
   return {
     publish: (siteId, message) => (hubs[0] as MemoryLiveHub).publish(siteId, message),
+    ping: (siteId, rooms, change) => (hubs[0] as MemoryLiveHub).ping(siteId, rooms, change),
+    // Watchers on the other process, so pings cross the fan-out (the cap is per process).
+    watch: watch => memoryWatcher(hubs[1] as MemoryLiveHub, watch),
     connect: admission => memoryClient(hubs[n++ % 2] as MemoryLiveHub, admission, gone),
     drop: async client => void gone.add(client),
   }

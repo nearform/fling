@@ -5,10 +5,9 @@
  */
 import { loadBaseConfig } from '@fling/api/config'
 import { buildDeps } from '@fling/api/deps'
-import { signTicket } from '@fling/api/live'
+import { signTicket, signWatchTicket } from '@fling/api/live'
 import type { Deps } from '@fling/api/types'
-import { type LiveHubClient, liveHubConformance } from '@fling/conformance'
-import type { LiveServerMessage } from '@fling/shared'
+import { type Heard, type LiveHubClient, liveHubConformance } from '@fling/conformance'
 import { describe, expect, it } from 'vitest'
 import { ApiGatewayLiveHub, handleLiveEvent, isLiveEvent, type LiveEvent } from '../src/live.ts'
 
@@ -23,7 +22,7 @@ function world() {
     { ...base, secrets: { sessionSecret: SECRET, siteHmacKey: 'h'.repeat(40) } },
     { fsRoot: '/tmp/fling-live-test' }
   )
-  const sent = new Map<string, LiveServerMessage[]>()
+  const sent = new Map<string, Heard[]>()
   const gone = new Set<string>()
   const hub = new ApiGatewayLiveHub(deps.store, {
     async post(id, data) {
@@ -48,7 +47,7 @@ function world() {
   const connect = (id: string, t: string) =>
     run(event('CONNECT', id, { queryStringParameters: { ticket: t } }))
   const say = (id: string, m: object) => run(event('MESSAGE', id, { body: JSON.stringify(m) }))
-  return { deps, hub, got, gone, ticket, event, run, connect, say }
+  return { deps, hub, got, gone, ticket, event, run, connect, say, sent }
 }
 
 describe('API Gateway live rooms', () => {
@@ -79,8 +78,29 @@ liveHubConformance('ApiGatewayLiveHub', () => {
   const w = world()
   let n = 0
   const idOf = new WeakMap<LiveHubClient, string>()
+  const clientOf = (id: string): LiveHubClient => {
+    let closed = false
+    return {
+      get got() {
+        return w.got(id)
+      },
+      send: async m => void (await w.say(id, m)),
+      close: async () => {
+        if (!closed) await w.run(w.event('DISCONNECT', id))
+        closed = true
+      },
+    }
+  }
   return {
     publish: (siteId, message) => w.hub.publish(siteId, message),
+    ping: (siteId, rooms, change) => w.hub.ping(siteId, rooms, change),
+    async watch(watch) {
+      const id = `w${++n}`
+      const t = signWatchTicket(SECRET, watch, new Date(Date.now() + 60_000))
+      const res = await w.connect(id, t)
+      if (res.statusCode !== 200) throw new Error(`$connect refused: ${res.statusCode}`)
+      return clientOf(id)
+    },
     async connect(admission) {
       const id = `c${++n}`
       const t = signTicket(SECRET, admission, new Date(Date.now() + 60_000))

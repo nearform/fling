@@ -24,6 +24,7 @@ import {
   type Store,
   type UploadFileRecord,
   type VersionRecord,
+  type WatchConnectionRecord,
 } from '@fling/api/store'
 import { ConditionFailed, compareSk } from '@fling/api/table'
 import { describe, expect, it } from 'vitest'
@@ -112,6 +113,16 @@ function liveConnection(siteId: string, connectionId = uid()): LiveConnectionRec
     siteId,
     connectionId,
     peer: { id: uid(), name: 'Pat', colour: 'hsl(1 75% 45%)' },
+    connectedAt: NOW,
+    expiresAt: EXPIRES,
+  }
+}
+
+function watchConnection(siteId: string, connectionId = uid()): WatchConnectionRecord {
+  return {
+    siteId,
+    connectionId,
+    room: `sd:${siteId}:notes`,
     connectedAt: NOW,
     expiresAt: EXPIRES,
   }
@@ -1476,6 +1487,36 @@ export function storeConformance(name: string, factory: () => Store | Promise<St
         // Comments and versions in the same partition are not connections.
         await store.createComment(comment(s.id, 1))
         expect(await store.listLiveConnections(s.id)).toHaveLength(conns.length)
+      })
+
+      it("watchers: put, get, list the site's apart from its live connections, delete", async () => {
+        const store = await factory()
+        const s = site(email())
+        const other = site(s.email)
+        await store.createSite(s)
+        await store.createSite(other)
+        const watchers = awkward().map(id => watchConnection(s.id, id))
+        for (const w of [...watchers].reverse()) await store.putWatchConnection(w)
+        const elsewhere = watchConnection(other.id)
+        await store.putWatchConnection(elsewhere)
+        const peer = liveConnection(s.id)
+        await store.putLiveConnection(peer)
+        expect(await store.listWatchConnections(s.id)).toEqual(
+          byteOrder(watchers, w => w.connectionId)
+        )
+        expect(await store.listWatchConnections(other.id)).toEqual([elsewhere])
+        expect(await store.listLiveConnections(s.id)).toEqual([peer])
+        expect(await store.getWatchConnection(elsewhere.connectionId)).toEqual(elsewhere)
+        expect(await store.getWatchConnection(peer.connectionId)).toBeNull()
+        expect(await store.getLiveConnection(elsewhere.connectionId)).toBeNull()
+        expect(await store.deleteWatchConnection(elsewhere.connectionId)).toEqual(elsewhere)
+        expect(await store.getWatchConnection(elsewhere.connectionId)).toBeNull()
+        expect(await store.listWatchConnections(other.id)).toEqual([])
+        expect(await store.deleteWatchConnection(elsewhere.connectionId)).toBeNull()
+        const stale = { ...watchConnection(other.id), expiresAt: '2000-01-01T00:00:00.000Z' }
+        await store.putWatchConnection(stale)
+        expect(await store.getWatchConnection(stale.connectionId)).toBeNull()
+        expect(await store.listWatchConnections(other.id)).toEqual([])
       })
 
       it('deleteLiveConnection forgets it from its room and by id; null when unknown', async () => {

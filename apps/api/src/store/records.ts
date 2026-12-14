@@ -36,6 +36,10 @@
  *   LIVE#<connectionId>    LIVE                          live connection lookup → the same record,
  *                                                        written with it (a hub knows only the
  *                                                        connection id when it closes)
+ *   SITE#<siteId>          WATCH#<connectionId>          a socket watching a named room of the
+ *                                                        site's data (room, connectedAt) — 2 h;
+ *                                                        stored as LIVE# is, by the same hubs
+ *   WATCH#<connectionId>   WATCH                         watcher lookup → the same record
  *   USER#<email>           SITE#<name>                   site index: a copy of the site record (a
  *                                                        projection) under its creator, so the
  *                                                        sites a user created are one query
@@ -371,6 +375,7 @@ import {
   type UserSummary,
   type VersionRecord,
   type ViewCountingRecord,
+  type WatchConnectionRecord,
 } from './types.ts'
 
 const userPk = (email: string) => `USER#${email}`
@@ -413,6 +418,11 @@ const key = {
     sk: `LIVE#${connectionId}`,
   }),
   liveRef: (connectionId: string) => ({ pk: `LIVE#${connectionId}`, sk: 'LIVE' }),
+  watch: (siteId: string, connectionId: string) => ({
+    pk: sitePk(siteId),
+    sk: `WATCH#${connectionId}`,
+  }),
+  watchRef: (connectionId: string) => ({ pk: `WATCH#${connectionId}`, sk: 'WATCH' }),
   siteSecret: (siteId: string, name: string) => ({ pk: sitePk(siteId), sk: `SECRET#${name}` }),
   siteMetric: (siteId: string, size: SiteMetricRecord['size'], bucket: string) => ({
     pk: sitePk(siteId),
@@ -1574,6 +1584,32 @@ export class Records implements Store {
     const room = key.live(c.siteId, connectionId)
     const ref = key.liveRef(connectionId)
     await this.table.delete(room.pk, room.sk)
+    await this.table.delete(ref.pk, ref.sk)
+    return c
+  }
+
+  async putWatchConnection(c: WatchConnectionRecord) {
+    await this.table.transact([
+      { put: encode('watch', key.watch(c.siteId, c.connectionId), c) },
+      { put: encode('watchref', key.watchRef(c.connectionId), c) },
+    ])
+  }
+
+  getWatchConnection(connectionId: string) {
+    return this.read<WatchConnectionRecord>('watchref', key.watchRef(connectionId))
+  }
+
+  listWatchConnections(siteId: string) {
+    return this.list<WatchConnectionRecord>('watch', sitePk(siteId), 'WATCH#')
+  }
+
+  async deleteWatchConnection(connectionId: string) {
+    const c = await this.getWatchConnection(connectionId)
+    if (!c) return null
+    // The site's item first: a lookup left behind by an interrupted delete expires on its own.
+    const site = key.watch(c.siteId, connectionId)
+    const ref = key.watchRef(connectionId)
+    await this.table.delete(site.pk, site.sk)
     await this.table.delete(ref.pk, ref.sk)
     return c
   }

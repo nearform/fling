@@ -149,7 +149,10 @@ describe('comments tell the live room', () => {
     await deploy(env, alice.key, 'hello')
     const site = await env.store.findSite('hello')
     const published: [string, LiveServerMessage][] = []
-    const hub: LiveHub = { publish: async (id, m) => void published.push([id, m]) }
+    const hub: LiveHub = {
+      publish: async (id, m) => void published.push([id, m]),
+      ping: async () => {},
+    }
     env.deps.live = hub
     const thread = await json(
       await api(env, alice.key, 'POST', '/api/sites/hello/comments', { body: 'Hi', path: '/' })
@@ -177,6 +180,7 @@ describe('comments tell the live room', () => {
       publish: async () => {
         throw new Error('room unreachable')
       },
+      ping: async () => {},
     }
     const res = await api(env, alice.key, 'POST', '/api/sites/hello/comments', { body: 'Hi' })
     expect(res.status).toBe(201)

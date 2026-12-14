@@ -542,10 +542,33 @@ npm dependencies into one module, `_fling/server.mjs`; the server's source, `fli
 
 | Command | |
 |---|---|
-| `fling dev [dir] [--as <email> [--guest]] [--port <n>] [--spa]` | serve the folder as its site will be, at `http://localhost:47180`, with the server rebuilt on save; secrets from `.env`, `.env.local` overriding, only the names `fling.json` declares |
+| `fling dev [dir] [--as <email> [--guest]] [--port <n>] [--spa] [--reset-data]` | serve the folder as its site will be, at `http://localhost:47180`, with the server rebuilt on save; secrets from `.env`, `.env.local` overriding, only the names `fling.json` declares. Site data and files are kept in the folder's `.fling/` (never published); `--reset-data` empties them first |
 | `fling secrets set <name> <SECRET>` | set a site secret from stdin (`< file`, or typed at a prompt), never from the command line; `--from .env A B` reads only the names you list. Prints what it did: the live server restarted, the waiting version live, or a start that failed with its log |
 | `fling secrets ls <name>` / `fling secrets rm <name> <SECRET>` | names, who set each and when (never values), the declared ones not set, and the version waiting for secrets with what it still needs; `rm` tries a waiting version again, as `set` does |
 | `fling logs <name> [--since 1h\|1d\|<ISO time>] [-f, --follow]` | the server's request lines and what it printed; `--follow` polls every 2 seconds |
+
+### Site data
+
+On a Fling with site data (`siteData` in its `/.well-known/fling`), a server keeps documents and
+files with `db` and `files` from `@nearform/fling/server`. The site's owners (and admins, from the
+browser to change anything) see and manage them with `fling data`; `fling info <name>` shows the
+usage of both quotas, and `fling deploy` says how much data the server has and its indexes' states.
+
+| Command | |
+|---|---|
+| `fling data <name>` | each collection's documents, size and indexes, the files, and the quota used |
+| `fling data <name> ls <collection> [--where field=value]… [--limit n] [--cursor c] [--desc]` | documents by id, or by an index; a value is JSON when it parses (`n=3`, `done=true`), else text. `--cursor` pages on |
+| `fling data <name> get\|rm <collection> <id>` | one document, or delete it |
+| `fling data <name> put <collection> <id> [json]` | write a document, from the argument or stdin |
+| `fling data <name> files [prefix]` | the files, by key |
+| `fling data <name> export [--out file.zip]` | every document (one JSON line each) and file, in a zip |
+| `fling data <name> import <file.zip>` | write an export's documents and files into the site, keeping their ids |
+| `fling data <name> clear --yes` | delete every document and file; the live version's indexes stay |
+
+`fling dev` keeps a server's data in `.fling/data` and its files in `.fling/files`, builds
+`fling.json`'s indexes at once, and serves upload and download links itself; realtime is off.
+`fling data export --from-dev [dir]` and `fling data import <file> --to-dev [dir]` move data
+between a site and a local folder (stop `fling dev` before an import). Every command takes `--json`.
 
 A deploy whose secrets aren't all set uploads and waits: it names the secrets, and the version goes
 live as soon as the last one is set. If its server then fails to start, it keeps waiting, and each

@@ -138,6 +138,18 @@ each file at most `SITE_FILE_BYTES` (25 MB), both raised per site by an admin
 (`su#<siteId>`/`files`) and settles on the object's real size once it has expired. Past a quota is
 413 `quota_exceeded`, a file too large 413 `too_large`.
 
+**Site data export** — a site's documents and files in one zip (`packages/shared/src/site-data-archive.ts`):
+a `data/<collection>.jsonl` per collection, the files under `files/`, and `fling-data.json` naming
+them. The owner API (`GET /api/sites/:name/data/export`) streams it; `fling data export` builds the
+same zip from the API's pages and download links, and `import` writes one back in pages of
+documents (ids kept, `_expires` as the time left) and upload links. Reading and changing a site's
+data is `data.read` and `data.write` in `policy.ts`: its owners, and admins (changes only from the
+browser session, audited).
+
+**Dev data** — `fling dev`'s site data and files, in the folder's `.fling/` (`apps/cli/src/dev-data.ts`):
+the core's handler over a file-backed Table and fs Blobs, indexes built at once, upload links served
+by the dev server, no realtime. Never published (a dotfolder).
+
 **Path publish** — a deploy to one top-level folder of a site (`DeployRequest.path`, e.g.
 `PAY-412`, spelled as in `packages/shared/src/publish-path.ts`): the files sent (each under the
 folder, else 400 `outside_path`) become the **Path**'s new version, making the Path on first use.

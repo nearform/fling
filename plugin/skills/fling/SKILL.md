@@ -497,6 +497,12 @@ The full guide is `docs/site-servers.md` in the Fling repository, linked from th
   the live server's log.
 - Tell the server's code to log the viewer's `id`, never their email: everyone who publishes the
   site reads its logs.
+- **Site data:** where the `fling_data` tool exists, a server keeps documents and files with `db`
+  and `files` from `@nearform/fling/server` (`fling_server_template` shows a todo list, with an
+  index in `fling.json`). `fling_data { name }` sums up what a site keeps; `action` `ls`, `get`,
+  `put`, `delete` and `files` look at or change it for its owner. `clear` deletes it all: ask the
+  user first, then pass `confirm` as the site's name. Locally, `fling_dev` keeps data in the
+  folder's `.fling/`, which is never published.
 
 ## How a site is doing (metrics)
 

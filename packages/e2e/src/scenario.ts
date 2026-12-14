@@ -44,7 +44,9 @@
  *   where on, site data and files: a server writes and lists documents by id, hands out an upload
  *   link the scenario PUTs a file to and a download link it reads back, and a second site reads
  *   none of the first's data, nor with a token forged from its own; a version declaring an index
- *   says so, and, where the runtime has `/dev/maintain`, lists by it once the tick has built it)
+ *   says so, and, where the runtime has `/dev/maintain`, lists by it once the tick has built it;
+ *   `fling data` gives the owner the summary and a note, exports the first site's data, imports
+ *   it into the second, whose server then lists it, and clears it)
  *   → soft delete (where deletes are recoverable, local runs only: a site with a Path and a comment, deleted with
  *   the CLI, 404s and frees its name for a new site; an admin lists it (any credential) and,
  *   from the browser session only, restores it under a new name with its Path and comment; a Path
@@ -3856,6 +3858,70 @@ async function siteDataStep(ctx: {
       `isolation: ${second.name} reads none of ${first.name}'s notes (its binding is bound to its own site)`
     )
   }
+
+  await siteDataOwnerStep({ ...ctx, first: first.name, second, written, key })
+}
+
+/**
+ * The owner's side of site data (part of siteDataStep), through `fling data`: the first site's
+ * summary counts its notes and file, a note reads back, its export imports into the second site
+ * (whose server then lists the notes), and clearing the second leaves it empty.
+ */
+async function siteDataOwnerStep(ctx: {
+  work: string
+  nonce: string
+  fling: (...args: string[]) => Promise<unknown>
+  step: (line: string) => void
+  first: string
+  second: {
+    name: string
+    call: (
+      method: string,
+      path: string
+    ) => Promise<{ text: string; json: Record<string, unknown> | null }>
+  }
+  written: string[]
+  key: string
+}) {
+  const { fling, step, first, second, written } = ctx
+  const summary = (await fling('data', first)) as {
+    data: { collections: { name: string; documents: number }[] }
+    files: { files: number; bytes: number }
+  }
+  const notes = summary.data.collections.find(c => c.name === 'notes')
+  check(
+    (notes?.documents ?? 0) >= written.length && summary.files.bytes > 0,
+    `fling data ${first}: ${JSON.stringify(summary)}`
+  )
+  const doc = (await fling('data', first, 'get', 'notes', written[1] as string)) as {
+    text?: string
+  }
+  check(doc.text === `two ${ctx.nonce}`, `fling data ${first} get notes: ${JSON.stringify(doc)}`)
+  step(`fling data: ${first}'s owner sees its notes and file, and reads a note`)
+
+  const zip = join(ctx.work, `${first}-data.zip`)
+  await fling('data', first, 'export', '--out', zip)
+  await fling('data', second.name, 'import', zip)
+  const listed = await second.call('GET', '/api/notes')
+  const ids = ((listed.json?.items as { id: string }[] | undefined) ?? []).map(n => n.id)
+  check(
+    written.every(id => ids.includes(id)),
+    `${second.name} after importing ${first}'s export: ${listed.text}`
+  )
+  const file = (await fling('data', second.name, 'files')) as { items: { key: string }[] }
+  check(
+    file.items.some(f => f.key === ctx.key),
+    `fling data ${second.name} files: ${JSON.stringify(file)}`
+  )
+  await fling('data', second.name, 'clear', '--yes')
+  const empty = await second.call('GET', '/api/notes')
+  check(
+    ((empty.json?.items as unknown[] | undefined) ?? []).length === 0,
+    `${second.name} after fling data clear: ${empty.text}`
+  )
+  step(
+    `fling data: ${first}'s export imported into ${second.name}, whose server lists the notes; clear --yes emptied it`
+  )
 }
 
 /**
@@ -4364,7 +4430,31 @@ async function serversStep(ctx: {
     !published?.isError && mcpUrl,
     `fling_publish with the template: ${JSON.stringify(published)}`
   )
-  if (withViewer) {
+  // Where the Fling has site data, the template is the todo list that keeps its data; elsewhere,
+  // the clock.
+  const dataTemplate = files.some(f => f.content.includes("db.collection('todos')"))
+  if (withViewer && dataTemplate) {
+    await eventually('the template server answers', `${mcpUrl}api/health`, r => r.status === 200, {
+      timeoutMs: propagationMs,
+      headers: cookie,
+    })
+    const title = `todo ${nonce}`
+    const added = await fetch(`${mcpUrl}api/todos`, {
+      method: 'POST',
+      headers: { ...cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ title }),
+    })
+    check(added.status === 201, `template POST /api/todos: ${added.status} ${await added.text()}`)
+    const listed = await get(`${mcpUrl}api/todos`, cookie)
+    const todos = JSON.parse(listed.text) as { title?: string }[]
+    check(
+      Array.isArray(todos) && todos.some(t => t.title === title),
+      `template GET /api/todos: ${listed.text}`
+    )
+    step(
+      `remote MCP: fling_server_template (site data) → fling_publish ${mcpName}; a todo written and listed`
+    )
+  } else if (withViewer) {
     const time = await eventually(
       'the template server answers',
       `${mcpUrl}api/time?zone=Europe/London`,

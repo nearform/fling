@@ -80,7 +80,10 @@
  *     a purge that marked first meets no record of the site, and once a restore has marked no
  *     purge can. Ids are random and never reused, so nothing else can bring that id back to life.
  * Then, in this order: the audit entry (`site.purge`, `path.purge`), the files (`deletePrefix`, for
- * each prefix), and the record with its copies, which takes it off the totals. A purge that stops
+ * each prefix), a site's site data and site files queued for the maintenance tick to delete in
+ * batches (servers/data-work.ts `queueDataPurge`), and the record with its copies, which takes it
+ * off the totals. Until then a deleted site's data and files are kept, as its files are, and a
+ * restore finds them where they were (they are keyed by the site's id). A purge that stops
  * part way is retried by asking again: the record is still there, marked `purging`, and the files
  * already gone are nothing to delete (the retry audits again). A record marked `purging` is never
  * restored: a restore refuses it, 409 `purge_in_progress`.
@@ -111,6 +114,7 @@ import { ensureRoomForLivePath, isLivePath, refreshHome, requireTarget } from '.
 import { type Principal, restrictsToAudience } from './policy.ts'
 import { syncRoutes, syncSiteRoutes } from './route-sync.ts'
 import { startAwaiting } from './servers/api.ts'
+import { queueDataPurge } from './servers/data-work.ts'
 import { SERVER_PATH_FOLDER, serverSite } from './servers/index.ts'
 import { nameTaken, writeSite } from './sites.ts'
 import {
@@ -422,12 +426,15 @@ export async function removeTarget(deps: Deps, target: Target, by: string) {
 
 /**
  * A target's teardown once its routes are gone: a site's server retired on its platform, its
- * files with a hard delete, then its records (a site's last: its secrets and the name claim).
+ * files with a hard delete (and its site data and site files queued for deleting), then its records
+ * (a site's last: its secrets and the name claim).
  */
 async function tearDown(deps: Deps, target: Target, soft: boolean) {
   const { site, path } = target
   if (!path && site.server && deps.servers) await deps.servers.retire(serverSite(site))
   if (!soft) await deps.blobs.deletePrefix(sitePrefix(target.storage))
+  // Only a site with a server ever had site data.
+  if (!soft && !path && site.server) await queueDataPurge(deps, site)
   if (path) await deps.store.deletePath(site, path)
   else await deps.store.deleteSite(site)
 }
@@ -876,6 +883,7 @@ async function purge(
     siteId: record.siteId,
   })
   await mapLimit(storageIds, CONCURRENCY, id => deps.blobs.deletePrefix(sitePrefix(id)))
+  if (record.kind === 'site') await queueDataPurge(deps, { id: record.siteId, name: record.name })
   await deps.store.deleteDeletedSite(record)
 }
 

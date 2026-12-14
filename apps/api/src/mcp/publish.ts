@@ -54,6 +54,7 @@ import {
   type ServerConfig,
   ServerConfigSchema,
   type Site,
+  type SiteDataIndexChanges,
   type Visibility,
 } from '@fling/shared'
 import {
@@ -122,7 +123,7 @@ export function checkedServerConfig(raw: unknown, where = '`siteServer`'): Serve
     throw new ApiError(
       400,
       'invalid_server_config',
-      `${where} is not a ${SERVER_CONFIG_FILE} Fling can use${at}: ${issue?.message ?? 'invalid'}. It takes "secrets" (names) and "health" (a path under /api/)`
+      `${where} is not a ${SERVER_CONFIG_FILE} Fling can use${at}: ${issue?.message ?? 'invalid'}. It takes "secrets" (names), "health" (a path under /api/) and "indexes" (by collection, the fields its server lists by: {"posts": ["owner", ["state", "createdAt"]]})`
     )
   }
   return parsed.data
@@ -162,6 +163,8 @@ export type PublishOutcome =
       path?: string
       /** for the publisher to act on (PublishHintSchema) */
       hints?: PublishHint[]
+      /** how the site's indexes changed to its `fling.json`'s (SiteDataIndexChangesSchema) */
+      indexes?: SiteDataIndexChanges
       /** a publish on a base: the version it built on */
       base?: string
     }

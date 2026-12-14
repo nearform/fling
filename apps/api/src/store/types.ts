@@ -136,6 +136,11 @@ export interface MaintenanceDueRecord {
   /** the site's name when it was queued: what maintenance looks it up by */
   name: string
   dueAt: string
+  /**
+   * The site was deleted for good: its site data and site files are deleted, a batch a run
+   * (servers/data-work.ts `purgeSiteData`), rather than the site maintained.
+   */
+  purge?: true
 }
 
 /**
@@ -603,7 +608,8 @@ export interface VersionRecord {
   title?: string
   /**
    * The server mark: it has a site server (`_fling/server.mjs`), run for `/api/*`, and what its
-   * `fling.json` said: the site secrets it needs and the start probe's health path.
+   * `fling.json` said: the site secrets it needs, the start probe's health path and its site
+   * data's indexes.
    */
   server?: ServerMark
   createdAt: string
@@ -613,6 +619,8 @@ export interface VersionRecord {
 export interface ServerMark {
   secrets: string[]
   health?: string
+  /** its site data's indexes, by collection (normaliseIndexes); none declared when absent */
+  indexes?: Record<string, string[][]>
 }
 
 /**

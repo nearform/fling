@@ -471,7 +471,7 @@ async function preview(deps: Deps, run: PolicyRun): Promise<ArchivePolicyStatus[
     if (queued.length >= PREVIEW_QUEUE) more = true
     const seen = new Set<string>()
     for (const entry of queued) {
-      if (seen.has(entry.siteId)) continue
+      if (entry.purge || seen.has(entry.siteId)) continue
       if (seen.size >= PREVIEW_SITES) {
         more = true
         break

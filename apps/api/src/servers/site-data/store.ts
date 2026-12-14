@@ -11,6 +11,7 @@
  * | index entry | `sx#<siteId>#<collection>#<index>` | `<encoded values>#<id>` |
  * | collection | `su#<siteId>` | `data#<collection>` |
  * | expiring document's size | `su#<siteId>` | `x#<collection>#<id>` |
+ * | the maintenance tick's progress | `su#<siteId>` | `work` |
  *
  * A document item keeps the author's JSON object in `d`, its revision `_rev` (random, new on every
  * write), `_updated` and its size in bytes (the UTF-8 of `d` as JSON, at most DOCUMENT_MAX_BYTES).
@@ -26,8 +27,8 @@
  * collections' usage takes the change in bytes with an unconditioned `add`.
  *
  * Expiry is the Table's: a document with `expiresIn`, and its index entries, carry `expiresAt`
- * and read as gone from that instant. Its size is kept in a size item that does not expire, so the
- * next write of that id, or `sweepExpired`, takes it off the usage.
+ * and read as gone from that instant. Its size is kept in a size item that does not expire (with
+ * the expiry as `until`), so the next write of that id, or `sweepExpired`, takes it off the usage.
  *
  * Quota: a write that adds bytes fails with 413 `quota_exceeded` when the site's documents would
  * be over `quotaBytes`, summed over its collections as read before the write. Reads never fail for
@@ -44,8 +45,20 @@
  * longer give the entry's key, and deletes it afterwards. A list on fields with no index reads the
  * whole collection, up to `scanMax` documents (SCAN_MAX), and past that fails with 400
  * `declare_index`.
+ *
+ * The maintenance tick's work (`maintain`): backfilling building indexes, purging dropped ones and
+ * sweeping expired documents' sizes, within a budget of items, resuming where the last run
+ * stopped (the `work` item keeps the cursors). What makes work for it says when (`onWork`): an
+ * index declared or dropped (once its grace ends), a document written with an expiry (once it
+ * expires).
  */
-import { isStorableText } from '@fling/shared'
+import {
+  isIndexField,
+  isStorableText,
+  SITE_DATA_INDEX_FIELD_MAX_LENGTH,
+  SITE_DATA_INDEX_FIELDS_MAX,
+  SITE_DATA_NAME_MAX_LENGTH,
+} from '@fling/shared'
 import { ApiError, badRequest, conflict, notFound } from '../../lib/errors.ts'
 import { newId, newSortableId } from '../../lib/ids.ts'
 import {
@@ -76,11 +89,11 @@ export type { IndexValue }
 /** The largest document: its JSON, in bytes of UTF-8. */
 export const DOCUMENT_MAX_BYTES = 64 * 1024
 /** The longest collection name or document id, in characters. */
-export const NAME_MAX_LENGTH = 128
+export const NAME_MAX_LENGTH = SITE_DATA_NAME_MAX_LENGTH
 /** The longest field name an index may name, in characters. */
-export const INDEX_FIELD_MAX_LENGTH = 64
+export const INDEX_FIELD_MAX_LENGTH = SITE_DATA_INDEX_FIELD_MAX_LENGTH
 /** The most fields one index may have. */
-export const INDEX_FIELDS_MAX = 3
+export const INDEX_FIELDS_MAX = SITE_DATA_INDEX_FIELDS_MAX
 /** The most bytes of an index entry's encoded values (keeps every key within what backends take). */
 export const INDEX_VALUE_MAX_BYTES = 400
 /** The most documents a list with no index reads. */
@@ -200,6 +213,11 @@ export interface SiteDataOptions {
   indexGraceMs?: number
   /** the most documents a list with no index reads (SCAN_MAX) */
   scanMax?: number
+  /**
+   * Told that the maintenance tick has work for the site from `at`: an index's grace ends
+   * (`index`), or a document expires (`expiry`). Never fails a write: errors are the caller's.
+   */
+  onWork?: (at: Date, why: 'index' | 'expiry') => Promise<void>
 }
 
 /** A resumable step of work: `done`, or call again (with `cursor` where one is returned). */
@@ -208,6 +226,16 @@ export interface Step {
   cursor?: string
   /** not before this time: the index's grace has not passed yet */
   notBefore?: string
+}
+
+/** What one `maintain` did, and what is left. */
+export interface MaintainOutcome {
+  /** false: the budget ran out with work left, so run it again soon */
+  done: boolean
+  /** when work next falls due (an index's grace, a document's expiry), if any is coming */
+  next?: string
+  /** indexes whose entries were all deleted and which are forgotten now */
+  purged: { collection: string; fields: string[] }[]
 }
 
 const tooLarge = (message: string, code = 'too_large') => new ApiError(413, code, message)
@@ -234,7 +262,20 @@ interface EntryItem extends TableItem {
 
 interface SizeItem extends TableItem {
   bytes: number
+  /** when the document expires */
+  until?: string
 }
+
+/** The maintenance tick's progress through the site's data (`maintain`). */
+interface WorkItem extends TableItem {
+  /** a building index's backfill cursor, by `<collection>#<index>#<since>` */
+  backfill?: Record<string, string>
+  /** the expiry sweep's cursor, and the earliest expiry to come it has seen so far */
+  sweep?: { cursor: string; next?: string }
+}
+
+const earlier = (a: string | undefined, b: string | undefined) =>
+  a === undefined ? b : b === undefined ? a : a < b ? a : b
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -279,16 +320,7 @@ export function checkIndexFields(fields: readonly string[]): string[] {
     fields.length >= 1 &&
     fields.length <= INDEX_FIELDS_MAX &&
     new Set(fields).size === fields.length &&
-    fields.every(
-      f =>
-        typeof f === 'string' &&
-        f.length >= 1 &&
-        f.length <= INDEX_FIELD_MAX_LENGTH &&
-        !f.startsWith('_') &&
-        !f.includes('#') &&
-        !f.includes(',') &&
-        isStorableText(f)
-    )
+    fields.every(f => typeof f === 'string' && isIndexField(f))
   if (!ok) {
     throw badRequest(
       `An index names 1 to ${INDEX_FIELDS_MAX} different fields, each 1 to ${INDEX_FIELD_MAX_LENGTH} characters, not starting with _ and with no # or ,`,
@@ -645,6 +677,11 @@ export class SiteData {
       await Promise.all(
         [...write.usage].map(([collection, change]) => this.addUsage(collection, change))
       )
+      const expires = write.results.reduce<string | undefined>(
+        (at, doc) => earlier(at, doc?._expires),
+        undefined
+      )
+      if (expires) await this.opts.onWork?.(new Date(expires), 'expiry')
       return write.results
     }
   }
@@ -745,8 +782,9 @@ export class SiteData {
       }
 
       const sizeKey = this.sizeKey(p.collection, p.id)
-      if (next?.expiresAt) ops.push({ put: { ...sizeKey, bytes: next.size } })
-      else if (size) ops.push({ delete: sizeKey, cond: ifExists })
+      if (next?.expiresAt) {
+        ops.push({ put: { ...sizeKey, bytes: next.size, until: next.expiresAt } })
+      } else if (size) ops.push({ delete: sizeKey, cond: ifExists })
     })
 
     if (added > 0) {
@@ -983,6 +1021,11 @@ export class SiteData {
     return ends > this.now().getTime() ? new Date(ends).toISOString() : undefined
   }
 
+  /** When an index's grace ends: INDEX_GRACE_MS after `since`, or now. */
+  private graceEndsAt(info: IndexInfo): Date {
+    return new Date(info.since ? Date.parse(info.since) + this.graceMs : this.now().getTime())
+  }
+
   /**
    * Declares an index on a collection, building from now until `backfillIndex` has been through
    * the collection. Declaring one it has already is a no-op; one still being dropped is 409
@@ -992,6 +1035,7 @@ export class SiteData {
     checkName('collection', collection)
     const f = checkIndexFields(fields)
     const name = indexName(f)
+    let declared = false
     const indexes = await this.changeIndexes(collection, all => {
       const had = all[name]
       if (had?.state === 'dropping') {
@@ -1002,9 +1046,12 @@ export class SiteData {
       }
       if (had) return false
       all[name] = { fields: f, state: 'building', since: this.now().toISOString() }
+      declared = true
       return true
     })
-    return indexes[name] as IndexInfo
+    const info = indexes[name] as IndexInfo
+    if (declared) await this.opts.onWork?.(this.graceEndsAt(info), 'index')
+    return info
   }
 
   /**
@@ -1054,22 +1101,34 @@ export class SiteData {
   async dropIndex(collection: string, fields: readonly string[]): Promise<void> {
     checkName('collection', collection)
     const name = indexName(checkIndexFields(fields))
+    let dropped: IndexInfo | undefined
     await this.changeIndexes(collection, all => {
       const had = all[name]
       if (!had || had.state === 'dropping') return false
-      all[name] = { fields: had.fields, state: 'dropping', since: this.now().toISOString() }
+      dropped = { fields: had.fields, state: 'dropping', since: this.now().toISOString() }
+      all[name] = dropped
       return true
     })
+    if (dropped) await this.opts.onWork?.(this.graceEndsAt(dropped), 'index')
   }
 
   /**
    * Deletes up to `limit` of a dropped index's entries once its grace has passed (`notBefore`
    * until then), and forgets the index once none are left. Resumable: call again until it is done.
    */
-  async purgeIndex(
+  purgeIndex(
     collection: string,
     fields: readonly string[],
     opts: { limit?: number } = {}
+  ): Promise<Step> {
+    return this.purgeWithin(collection, fields, { left: opts.limit ?? 500 })
+  }
+
+  /** `purgeIndex`, taking what it deletes off `budget`. */
+  private async purgeWithin(
+    collection: string,
+    fields: readonly string[],
+    budget: { left: number }
   ): Promise<Step> {
     checkName('collection', collection)
     const name = indexName(checkIndexFields(fields))
@@ -1078,7 +1137,7 @@ export class SiteData {
     const notBefore = this.graceEnds(info)
     if (notBefore) return { done: false, notBefore }
     const pk = this.entryPk(collection, name)
-    if (!(await this.drain(pk, undefined, { left: opts.limit ?? 500 }))) return { done: false }
+    if (!(await this.drain(pk, undefined, budget))) return { done: false }
     await this.changeIndexes(collection, all => {
       if (all[name]?.state !== 'dropping') return false
       delete all[name]
@@ -1088,21 +1147,137 @@ export class SiteData {
   }
 
   /**
-   * Takes the sizes of documents that have expired off the usage, up to `limit` of them.
-   * Resumable: call again with the cursor it returns.
+   * Takes the sizes of documents that have expired off the usage, reading up to `limit` size
+   * items. Resumable: call again with the cursor it returns. `next`: the earliest expiry still to
+   * come among the items it read.
    */
-  async sweepExpired(opts: { cursor?: string; limit?: number } = {}): Promise<Step> {
+  async sweepExpired(
+    opts: { cursor?: string; limit?: number } = {}
+  ): Promise<Step & { next?: string }> {
+    const now = this.now().toISOString()
     const page = await this.table.query(this.usagePk, {
       skPrefix: 'x#',
       limit: opts.limit ?? 100,
       cursor: opts.cursor,
     })
-    for (const item of page.items) {
+    let next: string | undefined
+    for (const item of page.items as SizeItem[]) {
+      if (item.until !== undefined && item.until > now) {
+        next = earlier(next, item.until)
+        continue
+      }
       const [, collection, id] = item.sk.split('#') as [string, string, string]
-      // A write of the id meanwhile settles it; this one only finds it gone, or not yet.
-      if (!(await this.get(collection, id))) await this.batch([{ delete: [collection, id] }])
+      await this.settleExpired(collection, id, item)
     }
-    return page.cursor ? { done: false, cursor: page.cursor } : { done: true }
+    return {
+      done: !page.cursor,
+      ...(page.cursor ? { cursor: page.cursor } : {}),
+      ...(next ? { next } : {}),
+    }
+  }
+
+  /**
+   * One expired document's size off the usage, unless a write of the id since owns its size
+   * item: deleted only while it is as read (a write deletes or rewrites it), so the usage takes it
+   * once.
+   */
+  private async settleExpired(collection: string, id: string, size: SizeItem) {
+    if (await this.table.get(this.docPk(collection), id)) return
+    try {
+      await this.table.delete(
+        size.pk,
+        size.sk,
+        size.until === undefined ? ifExists : fieldEquals('until', size.until)
+      )
+    } catch (err) {
+      if (err instanceof ConditionFailed) return
+      throw err
+    }
+    await this.addUsage(collection, { bytes: -size.bytes, docs: -1 })
+  }
+
+  /**
+   * The maintenance tick's work for the site's data, touching at most about `limit` items:
+   * backfills building indexes whose grace has passed, purges dropped ones, and sweeps expired
+   * documents' sizes off the usage. Each resumes where the last run stopped (the `work` item).
+   */
+  async maintain(opts: { limit?: number } = {}): Promise<MaintainOutcome> {
+    const budget = { left: opts.limit ?? 2000 }
+    const workKey = { pk: this.usagePk, sk: 'work' }
+    const work = (await this.table.get(workKey.pk, workKey.sk)) as WorkItem | null
+    const backfill: Record<string, string> = {}
+    let sweep = work?.sweep
+    const purged: MaintainOutcome['purged'] = []
+    let next: string | undefined
+    let done = true
+    const page = (n: number) => Math.max(1, Math.min(100, n))
+
+    for (const c of await this.collectionItems()) {
+      const collection = c.sk.slice('data#'.length)
+      for (const [name, info] of Object.entries(c.indexes ?? {})) {
+        if (info.state === 'ready') continue
+        if (budget.left <= 0) {
+          done = false
+          const kept = work?.backfill?.[`${collection}#${name}#${info.since}`]
+          if (kept) backfill[`${collection}#${name}#${info.since}`] = kept
+          continue
+        }
+        if (info.state === 'building') {
+          const key = `${collection}#${name}#${info.since}`
+          let cursor = work?.backfill?.[key]
+          for (;;) {
+            const limit = page(budget.left)
+            const step = await this.backfillIndex(collection, info.fields, { cursor, limit })
+            if (step.notBefore) {
+              next = earlier(next, step.notBefore)
+              break
+            }
+            budget.left -= limit
+            if (step.done) {
+              cursor = undefined
+              break
+            }
+            cursor = step.cursor
+            if (budget.left <= 0) {
+              done = false
+              break
+            }
+          }
+          if (cursor) backfill[key] = cursor
+        } else {
+          const step = await this.purgeWithin(collection, info.fields, budget)
+          if (step.notBefore) next = earlier(next, step.notBefore)
+          else if (step.done) purged.push({ collection, fields: info.fields })
+          else done = false
+        }
+      }
+    }
+
+    for (;;) {
+      if (budget.left <= 0) {
+        done = false
+        break
+      }
+      const limit = page(budget.left)
+      const step = await this.sweepExpired({ cursor: sweep?.cursor, limit })
+      budget.left -= limit
+      const seen = earlier(sweep?.next, step.next)
+      if (step.done) {
+        next = earlier(next, seen)
+        sweep = undefined
+        break
+      }
+      sweep = { cursor: step.cursor as string, ...(seen ? { next: seen } : {}) }
+    }
+
+    const state: WorkItem = {
+      ...workKey,
+      ...(Object.keys(backfill).length ? { backfill } : {}),
+      ...(sweep ? { sweep } : {}),
+    }
+    if (state.backfill || state.sweep) await this.table.put(state)
+    else if (work) await this.table.delete(workKey.pk, workKey.sk)
+    return { done, ...(next ? { next } : {}), purged }
   }
 
   /**
@@ -1122,6 +1297,7 @@ export class SiteData {
       await this.table.delete(c.pk, c.sk)
     }
     if (!(await this.drain(this.usagePk, 'x#', budget))) return { done: false }
+    await this.table.delete(this.usagePk, 'work')
     return { done: true }
   }
 

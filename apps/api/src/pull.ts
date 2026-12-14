@@ -43,6 +43,7 @@ import { mapLimit } from './lib/concurrency.ts'
 import { notFound } from './lib/errors.ts'
 import { requireTarget } from './paths.ts'
 import { can } from './policy.ts'
+import { configOf } from './servers/index.ts'
 import { detectGeneratedIndex, requireSiteAs, type StoredManifest } from './sites.ts'
 import type { SiteRecord, User } from './store/types.ts'
 import { targetOf } from './target.ts'
@@ -99,9 +100,7 @@ export async function pullable(
     storage: target.storage,
     versionId,
     files: manifest.files.filter(f => builds || !f.path.startsWith(FLING_PREFIX)).sort(byPath),
-    ...(mark && builds
-      ? { server: { secrets: mark.secrets, ...(mark.health ? { health: mark.health } : {}) } }
-      : {}),
+    ...(mark && builds ? { server: configOf(mark) } : {}),
   }
 }
 

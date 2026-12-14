@@ -138,8 +138,10 @@ describe('site files', () => {
       files.uploadUrl('two.bin', { size: 80, type: 'application/octet-stream' })
     ).rejects.toMatchObject({ status: 413, code: 'quota_exceeded' })
     expect((await upload(env, used, 'x'.repeat(80))).status).toBe(200)
-    // Not due yet: the reservation stands.
-    expect(await files.settle()).toEqual({ done: true })
+    // Not due yet: the reservation stands, until it is.
+    const waiting = await files.settle()
+    expect(waiting.done).toBe(true)
+    expect(Date.parse(waiting.next ?? '')).toBeGreaterThan(env.deps.clock.now().getTime())
     expect(await files.usage()).toMatchObject({ bytes: 80 })
     env.advance(SETTLE_MS)
     expect(await files.settle()).toEqual({ done: true })
@@ -221,10 +223,14 @@ describe('site files', () => {
     const { filesBytes, fileBytes } = env.config.servers
     expect(filesBytes).toBe(1024 * 1024 * 1024)
     expect(fileBytes).toBe(25 * 1024 * 1024)
-    const plain = await siteFilesOf(env.deps, env.table, env.blobs, { id: 'S1' }).usage()
+    const plain = await siteFilesOf(env.deps, env.table, env.blobs, {
+      id: 'S1',
+      name: 's1',
+    }).usage()
     expect(plain).toMatchObject({ quotaBytes: filesBytes, fileBytes })
     const raised = siteFilesOf(env.deps, env.table, env.blobs, {
       id: 'S1',
+      name: 's1',
       server: { filesBytes: 5, fileBytes: 2 },
     })
     expect(await raised.usage()).toMatchObject({ quotaBytes: 5, fileBytes: 2 })

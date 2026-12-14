@@ -11,6 +11,7 @@ import {
   accessChangeHint,
   checkFormsConfig,
   describeFormsSummary,
+  describeIndexChanges,
   describePublishHints,
   describeServerLive,
   describeSiteAccess,
@@ -172,13 +173,16 @@ async function publishResult(
       : ''
   return {
     summary:
-      `${head}${formsText}${serverText}${privacy}${notReady}${warnings}${describePublishHints(outcome.hints)}` +
+      `${head}${formsText}${serverText}${describeIndexChanges(outcome.indexes)
+        .map(l => `\n${l}`)
+        .join('')}${privacy}${notReady}${warnings}${describePublishHints(outcome.hints)}` +
       `\nTo check exactly which files the site has, call fling_files with name "${site.name}".` +
       (forms && !forms.summary ? `\n${FORMS_HINT}` : ''),
     data: {
       status,
       name: site.name,
       ...(outcome.hints?.length ? { hints: outcome.hints } : {}),
+      ...(outcome.indexes ? { indexes: outcome.indexes } : {}),
       url: site.url,
       ...(review ? { reviewUrl: review } : {}),
       visibility: site.visibility,

@@ -97,7 +97,10 @@
  * version starts it the same way. A pending version refused only for `secrets_missing` waits for
  * them (`SiteServerState.awaiting`, until another version is staged or goes live): setting the last
  * one publishes it, and if its server then fails to start, each later secret set or removed tries
- * again (servers/api.ts).
+ * again (servers/api.ts). As a version with a server goes live, the site's data indexes follow its
+ * `fling.json` (servers/data-work.ts `reconcileLive`), and the result says how they changed; a
+ * deploy whose files are the live version's but whose `fling.json` declares other indexes is
+ * `unchanged` and gives the version those indexes (`reindex`).
  *
  * Forms (forms.ts): a deploy's `forms` (the folder's `fling.forms.json`) is the version's forms
  * config, a blob beside its manifest written when the deploy is made (`formsForDeploy`). Omitted,
@@ -137,6 +140,7 @@ import {
   type ServerConfig,
   SITE_NAME_MAX,
   type Site,
+  type SiteDataIndexChanges,
   type SitePath,
   scanBytesForSecrets,
   siteObjectKey,
@@ -185,11 +189,13 @@ import {
   userActor,
 } from './policy.ts'
 import { renderVersion } from './rendering.ts'
+import { reconcileLive } from './servers/data-work.ts'
 import {
   admitServer,
   applyServer,
   awaitsSecretsLive,
   checkBundle,
+  configOf,
   noteLive,
   principalOfUser,
   SERVER_PATH_FOLDER,
@@ -240,6 +246,8 @@ export type Published = {
   first?: boolean
   /** for the publisher to act on (PublishHintSchema) */
   hints?: PublishHint[]
+  /** how the site's indexes changed to the version's (SiteDataIndexChangesSchema) */
+  indexes?: SiteDataIndexChanges
 }
 
 // --- admission ----------------------------------------------------------------------------------
@@ -632,7 +640,7 @@ async function inheritedServer(
   if (bundle?.sha256 !== layered.baseBundle) return undefined
   const mark = (await deps.store.getVersion(site, layered.layer.base))?.server
   if (!mark) return undefined
-  return { secrets: mark.secrets, ...(mark.health ? { health: mark.health } : {}) }
+  return configOf(mark)
 }
 
 /** Name checks, the unchanged / repointed shortcuts, else a pending version (manifest stored). */
@@ -756,7 +764,14 @@ async function prepare(
         },
         recheck
       )
-      return { status: 'unchanged', versionId, site: toSite(deps, as, site) }
+      // Only `fling.json` changed: its indexes still follow it.
+      const indexes = req.server && mark ? await reindex(deps, site, versionId, mark) : undefined
+      return {
+        status: 'unchanged',
+        versionId,
+        site: toSite(deps, as, site),
+        ...(indexes ? { indexes } : {}),
+      }
     },
     repoint: async version => {
       if (forms !== undefined) await writeForms(deps, site.id, version.id, forms)
@@ -915,6 +930,29 @@ async function awaitSecrets(deps: Deps, site: SiteRecord, versionId: string, sec
  * A complete version deployed again with its `fling.json` (`mark`): it keeps the mark the deploy
  * sends, as a version is named by its files alone.
  */
+/**
+ * A deploy found the live version unchanged but for its `fling.json`'s indexes: the version takes
+ * them and the site's follow (`reconcileLive`). Its secrets and health path stay as they went
+ * live: those change only by publishing.
+ */
+async function reindex(
+  deps: Deps,
+  site: SiteRecord,
+  versionId: string,
+  mark: ServerMark
+): Promise<SiteDataIndexChanges | undefined> {
+  const version = await deps.store.getVersion(site, versionId)
+  if (!version?.server) return undefined
+  if (JSON.stringify(version.server.indexes ?? {}) === JSON.stringify(mark.indexes ?? {})) {
+    return undefined
+  }
+  const { indexes: _, ...rest } = version.server
+  const server = { ...rest, ...(mark.indexes ? { indexes: mark.indexes } : {}) }
+  const next = { ...version, server }
+  await deps.store.putVersion(site, next)
+  return reconcileLive(deps, site, next)
+}
+
 async function withMark(
   deps: Deps,
   site: SiteRecord,
@@ -1245,7 +1283,9 @@ export interface GoLive {
  * pending version gets its manifest's `generatedIndex` and its rendered pages, and is marked complete; then the target is saved, with a `layer` only while
  * its base is current, and otherwise the version goes back to pending and this is 409
  * `base_changed`. After it: a site counts its server (`noteLive`: a Path never has one,
- * `server_on_path`, and it marks the whole site), the push is counted and retention queued (the
+ * `server_on_path`, and it marks the whole site), its site data's indexes follow the version's
+ * `fling.json` (servers/data-work.ts `reconcileLive`; a restored server's start leaves them), the
+ * push is counted and retention queued (the
  * version this one replaced may now be past the newest N), a first publish restricted to an
  * audience tells it, and the site's home page follows its Paths.
  */
@@ -1339,6 +1379,7 @@ export async function goLive(deps: Deps, target: Target, opts: GoLive): Promise<
   }
   if (as === 'start')
     return { status: 'live', versionId: version.id, site: toSite(deps, actor, site) }
+  const indexes = path ? undefined : await reconcileLive(deps, site, live)
   await countPush(deps, site.id)
   await queueMaintenance(deps, site)
   if (pending) await unqueueStaleCheck(deps, site, version)
@@ -1377,6 +1418,7 @@ export async function goLive(deps: Deps, target: Target, opts: GoLive): Promise<
     site: toSite(deps, actor, site),
     ...(first && as === 'publish' ? { first } : {}),
     ...(hints.length ? { hints } : {}),
+    ...(indexes ? { indexes } : {}),
   }
 }
 

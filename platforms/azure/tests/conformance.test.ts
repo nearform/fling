@@ -10,6 +10,7 @@ import {
   blobsConformance,
   migrationsConformance,
   routeTableConformance,
+  siteDataConformance,
   storeConformance,
   tableConformance,
 } from '@fling/conformance'
@@ -28,6 +29,7 @@ describe.runIf(COSMOS_ENDPOINT)('Cosmos DB emulator', () => {
   }, 120_000)
   tableConformance('CosmosTable', () => shared)
   storeConformance('Records on CosmosTable', () => new Records(shared))
+  siteDataConformance('CosmosTable', () => shared)
   routeTableConformance('TableRouteTable on CosmosTable', () => new TableRouteTable(shared))
   // Migrations scan the whole table: a fresh container per test.
   migrationsConformance('CosmosTable', async () => new CosmosTable(await cosmosContainer()))

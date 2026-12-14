@@ -5,7 +5,7 @@
  * - `SiteFiles`, the server's `FILES`: read-only, the version's own published files
  *   (`sites/<siteId>/<v>/` in R2), GET and HEAD only, 404 for a dotfile, anything under `_fling/`
  *   (the bundle among them) or outside the version. Fling's `file()` helper reads through it.
- * - `SiteData`, the server's `DATA`: the core's site-data handler (@fling/api data-route.ts) bound
+ * - `SiteData`, the server's `FLING_DATA`: the core's site-data handler (@fling/api data-route.ts) bound
  *   to the site its props name, which the isolate can't change; the helpers' `db` and `files` call
  *   it (`POST https://data.invalid/<op>`). It needs no network, so it works with
  *   `globalOutbound: null`.

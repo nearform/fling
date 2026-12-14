@@ -206,7 +206,7 @@ Values reach the function two ways, and the function's own environment wins:
 | `OIDC_DISPLAY_NAME` | no (derived: Google, Microsoft, Okta, Auth0, else "Single sign-on") | What the `OIDC_ISSUER` button says: "Sign in with …". |
 | `OIDC_SCOPES` | no (`openid email profile`) | Space- or comma-separated scopes for `OIDC_ISSUER`; must include `openid` and give an `email` claim. |
 | `OIDC_ASSUME_EMAIL_VERIFIED` | no (`false`) | `true` treats an ID token from `OIDC_ISSUER` *without* `email_verified` as verified. See [Sign-in](#sign-in-openid-connect). |
-| `LIVE` | no (on) | `false` turns review mode's live rooms off (who else is looking, their pointers, comments appearing without a refresh) and pages watching their site data (`siteRealtime`). They also need comments on and `LIVE_URL`. |
+| `LIVE` | no (on) | `false` turns review mode's live rooms off (who else is looking, their pointers, comments appearing without a refresh) and pages watching their site data (`siteRealtime`). They also need `LIVE_URL`; review mode's rooms need comments on too. |
 | `LIVE_URL` | set by the platform | Where review pages open the live room's WebSocket, a `wss://` URL. The module sets it to the WebSocket API's stage (`live_url` output; [live.tf](infra/live.tf)); on Cloudflare the deploy sets `wss://<app host>/api/live`. Advertised only as the `live` capability, never published itself. |
 | `MAIL_DRIVER` | no (none: no email) | Which mailer sends notification emails: `ses` (AWS) or `cloudflare` (Cloudflare), set by the platform from its mail settings, or `smtp` (any provider or relay that takes SMTP, on the platforms that run the Node host: `SMTP_*` below). `file` (local dev, `.fling-dev/mail/`) and `memory` (tests, the e2e) are refused in production. With it, the `notifications` and `email` capabilities are on. |
 | `MAIL_FROM` | with `MAIL_DRIVER` | The sender address, e.g. `fling@mail.example.test`, on a domain the provider may send from. In production its domain may not be the sites domain, nor a subdomain of it a site could hold: send from `mail.<sites domain>` or another domain. Never published. |
@@ -780,7 +780,7 @@ ask for more.
   first applying `servers.enabled` and the next deploy, which publishes its code, it arrives as
   `300` with `x-fling-status`. Deploy after turning servers on.
 - A site secret can't have one of Fling's reserved names (`AWS_*`, `LAMBDA_*`, `FLING_*`,
-  `_X_AMZN*`, `PORT`, `HOST`, `PATH`, `TZ`, `LANG`, `_HANDLER`, `FILES`, `DATA`), on any platform:
+  `_X_AMZN*`, `PORT`, `HOST`, `PATH`, `TZ`, `LANG`, `_HANDLER`, `FILES`), on any platform:
   setting one, or declaring one in `fling.json`, is refused with 400 `invalid_secret_name`.
 
 ## Route table size and format

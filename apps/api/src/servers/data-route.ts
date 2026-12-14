@@ -8,7 +8,7 @@
  *   `Authorization: Bearer <FLING_DATA_TOKEN>`: the site's id and an HMAC of it under SITE_DATA_KEY
  *   (`siteDataToken`), given to the server as its environment with `FLING_DATA_URL` (AWS with egress
  *   open, the Node runtimes);
- * - Cloudflare's `SiteData` entrypoint, handed to the server's isolate as `env.DATA` with the site
+ * - Cloudflare's `SiteData` entrypoint, handed to the server's isolate as `env.FLING_DATA` with the site
  *   in its props, which the isolate can't forge: no token.
  *
  * The protocol: `POST <base>/<op>` with the arguments as a JSON object; the answer is

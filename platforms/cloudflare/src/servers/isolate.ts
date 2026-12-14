@@ -143,7 +143,7 @@ export default {
 
 /**
  * Fling's helpers in the isolate: the version's declared secret names are written in, and the
- * site data client, whose transport is `env.DATA` (the SiteData entrypoint, bound to the site).
+ * site data client, whose transport is `env.FLING_DATA` (the SiteData entrypoint, bound to the site).
  */
 export const helperModule = (secretNames: readonly string[]) => `
 import { env } from 'cloudflare:workers'
@@ -151,7 +151,7 @@ import { env } from 'cloudflare:workers'
 ${DATA_CLIENT}
 
 export const { db, files } = dataClient(() => {
-  const data = env.DATA
+  const data = env.FLING_DATA
   if (!data) return null
   return (op, init) =>
     data.fetch('https://data.invalid/' + encodeURIComponent(op) + (init.query ?? ''), {

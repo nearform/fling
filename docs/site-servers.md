@@ -91,7 +91,7 @@ Write the server in either style; both are first-class:
 | Secrets as `process.env.NAME`, `env.NAME` or `secret('NAME')` | Calling other hosts when the instance's `serversEgress` is false |
 | Timers and I/O inside a request | On Cloudflare, timers or I/O at the module's top level, while it loads: the start fails. Start them in the first request instead |
 | Time from `Date.now()` across I/O | On Cloudflare, `Date.now()` stands still during a request except across I/O, so a busy loop timed by it never ends (and is stopped at the CPU limit, 502 `server_cpu_limit`) |
-| | A secret named `AWS_*`, `LAMBDA_*`, `FLING_*`, `_X_AMZN*`, `PORT`, `HOST`, `PATH`, `TZ`, `LANG`, `_HANDLER`, `FILES` or `DATA` (Fling's and the platforms'): refused with 400 `invalid_secret_name` everywhere |
+| | A secret named `AWS_*`, `LAMBDA_*`, `FLING_*`, `_X_AMZN*`, `PORT`, `HOST`, `PATH`, `TZ`, `LANG`, `_HANDLER` or `FILES` (Fling's and the platforms'): refused with 400 `invalid_secret_name` everywhere |
 
 Limits, per site. Admins can raise them for one site; authors can't.
 
@@ -407,8 +407,8 @@ curl -s https://<your Fling>/.well-known/fling | jq '.capabilities | {siteData, 
 - `siteData` and `siteFiles`: on wherever site servers are and the platform gives them a way to
   reach Fling. On Cloudflare that is always. On AWS it needs `SERVERS_EGRESS=open`: with egress
   `none` the servers' network reaches nothing, Fling included, so both are off.
-- `siteRealtime`: on with site data where the instance has live rooms, which today means comments
-  are on, `LIVE` isn't off and the platform gives a live socket URL.
+- `siteRealtime`: on with site data where the instance has live rooms: `LIVE` isn't off and the
+  platform gives a live socket URL. Comments can be on or off.
 
 Where they're off, `db` and `files` throw a `FlingDataError` (503 `site_data_unavailable`), and a
 watch answers 403 `realtime_off`. A server can catch it and carry on without.
@@ -554,7 +554,9 @@ And for everyone: a document is at most 64 KB, a batch 25 items, a scan without 
 documents, and a server makes at most 50 data calls per request it handles, on average over a
 second (429 `too_many_calls`). A write past a quota fails with 413 `quota_exceeded`; reads and
 deletes never do. Each data call is a line in `fling logs` (`DATA`, the collection or `files`, and
-the operation, never the document) on Cloudflare and in `fling dev`.
+the operation, never the document) on Cloudflare and in `fling dev`. On AWS the log is the
+function's own, so it has only what the server writes: a failed call throws a `FlingDataError`
+whose `code` says why, for the server to log.
 
 ### In fling dev
 

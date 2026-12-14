@@ -94,12 +94,12 @@ describe('GET /.well-known/fling', () => {
     expect(pathsPerSiteOf(InstanceMetadataSchema.parse(older))).toBe(MAX_PATHS_PER_SITE)
   })
 
-  it('advertises live rooms only with LIVE_URL, comments on and LIVE not off', async () => {
+  it('has live rooms only with LIVE_URL and LIVE not off, and review rooms only with comments', async () => {
     const live = (env: Record<string, string>) => loadBaseConfig({ ...PROD, ...env }).live
     expect(live({})).toBe(false)
     expect(live({ LIVE_URL: 'wss://live.example.test/live' })).toBe(true)
     expect(live({ LIVE_URL: 'wss://live.example.test/live', LIVE: 'off' })).toBe(false)
-    expect(live({ LIVE_URL: 'wss://live.example.test/live', COMMENTS: 'false' })).toBe(false)
+    expect(live({ LIVE_URL: 'wss://live.example.test/live', COMMENTS: 'false' })).toBe(true)
     expect(() => live({ LIVE_URL: 'ws://live.example.test/live' })).toThrow(/wss/)
     expect(() => live({ LIVE_URL: 'https://live.example.test/live' })).toThrow()
     const env = setup({ live: true, liveUrl: 'wss://live.example.test/live' })

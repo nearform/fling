@@ -42,6 +42,9 @@ It sits behind a TLS front that only terminates TLS:
 | Mailer | an SMTP provider (DigitalOcean sends no mail) | the operator's SMTP relay | `SmtpMailer` (`platforms/node/src/mail/smtp.ts`) | `MAIL_DRIVER=smtp` |
 | Site servers | off | off | — | The Node host's child processes isolate nothing; §7 |
 | Server logs | — | — | — | With site servers |
+| Site data | — | — | — | Off with site servers. The Postgres Table passes `siteDataConformance` |
+| Site files | Spaces (ready) | MinIO, or any S3-compatible store (ready) | `S3Blobs` (`presignSizedPut`, `list`) | Off with site data. The module gives the Spaces bucket a CORS rule for `https://*.<sites domain>`; Compose sets MinIO's `MINIO_API_CORS_ALLOW_ORIGIN`; another store needs the same rule |
+| Realtime (watches) | — | — | the Node host's hub (`ping`) | Off with site data. Each process counts its own watchers, so the cap is per replica |
 | Ticks | the Node host's in-process timers | the same | `platforms/node/src/main.ts` | App Platform's scheduled jobs run at most every 15 minutes. Every tick is safe to repeat, so every replica runs them; `POST /ticks/*` with `TICK_SECRET` takes an outside scheduler too |
 | Migrations | on start, then `POST /ticks/migrate` from the deploy workflow until done | on start; the Helm chart's post-upgrade hook Job calls `POST /ticks/migrate` | `runMigrationJob` (`@fling/api/runtime`) | Schema migrations run under a Postgres lock, so replicas starting together apply each once |
 | Secrets | App Platform's encrypted environment variables (`SECRET`) | a `.env` file (Compose) or a Kubernetes Secret | `secretsFromEnv` | On DigitalOcean the Terraform state holds them (§8) |
@@ -103,6 +106,7 @@ or SIGINT).
 - Every capability can be on except `servers` (and so `serversEgress`): `SERVERS` stays off.
   Running untrusted site servers needs a sandboxed runtime (gVisor, Firecracker), which App
   Platform does not offer and the self-host files do not set up.
+- `siteData`, `siteFiles` and `siteRealtime` are off with `servers`.
 - `email` and `notifications` by email need an SMTP provider (`MAIL_DRIVER=smtp`).
 - `live` is on wherever `LIVE_URL` is set: Compose, the chart and the module set it to
   `wss://<app host>/api/live`.

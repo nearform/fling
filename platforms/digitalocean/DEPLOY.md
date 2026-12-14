@@ -155,7 +155,9 @@ notifications and outside invitations (`INVITES=on`) work.
 
 **Site servers are off.** `SERVERS` must stay `off` (the module refuses anything else): site
 servers run untrusted code and need a sandboxed runtime, which App Platform does not offer. The
-`servers` capability is then off, and clients hide the feature.
+`servers` capability is then off, and clients hide the feature. So are site data and site files
+(`siteData`, `siteFiles`, `siteRealtime`), which need servers; the module already gives the Spaces
+bucket the CORS rule their links use.
 
 ## One-time setup
 

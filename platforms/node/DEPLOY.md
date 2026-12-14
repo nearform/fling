@@ -209,7 +209,8 @@ ingress:
 Off. The Node host runs site servers as Node child processes, which isolate nothing from the host,
 its secrets or each other, so keep `SERVERS` unset (the `servers` capability is off and clients
 hide the feature). They need a sandboxed runtime (gVisor, Firecracker) that this platform does not
-yet provide.
+yet provide. Site data and site files need servers, so `siteData`, `siteFiles` and `siteRealtime`
+are off too, and `SITE_DATA_KEY` is not needed.
 
 ## Deleted sites
 

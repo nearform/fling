@@ -324,6 +324,9 @@ and wait until its panel says the rewrite has finished: those releases read only
 
 - **Site servers** (`SERVERS`): the service refuses to start with them on, and the `servers`
   capability is off.
+- **Site data and site files**, which need site servers: `siteData`, `siteFiles` and
+  `siteRealtime` are off. The bucket already answers CORS for the links site files use
+  (`storage.tf`).
 - **Live rooms across instances**: they need one instance (above).
 
 ## Costs

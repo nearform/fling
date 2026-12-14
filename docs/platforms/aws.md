@@ -27,6 +27,9 @@ CloudFront. Everything is serverless and in one region, except CloudFront and it
 | Mailer | SES v2 `SendEmail` | `platforms/aws/src/mail/ses.ts` | One send per recipient. The SES identity is brought by the operator, and the IAM grant is limited to the `from` address |
 | Site servers | Lambda Web Functions, one per site, a revision per version | `platforms/aws/src/servers/` | `live` endpoint reached by CloudFront through OAC; `probe` for the API role; `goLive` moves revision weights. Egress `none` uses a VPC network connector. 120 s wall-time cap |
 | Server logs | CloudWatch Logs (`FilterLogEvents`) | `platforms/aws/src/servers/server-logs.ts` | Read-only; the function writes its own log |
+| Site data | DynamoDB, the instance's table (`sd#`, `sx#`, `su#` items) | the core's `SiteData` (`apps/api/src/servers/site-data/`) over `DynamoTable` | Servers reach it over HTTPS at `/api/_site-data/<op>` on the app origin with `FLING_DATA_TOKEN`, an HMAC of the site's id under `SITE_DATA_KEY` (SSM `site-data-key`). So only with egress `open`: with `none` the VPC has no route out and `siteData` is off. A call waits for its change pings, since Lambda freezes once it answers. Data calls are not in the server's log (CloudWatch takes only what the function prints) |
+| Site files | S3, the `sites` bucket under `site-data/<siteId>/` | `S3Blobs` (`presignSizedPut`, `list`) | An upload link signs Content-Length and Content-Type. With servers and egress `open`, `storage.tf` gives the bucket a CORS rule for `https://*.<hostname>` (PUT, GET, HEAD); CloudFront forwards no `Origin`, so pages it serves are unchanged. Off with egress `none` |
+| Realtime (watches) | the API Gateway WebSocket API | `platforms/aws/src/live.ts` (`ping`) | Watchers are records apart from peers (`SITE#<id>/WATCH#<connectionId>`). `$connect` refuses one past `SITE_WATCHERS` with 429, counting the stored records, so racing connects may pass it by a few. Pings are not coalesced. On with site data and live rooms |
 | Ticks | EventBridge Scheduler invoking the Lambda | `platforms/aws/src/lambda.ts` | `{"fling":"notify"}` every minute (with mail); `{"fling":"maintain"}` every 15 minutes, up to 4 minutes of the function's timeout (300 s by default) |
 | Migrations | Lambda invoke `{"fling":"migrate"}` | `platforms/aws/src/lambda.ts` | Looped by the deploy until done |
 | Secrets | SSM Parameter Store SecureStrings under `SSM_PREFIX` | `platforms/aws/src/secrets.ts` | Read at cold start. Generated secrets are written write-only, never into state. The site HMAC key is copied into the KVS as `cfg:site-hmac` |
@@ -119,6 +122,8 @@ the code, and the app owns KVS keys and table items.
 - Every capability can be on.
 - `servers` needs `servers.enabled` in the module.
 - `serversEgress` is on unless the module's egress is `none`.
+- `siteData` and `siteFiles` need servers with egress `open` (`SITE_DATA_KEY` comes from SSM);
+  `siteRealtime` needs them and `live`.
 - `email`, `invites` and the email channel of notifications need `var.mail`.
 
 ## 8. Gaps and open questions

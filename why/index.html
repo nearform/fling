@@ -426,6 +426,29 @@ h3 { font-size: var(--step-1); letter-spacing: -0.01em; }
 .tree .never { color: var(--red); background: color-mix(in oklch, var(--red) 14%, transparent); }
 .servers .deploy-links { margin-block-start: 0.2rem; }
 
+/* ---------- 9c · site data ---------- */
+.sdata { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); align-items: center; }
+.sdata .term pre { min-block-size: 12.5rem; padding-block: 0.9rem 1rem; font-size: clamp(0.7rem, 0.64rem + 0.3vw, 0.85rem); line-height: 1.55; white-space: pre; overflow-x: auto; }
+.sdata .deploy-links { margin-block-start: 0.2rem; }
+.board-head { display: flex; justify-content: space-between; align-items: baseline; gap: 0.8rem; }
+.board-head .live { font-size: 0.75rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--green); }
+.board-head .live::before { content: ''; display: inline-block; inline-size: 0.5rem; block-size: 0.5rem; margin-inline-end: 0.35rem; border-radius: 50%; background: currentColor; }
+.posts { list-style: none; margin: 0.6rem 0 0; padding: 0; display: grid; gap: 0.35rem; }
+.posts li { display: grid; grid-template-columns: 2.4rem 1fr auto; align-items: center; gap: 0.7rem; padding: 0.35rem 0.6rem 0.35rem 0.35rem; border-radius: 10px; background: var(--bg-2); font-size: 0.85rem; }
+.posts .thumb { inline-size: 2.4rem; block-size: 2.4rem; border-radius: 8px; }
+.posts .who { color: var(--muted); font-size: 0.75rem; }
+.ping { margin-block-start: 0.6rem; min-block-size: 1.4rem; font-size: 0.75rem; color: var(--muted); }
+.ping .mono { color: var(--ink); }
+.meters { display: grid; gap: 0.4rem; margin-block-start: 0.8rem; font-size: 0.75rem; color: var(--muted); }
+.meter { display: grid; grid-template-columns: 3.2rem 1fr auto; align-items: center; gap: 0.6rem; }
+.meter b { display: block; block-size: 0.4rem; border-radius: 999px; background: color-mix(in oklch, var(--ink) 8%, transparent); overflow: hidden; }
+.meter b i { display: block; block-size: 100%; inline-size: var(--w, 0%); background: var(--green); border-radius: inherit; }
+@media (prefers-reduced-motion: no-preference) {
+  .posts li.new { animation: post-in 450ms var(--ease-out); }
+  .meter b i { transition: inline-size 500ms var(--ease-out); }
+}
+@keyframes post-in { from { opacity: 0; translate: 0 -0.4rem; } }
+
 /* ---------- 10 · team sites ---------- */
 .team { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); align-items: center; }
 .team .term pre { min-block-size: 0; padding-block: 0.9rem 1rem; font-size: clamp(0.7rem, 0.64rem + 0.3vw, 0.85rem); line-height: 1.55; white-space: pre; overflow-x: auto; }
@@ -831,6 +854,41 @@ h3 { font-size: var(--step-1); letter-spacing: -0.01em; }
             <li><span class="mono">fling.json, package.json</span><span class="tag stay">stays behind</span></li>
             <li><span class="mono">.env</span><span class="tag never">never published</span></li>
           </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 9c · site data -->
+  <section class="slide" id="site-data" data-label="Site data">
+    <div class="inner sdata">
+      <div style="display:grid; gap: var(--gap)">
+        <p class="eyebrow reveal">Site data</p>
+        <h2 class="reveal">Needs to remember things? <span class="rainbow-text">The server already can.</span></h2>
+        <p class="lead reveal">A poll, a sign-up list, a photo board. The server keeps documents with <span class="mono">db</span> and uploads with <span class="mono">files</span>: no database to set up, no schema to write, no keys to manage.</p>
+        <ul class="facts reveal">
+          <li>Any JSON, shaped in your own code. List by a field once it's declared in <span class="mono">fling.json</span>.</li>
+          <li>Uploads go straight to storage on a link the server signs: one file, its exact size and type, for minutes.</li>
+          <li>Pages hear changes as they happen, so everyone sees the same board.</li>
+          <li>It belongs to the site: deploys and rollbacks leave it. Owners see it in the Data tab, <span class="mono">fling data</span> or their assistant.</li>
+        </ul>
+        <div class="deploy-links reveal">
+          <a class="btn ghost" href="https://github.com/nearform/fling/blob/main/docs/site-servers.md#site-data-and-site-files">How it works <span aria-hidden="true">→</span></a>
+        </div>
+      </div>
+      <div style="display:grid; gap: var(--gap)">
+        <div class="term reveal">
+          <div class="term-bar"><i></i><i></i><i></i><span>server.ts</span></div>
+          <pre id="sd-code" aria-live="polite"></pre>
+        </div>
+        <div class="card reveal">
+          <div class="board-head"><h3>photo-board</h3><span class="live" id="sd-live" hidden>watching</span></div>
+          <ul class="posts" id="sd-posts"></ul>
+          <p class="ping" id="sd-ping"></p>
+          <div class="meters">
+            <div class="meter"><span>Data</span><b><i id="sd-m-data"></i></b><span id="sd-t-data">0 B of 100 MB</span></div>
+            <div class="meter"><span>Files</span><b><i id="sd-m-files"></i></b><span id="sd-t-files">0 B of 1 GB</span></div>
+          </div>
         </div>
       </div>
     </div>
@@ -1468,6 +1526,58 @@ h3 { font-size: var(--step-1); letter-spacing: -0.01em; }
       if (kind === 't' && !reduce) {
         for (var j = 1; j <= val.length; j++) { span.textContent = val.slice(0, j); await sleep(22); }
       } else { span.textContent = val; await sleep(120); }
+    }
+  };
+
+  /* ---- 9c · site data: the server's code, then posts arriving on a watched board ---- */
+  starters['site-data'] = async function () {
+    var out = $('#sd-code'), list = $('#sd-posts'), ping = $('#sd-ping');
+    var code = [
+      ['c', "import { db, files, viewer } from '@nearform/fling/server'\n"],
+      ['t', "const posts = db.collection('posts')\n\n"],
+      ['t', "const me = viewer(c.req.raw), id = await db.id()\n"],
+      ['t', "await posts.put(id, { title, by: me.id, state: 'live' })\n"],
+      ['t', "await files.uploadUrl(`photos/${id}`, { size, type })\n\n"],
+      ['t', "posts.list({ where: { state: 'live' }, order: 'desc' })\n"],
+      ['t', "posts.watch({ where: { state: 'live' } })"]
+    ];
+    for (var i = 0; i < code.length; i++) {
+      var span = document.createElement('span');
+      span.className = code[i][0] === 'c' ? 'c' : '';
+      out.appendChild(span);
+      var val = code[i][1];
+      if (code[i][0] === 't' && !reduce) {
+        for (var j = 1; j <= val.length; j++) { span.textContent = val.slice(0, j); await sleep(14); }
+      } else { span.textContent = val; await sleep(120); }
+    }
+    $('#sd-live').hidden = false;
+    var posts = [
+      { t: 'Team lunch', who: 'ada', bg: 'oklch(70% 0.14 60)', kb: 412 },
+      { t: 'New office plants', who: 'grace', bg: 'oklch(65% 0.15 150)', kb: 655 },
+      { t: 'Whiteboard, day 3', who: 'linus', bg: 'oklch(62% 0.15 255)', kb: 980 },
+      { t: 'Launch cake', who: 'ada', bg: 'oklch(66% 0.17 330)', kb: 1240 }
+    ];
+    var bytes = 0, fileBytes = 0;
+    for (var k = 0; k < posts.length; k++) {
+      await sleep(k === 0 ? 500 : 1400);
+      var p = posts[k];
+      ping.innerHTML = '';
+      var m = document.createElement('span'); m.className = 'mono';
+      m.textContent = "{ collection: 'posts', op: 'create' }";
+      ping.append('heard ', m, ' → fetching the list');
+      await sleep(450);
+      var li = document.createElement('li'); li.className = 'new';
+      var th = document.createElement('span'); th.className = 'thumb'; th.style.background = p.bg;
+      var tt = document.createElement('span'); tt.textContent = p.t;
+      var who = document.createElement('span'); who.className = 'who'; who.textContent = p.who;
+      li.append(th, tt, who);
+      list.prepend(li);
+      while (list.children.length > 3) list.lastChild.remove();
+      bytes += 130; fileBytes += p.kb;
+      $('#sd-m-data').style.setProperty('--w', Math.max(2, bytes / 1000) + '%');
+      $('#sd-m-files').style.setProperty('--w', Math.max(2, fileBytes / 100) + '%');
+      $('#sd-t-data').textContent = bytes + ' B of 100 MB';
+      $('#sd-t-files').textContent = (fileBytes / 1000).toFixed(1) + ' MB of 1 GB';
     }
   };
 

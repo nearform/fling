@@ -5,20 +5,22 @@ order: 35
 summary: The documents and files a site's server keeps, and how its owners see, export and clear them.
 requires: [siteData]
 sources: [apps/api/src/servers/data-api.ts, apps/api/src/policy.ts, apps/api/src/sites.ts, apps/cli/src/commands/data.ts, apps/cli/src/site-data.ts, apps/web/src/components/site/SiteData.tsx, apps/web/src/components/site/SiteDataBrowser.tsx, apps/web/src/lib/site-data.ts, packages/shared/src/site-data.ts, packages/shared/src/site-data-archive.ts, packages/shared/src/mcp/handlers.ts]
-verified: 47633952f0d7
+verified: e205059
 ---
 
 A site's server can keep **documents** in collections (its `db` helper) and **files** such as
 uploaded photos (its `files` helper). They belong to the site, not a version: they stay when you
-publish or roll back, and go when the site is deleted. A site's owners, and {{instance:name}}'s
-admins, can look at what the server has stored, export it, and delete it. Publishers who aren't
-owners publish code that uses the data, but don't read it.
+publish or roll back, and go when the site is deleted for good. A site's owners, and
+{{instance:name}}'s admins, can look at what the server has stored, export it, and delete it. An
+admin deletes or imports only in the web app: from the command line or an assistant, they can
+only look and export. Publishers who aren't owners publish code that uses the data, but don't
+read it.
 
 ## In your assistant
 
 - "How much data does my-app's server have?"
 - "Show me the posts in my-app whose state is pending."
-- "Export my-app's data."
+- "Which files has my-app's server stored?"
 
 The assistant reads and changes it with `fling_data`, in Claude Code, Claude Desktop and over the
 connector.
@@ -35,6 +37,15 @@ fling data my-app import my-app.zip            # write an export back, keeping i
 fling data my-app clear --yes                  # delete every document and file
 ```
 
+`fling dev` keeps a server's data in the folder's `.fling/` (see
+[Try it and publish it](/guide/servers/develop-and-publish#try-it-on-your-computer)). To try a
+server on a copy of a site's data, export it and import it there, while `fling dev` isn't running:
+
+```sh
+fling data import my-app.zip --to-dev ./my-app    # into fling dev's data in that folder
+fling data export --from-dev ./my-app             # fling dev's data, as an export
+```
+
 ## In the web app
 
 Open the site from **Sites** and choose its **Data** tab, between **Server** and **Settings**. Only
@@ -49,8 +60,8 @@ the site's owners and admins see it. It has three sections:
     and **open file** beside a value that is one of the site's files. **JSON** shows the document
     as it is stored. **Export collection** downloads the collection's documents, one JSON line
     each.
-  - **Files** lists the files by key, with **Download** and **Delete** on each. Type the start of
-    a key to narrow the list.
+  - **Files** lists the files by key, with **Download** on each, and **Delete** for those who
+    may change the data. Type the start of a key to narrow the list.
 - **Export and import**:
   - **Export everything** downloads one zip, the same as `fling data export`. If this page can't
     download a file from where the files are stored, the zip leaves the files out and says so: use
@@ -61,7 +72,8 @@ the site's owners and admins see it. It has three sections:
   - **Clear all data and files…** deletes everything once you type the site's name.
 
 Nothing in the web app edits a document: the site's server decides what its documents look like.
-**Delete** on a document or file asks first, and pages watching the collection hear the change.
+**Delete** on a document or file asks first.<!-- requires: siteRealtime --> Pages watching the
+collection hear a document deleted.<!-- /requires -->
 
 ## When it goes wrong
 
@@ -69,8 +81,8 @@ Nothing in the web app edits a document: the site's server decides what its docu
   owners. Publishers don't see a site's data.
 - **"The site is archived: its data is read-only"**: you can look and export, but not delete or
   import, until the site is unarchived.
-- **A list by an index answers `index_building`**: the index was added by the last publish and is
-  still being built. Try again in a few minutes.
+- **A list by an index answers `index_building`**: the index was added by a recent publish or rollback
+  and is still being built. Try again in a few minutes.
 
 ## Good to know
 

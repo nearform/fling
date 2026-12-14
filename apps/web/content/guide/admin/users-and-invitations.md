@@ -29,6 +29,10 @@ an admin gives you more than the Admin pages:
 <!-- requires: metrics -->
 - You can see any site's [metrics](/guide/publish/metrics), as its owners do.
 <!-- /requires -->
+<!-- requires: siteData -->
+- You can read and export any site's [data and files](/guide/servers/data), as its owners do.
+  Each look is recorded.
+<!-- /requires -->
 - From the web app, you can change any site as its owner would: who can open it, its settings, its
   owners and publishers, its share link; roll it back, archive it, delete it, and delete any
   comment.

@@ -92,7 +92,8 @@ The result adds a line about the server: where it answers, who can call it, whet
 the internet and which secrets it uses.<!-- requires: siteData --> When the server uses `db` or
 `files`, it also says how much the site keeps and which indexes are still being built (to a
 publisher who isn't an owner, only that the owners can see it). When `fling.json` adds or drops an
-index, it says which.<!-- /requires -->
+index, it says which. Deploying the live files again with other indexes in `fling.json` changes
+only the indexes: the result says `Unchanged`, and which indexes changed.<!-- /requires -->
 
 1. The CLI bundles the server with its dependencies. `fling.json`, `package.json`, the lockfile,
    the entry and `server/` stay behind.

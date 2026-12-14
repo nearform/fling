@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Photo board</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Photo board</h1>
+      <p id="who" class="muted"></p>
+    </header>
+    <form id="post">
+      <input id="photo" type="file" accept="image/png,image/jpeg,image/webp,image/gif" required>
+      <input id="caption" type="text" maxlength="280" placeholder="Caption" required>
+      <button type="submit">Post</button>
+      <p id="status" class="muted" role="status"></p>
+    </form>
+    <ul id="board"></ul>
+    <button id="more" type="button" hidden>Older posts</button>
+  </main>
+  <script src="app.js" type="module"></script>
+</body>
+</html>

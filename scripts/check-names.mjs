@@ -43,6 +43,8 @@ const ALLOWED = {
   'examples/site-servers/llm-proxy/server.ts': [PACKAGE],
   'examples/site-servers/private-data/package.json': [PACKAGE],
   'examples/site-servers/private-data/server.ts': [PACKAGE],
+  'examples/site-servers/photo-board/package.json': [PACKAGE],
+  'examples/site-servers/photo-board/server.ts': [PACKAGE],
 }
 
 /** Matches that are neither name, by file and line pattern. */

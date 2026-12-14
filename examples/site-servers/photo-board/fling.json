@@ -1,0 +1,5 @@
+{
+  "server": "server.ts",
+  "health": "/api/health",
+  "indexes": { "posts": ["state"] }
+}

@@ -6,10 +6,9 @@
  */
 import { loadBaseConfig } from '@fling/api/config'
 import { buildDeps } from '@fling/api/deps'
-import { signTicket } from '@fling/api/live'
+import { signTicket, signWatchTicket } from '@fling/api/live'
 import type { Deps } from '@fling/api/types'
-import { type LiveHubClient, liveHubConformance } from '@fling/conformance'
-import type { LiveServerMessage } from '@fling/shared'
+import { type Heard, type LiveHubClient, liveHubConformance } from '@fling/conformance'
 import { describe, expect, it } from 'vitest'
 import { handleLiveEvents, LIVE_EVENTS_PATH, WebPubSubLiveHub } from '../src/live.ts'
 
@@ -29,7 +28,7 @@ function world() {
     { ...base, secrets: { sessionSecret: SECRET, siteHmacKey: 'h'.repeat(40) } },
     { fsRoot: '/tmp/fling-live-test' }
   )
-  const inbox = new Map<string, LiveServerMessage[]>()
+  const inbox = new Map<string, Heard[]>()
   const groups = new Map<string, Set<string>>()
   const gone = new Set<string>()
   const open = new Set<string>()
@@ -177,6 +176,23 @@ liveHubConformance('WebPubSubLiveHub', () => {
       return client
     },
     publish: (siteId, message) => w.hub.publish(siteId, message),
+    ping: (siteId, rooms, change) => w.hub.ping(siteId, rooms, change),
+    async watch(watch) {
+      const id = `watch-${n++}`
+      const res = await w.connect(id, signWatchTicket(SECRET, watch, new Date(Date.now() + 60_000)))
+      if (res.status !== 200) throw new Error(`connect refused: ${res.status}`)
+      return {
+        get got() {
+          return w.inbox.get(id) ?? []
+        },
+        send: async message => {
+          if (w.open.has(id)) await w.say(id, message)
+        },
+        close: async () => {
+          if (w.open.has(id)) await w.leave(id)
+        },
+      }
+    },
     async drop(client) {
       const id = (client as LiveHubClient & { id: string }).id
       w.gone.add(id)

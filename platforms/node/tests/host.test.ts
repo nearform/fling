@@ -12,14 +12,19 @@ import { PGlite } from '@electric-sql/pglite'
 import { FsBlobs } from '@fling/api/blobs/fs'
 import { type Config, loadBaseConfig } from '@fling/api/config'
 import { buildDeps } from '@fling/api/deps'
-import { type Admission, signTicket } from '@fling/api/live'
+import { type Admission, signTicket, signWatchTicket, type WatchAdmission } from '@fling/api/live'
 import { type LiveFanout, MemoryLiveHub } from '@fling/api/live-memory'
 import { TableRouteTable } from '@fling/api/route-table/table'
 import { purgeExpiredExtra } from '@fling/api/runtime'
 import type { SiteServers } from '@fling/api/servers/types'
 import { Records } from '@fling/api/store/records'
-import { type LiveHubClient, liveHubConformance, routeTableConformance } from '@fling/conformance'
-import type { LiveServerMessage } from '@fling/shared'
+import {
+  type Heard,
+  type LiveHubClient,
+  liveHubConformance,
+  routeTableConformance,
+} from '@fling/conformance'
+import type { LiveServerMessage, SiteDataChange } from '@fling/shared'
 import { shareKvsKey, siteKvsKey } from '@fling/shared/route-keys'
 import { SITE_COOKIE_NAME, signSiteCookie } from '@fling/shared/site-cookie'
 import pg from 'pg'
@@ -339,17 +344,25 @@ describe('CachedRouteTable', () => {
   })
 })
 
-/** A live socket to a listening host, as a browser opens it. */
-async function socketTo(port: number, admission: Admission): Promise<LiveHubClient> {
-  const ticket = signTicket(SECRET, admission, new Date(Date.now() + 60_000))
+/** A live socket to a listening host, as a browser opens it, with a review or a watch ticket. */
+async function socketTo(
+  port: number,
+  admission: Admission | WatchAdmission
+): Promise<LiveHubClient> {
+  const expires = new Date(Date.now() + 60_000)
+  const ticket =
+    'room' in admission
+      ? signWatchTicket(SECRET, admission, expires)
+      : signTicket(SECRET, admission, expires)
   const ws = new WebSocket(`ws://127.0.0.1:${port}/api/live?ticket=${encodeURIComponent(ticket)}`, {
     headers: { host: 'app.example.test' },
   })
-  const got: LiveServerMessage[] = []
+  const got: Heard[] = []
   ws.on('message', data => void got.push(JSON.parse(String(data))))
   await new Promise<void>((resolve, reject) => {
     ws.once('open', () => resolve())
     ws.once('error', reject)
+    ws.once('unexpected-response', (_req, res) => reject(new Error(`refused: ${res.statusCode}`)))
   })
   return {
     got,
@@ -360,7 +373,10 @@ async function socketTo(port: number, admission: Admission): Promise<LiveHubClie
   }
 }
 
-/** Hosts listening on free ports; connections alternate between them; publish goes to the first. */
+/**
+ * Hosts listening on free ports; connections alternate between them; publish and ping go to the
+ * first, and watchers to the last, so pings cross the fan-out.
+ */
 async function liveHosts(fanouts: (LiveFanout | undefined)[], db?: PGlite) {
   const hosts = await Promise.all(
     fanouts.map(async fanout => {
@@ -377,6 +393,10 @@ async function liveHosts(fanouts: (LiveFanout | undefined)[], db?: PGlite) {
       (hosts[0] as { live: MemoryLiveHub }).live.publish(siteId, message),
     connect: (admission: Admission) =>
       socketTo((hosts[n++ % hosts.length] as { port: number }).port, admission),
+    ping: (siteId: string, rooms: readonly string[], change: SiteDataChange) =>
+      (hosts[0] as { live: MemoryLiveHub }).live.ping(siteId, rooms, change),
+    watch: (watch: WatchAdmission) =>
+      socketTo((hosts[hosts.length - 1] as { port: number }).port, watch),
   }
 }
 

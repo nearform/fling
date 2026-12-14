@@ -4,9 +4,8 @@
  * live hub conformance suite's; the ticket check is the Worker's own.
  */
 import { join } from 'node:path'
-import { type Admission, signTicket } from '@fling/api/live'
-import { type LiveHubClient, liveHubConformance } from '@fling/conformance'
-import type { LiveServerMessage } from '@fling/shared'
+import { type Admission, signTicket, signWatchTicket } from '@fling/api/live'
+import { type Heard, type LiveHubClient, liveHubConformance } from '@fling/conformance'
 import { Miniflare } from 'miniflare'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { bundle, COMPATIBILITY } from './miniflare.ts'
@@ -41,7 +40,7 @@ async function connect(ticket: string): Promise<LiveHubClient> {
   const ws = res.webSocket
   if (!ws) throw new Error(`no socket: ${res.status}`)
   ws.accept()
-  const got: LiveServerMessage[] = []
+  const got: Heard[] = []
   ws.addEventListener('message', e => void got.push(JSON.parse(String(e.data))))
   let closed = false
   return {
@@ -78,5 +77,13 @@ liveHubConformance('DurableObjectLiveHub', () => ({
     })
     if (!res.ok) throw new Error(`publish answered ${res.status}`)
   },
+  async ping(siteId, rooms, change) {
+    const res = await mf.dispatchFetch(`https://app.example.test/ping/${siteId}`, {
+      method: 'POST',
+      body: JSON.stringify({ rooms, change }),
+    })
+    if (!res.ok) throw new Error(`ping answered ${res.status}`)
+  },
   connect: a => connect(ticketFor(a)),
+  watch: w => connect(signWatchTicket(SECRET, w, new Date(Date.now() + 60_000))),
 }))

@@ -714,6 +714,21 @@ export interface LiveConnectionRecord {
   expiresAt: string
 }
 
+/**
+ * A socket watching a named room of a site's data (site data's change pings, live.ts), kept for
+ * hubs whose connections outlive any one process, as `LiveConnectionRecord` is. A watcher is no
+ * peer of the review room: it is kept apart, and only pings reach it.
+ */
+export interface WatchConnectionRecord {
+  siteId: string
+  /** the hub's id for the connection */
+  connectionId: string
+  /** the named room, `sd:<siteId>:…` */
+  room: string
+  connectedAt: string
+  expiresAt: string
+}
+
 /** An OAuth client registered through DCR (RFC 7591). CIMD clients are fetched, not stored. */
 export interface OAuthClientRecord {
   clientId: string
@@ -1248,6 +1263,14 @@ export interface Store extends NotificationStore {
   listLiveConnections(siteId: string): Promise<LiveConnectionRecord[]>
   /** Forget a connection; returns it, or null when it was unknown. */
   deleteLiveConnection(connectionId: string): Promise<LiveConnectionRecord | null>
+  /** Store a watcher of a named room (replacing one with its id). */
+  putWatchConnection(connection: WatchConnectionRecord): Promise<void>
+  /** A watcher by its connection id. */
+  getWatchConnection(connectionId: string): Promise<WatchConnectionRecord | null>
+  /** The site's watchers, every room's, in connection-id byte order. */
+  listWatchConnections(siteId: string): Promise<WatchConnectionRecord[]>
+  /** Forget a watcher; returns it, or null when it was unknown. */
+  deleteWatchConnection(connectionId: string): Promise<WatchConnectionRecord | null>
 
   // --- OAuth (remote MCP connector) ---
   putOAuthClient(client: OAuthClientRecord): Promise<void>

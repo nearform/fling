@@ -12,6 +12,12 @@
  * - `$disconnect`: forgotten, and the room hears `leave`.
  * A connection API Gateway reports gone (410) is forgotten when a send finds it.
  *
+ * Site data's watchers (a watch ticket) are stored apart (`SITE#<siteId>/WATCH#<connectionId>`):
+ * `$connect` refuses one past the site's cap (SITE_WATCHERS, in the ticket) with 429, counting the
+ * site's stored watchers, so racing connects may pass it by a few; what a watcher sends is ignored;
+ * `ping` posts to the site's watchers of its rooms. Pings are not coalesced: each function
+ * invocation is its own process, and Lambda freezes it once it answers.
+ *
  * Every message is one function invocation (DEPLOY.md, costs).
  */
 import {
@@ -20,8 +26,9 @@ import {
   PostToConnectionCommand,
 } from '@aws-sdk/client-apigatewaymanagementapi'
 import {
-  admitTicket,
+  admitLive,
   broadcast,
+  isWatch,
   joinRoom,
   LIVE_CONNECTION_TTL_SECONDS,
   type LiveHub,
@@ -32,7 +39,7 @@ import {
 } from '@fling/api/live'
 import type { Store } from '@fling/api/store'
 import type { Deps } from '@fling/api/types'
-import type { LiveServerMessage } from '@fling/shared'
+import type { LiveServerMessage, SiteDataChange } from '@fling/shared'
 
 /** What the hub needs of the management API. */
 export interface Connections {
@@ -87,6 +94,23 @@ export class ApiGatewayLiveHub implements LiveHub {
   async publish(siteId: string, message: LiveServerMessage) {
     await broadcast(this.room(siteId), message)
   }
+
+  async ping(siteId: string, rooms: readonly string[], change: SiteDataChange) {
+    const wanted = new Set(rooms)
+    const watchers = (await this.store.listWatchConnections(siteId)).filter(w => wanted.has(w.room))
+    const data = JSON.stringify(change)
+    await Promise.all(
+      watchers.map(async w => {
+        try {
+          if (!(await this.connections.post(w.connectionId, data))) {
+            await this.store.deleteWatchConnection(w.connectionId)
+          }
+        } catch {
+          // one watcher that can't be told is not the others' problem
+        }
+      })
+    )
+  }
 }
 
 /** The part of an API Gateway WebSocket event the hub reads. */
@@ -120,9 +144,21 @@ export async function handleLiveEvent(
   const now = deps.clock.now()
   if (eventType === 'CONNECT') {
     const admission = deps.config.live
-      ? admitTicket(deps.config.secrets.sessionSecret, event.queryStringParameters?.ticket, now)
+      ? admitLive(deps.config.secrets.sessionSecret, event.queryStringParameters?.ticket, now)
       : null
     if (!admission) return { statusCode: 401 }
+    if (isWatch(admission)) {
+      const watching = await deps.store.listWatchConnections(admission.siteId)
+      if (watching.length >= admission.max) return { statusCode: 429 }
+      await deps.store.putWatchConnection({
+        siteId: admission.siteId,
+        connectionId,
+        room: admission.room,
+        connectedAt: now.toISOString(),
+        expiresAt: new Date(now.getTime() + LIVE_CONNECTION_TTL_SECONDS * 1000).toISOString(),
+      })
+      return { statusCode: 200 }
+    }
     const peer = newPeer(admission)
     await deps.store.putLiveConnection({
       siteId: admission.siteId,
@@ -137,10 +173,14 @@ export async function handleLiveEvent(
   if (eventType === 'DISCONNECT') {
     const gone = await deps.store.deleteLiveConnection(connectionId)
     if (gone) await leaveRoom(hub.room(gone.siteId), gone.peer.id)
+    else await deps.store.deleteWatchConnection(connectionId)
     return { statusCode: 200 }
   }
   const conn = await deps.store.getLiveConnection(connectionId)
-  if (!conn) return { statusCode: 410 }
+  if (!conn) {
+    // A watcher's messages are ignored.
+    return { statusCode: (await deps.store.getWatchConnection(connectionId)) ? 200 : 410 }
+  }
   const body = event.body ?? ''
   const raw = event.isBase64Encoded ? new Uint8Array(Buffer.from(body, 'base64')) : body
   await receive(hub.room(conn.siteId), connectionId, conn.peer, raw)

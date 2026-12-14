@@ -14,18 +14,30 @@
  * - a connection that closed, or whose transport is gone, gets nothing more, does not stop the
  *   others hearing, and is no longer one of the room's peers.
  *
+ * And site data's named rooms (watchers, admitted by a watch ticket):
+ *
+ * - `ping` reaches each watcher of any room it names once, and no watcher of another room, of
+ *   this site or another; review peers never hear it;
+ * - a watcher is no peer: the review room never hears it join or leave, it is in no `welcome`, it
+ *   hears nothing the review room says, and what it sends is ignored;
+ * - pings of one document in quick succession end with its last change (a hub may coalesce them);
+ * - the site's watchers are capped (the ticket's `max`): one more is refused until one closes.
+ *
  * Adapters run it from their own test files with a harness that drives the hub as its platform
  * does: the WebSocket server's events, the Durable Object over real sockets, API Gateway's
  * `$connect`, `$default` and `$disconnect` events with the management API faked.
  */
-import type { Admission } from '@fling/api/live'
-import type { LivePeer, LiveServerMessage } from '@fling/shared'
+import type { Admission, WatchAdmission } from '@fling/api/live'
+import type { LivePeer, LiveServerMessage, SiteDataChange } from '@fling/shared'
 import { describe, expect, it } from 'vitest'
+
+/** What a client may hear: the review room's messages, or a watcher's pings. */
+export type Heard = LiveServerMessage | SiteDataChange
 
 /** One connection, as its client sees it. */
 export interface LiveHubClient {
   /** every message the client received, in order */
-  readonly got: LiveServerMessage[]
+  readonly got: readonly Heard[]
   send(message: object): Promise<void>
   /** the client closes its connection (the hub hears the close) */
   close(): Promise<void>
@@ -36,6 +48,10 @@ export interface LiveHubHarness {
   connect(admission: Admission): Promise<LiveHubClient>
   /** the port: what the core calls after a change */
   publish(siteId: string, message: LiveServerMessage): Promise<void>
+  /** a watcher of a named room, admitted as its platform does; rejects when the hub refuses it */
+  watch(watch: WatchAdmission): Promise<LiveHubClient>
+  /** the port: what site data calls after a write */
+  ping(siteId: string, rooms: readonly string[], change: SiteDataChange): Promise<void>
   /**
    * The client's transport goes without a close reaching the hub (a send to it fails from now
    * on). Leave it out where the platform can't stage that; the case is skipped.
@@ -47,11 +63,7 @@ export interface LiveHubHarness {
 const ARRIVAL_MS = 5_000
 
 /** The first message of `type` after the first `skip` of that type, waiting for it to arrive. */
-async function next(
-  client: LiveHubClient,
-  type: LiveServerMessage['type'],
-  skip = 0
-): Promise<LiveServerMessage> {
+async function next(client: LiveHubClient, type: Heard['type'], skip = 0): Promise<Heard> {
   const deadline = Date.now() + ARRIVAL_MS
   for (;;) {
     const found = client.got.filter(m => m.type === type)[skip]
@@ -89,11 +101,33 @@ const room = () => `S-${Math.random().toString(36).slice(2)}`
 async function join(h: LiveHubHarness, siteId: string, name: string) {
   const client = await h.connect(admission(siteId, name))
   await client.send({ type: 'hello' })
-  const welcome = (await next(client, 'welcome')) as Extract<LiveServerMessage, { type: 'welcome' }>
+  const welcome = (await next(client, 'welcome')) as Extract<Heard, { type: 'welcome' }>
   return { client, peer: welcome.you, welcome }
 }
 
 const ids = (peers: LivePeer[]) => peers.map(p => p.id).sort()
+
+const change = (id: string, op: SiteDataChange['op'] = 'put'): SiteDataChange => ({
+  type: 'change',
+  collection: 'notes',
+  id,
+  op,
+})
+
+/** A change of `id` reached the watcher (once it has, after any before it). */
+async function heard(client: LiveHubClient, id: string, op: SiteDataChange['op'] = 'put') {
+  const deadline = Date.now() + ARRIVAL_MS
+  for (;;) {
+    if (client.got.some(m => m.type === 'change' && m.id === id && m.op === op)) return
+    if (Date.now() > deadline) {
+      throw new Error(`no change of ${id} (${op}) arrived (got ${JSON.stringify(client.got)})`)
+    }
+    await new Promise(r => setTimeout(r, 5))
+  }
+}
+
+const changesOf = (client: LiveHubClient, id: string) =>
+  client.got.filter(m => m.type === 'change' && m.id === id)
 
 export function liveHubConformance(
   name: string,
@@ -186,6 +220,97 @@ export function liveHubConformance(
       await settled(alice.client)
       expect(alice.client.got.filter(m => m.type === 'leave')).toHaveLength(1)
       await Promise.all([alice.client.close(), carol.client.close()])
+    })
+
+    it('pings each watcher of the rooms it names once, and nobody else', async () => {
+      const h = await make()
+      const site = room()
+      const other = room()
+      const all = `sd:${site}:notes`
+      const tagged = `sd:${site}:notes:tag=YQ`
+      const a = await h.watch({ siteId: site, room: all, max: 10 })
+      const b = await h.watch({ siteId: site, room: tagged, max: 10 })
+      const c = await h.watch({ siteId: site, room: `sd:${site}:other`, max: 10 })
+      const d = await h.watch({ siteId: other, room: `sd:${other}:notes`, max: 10 })
+      const peer = await join(h, site, 'Alice')
+      await h.ping(site, [all, tagged, all], change('n1'))
+      await Promise.all([heard(a, 'n1'), heard(b, 'n1')])
+      await h.ping(site, [`sd:${site}:other`], change('n2'))
+      await h.ping(other, [`sd:${other}:notes`], change('n3'))
+      await Promise.all([heard(c, 'n2'), heard(d, 'n3')])
+      await settled(peer.client)
+      expect(changesOf(a, 'n1')).toHaveLength(1)
+      expect(changesOf(b, 'n1')).toHaveLength(1)
+      expect([...a.got, ...b.got].map(m => m.type === 'change' && m.id)).toEqual(['n1', 'n1'])
+      expect(c.got).toEqual([change('n2')])
+      expect(d.got).toEqual([change('n3')])
+      expect(peer.client.got.some(m => m.type === 'change')).toBe(false)
+      await Promise.all([a, b, c, d, peer.client].map(x => x.close()))
+    })
+
+    it('a watcher is no peer: unannounced, in no welcome, deaf to the review room, ignored', async () => {
+      const h = await make()
+      const site = room()
+      const alice = await join(h, site, 'Alice')
+      const w = await h.watch({ siteId: site, room: `sd:${site}:notes`, max: 10 })
+      await w.send({ type: 'hello' })
+      await w.send({ type: 'ping' })
+      await w.send({ type: 'cursor', path: '/', hash: '', anchor: null })
+      const bob = await join(h, site, 'Bob')
+      expect(ids(bob.welcome.peers)).toEqual([alice.peer.id])
+      await h.publish(site, { type: 'comments' })
+      await next(alice.client, 'comments')
+      await w.close()
+      await bob.client.close()
+      await next(alice.client, 'leave')
+      await settled(alice.client)
+      expect(alice.client.got.filter(m => m.type === 'join')).toHaveLength(1)
+      expect(alice.client.got.filter(m => m.type === 'leave')).toHaveLength(1)
+      expect(alice.client.got.some(m => m.type === 'cursor')).toBe(false)
+      const w2 = await h.watch({ siteId: site, room: `sd:${site}:notes`, max: 10 })
+      await h.publish(site, { type: 'comments' })
+      await h.ping(site, [`sd:${site}:notes`], change('n1'))
+      await heard(w2, 'n1')
+      expect(w2.got).toEqual([change('n1')])
+      expect(w.got).toEqual([])
+      await Promise.all([alice.client.close(), w2.close()])
+    })
+
+    it("ends a document's quick pings with its last change", async () => {
+      const h = await make()
+      const site = room()
+      const notes = `sd:${site}:notes`
+      const w = await h.watch({ siteId: site, room: notes, max: 10 })
+      await h.ping(site, [notes], change('n1', 'put'))
+      await h.ping(site, [notes], change('n1', 'update'))
+      await h.ping(site, [notes], change('n1', 'delete'))
+      await heard(w, 'n1', 'delete')
+      expect(w.got[0]).toEqual(change('n1', 'put'))
+      expect(w.got.at(-1)).toEqual(change('n1', 'delete'))
+      await w.close()
+    })
+
+    it("caps the site's watchers, and a closed one makes room", async () => {
+      const h = await make()
+      const site = room()
+      const watch = (r: string) => h.watch({ siteId: site, room: `sd:${site}:${r}`, max: 2 })
+      const a = await watch('a')
+      const b = await watch('b')
+      await expect(watch('a')).rejects.toThrow()
+      const elsewhere = room()
+      const other = await h.watch({ siteId: elsewhere, room: `sd:${elsewhere}:a`, max: 2 })
+      await a.close()
+      const deadline = Date.now() + ARRIVAL_MS
+      let c: LiveHubClient | undefined
+      while (!c) {
+        c = await watch('c').catch(err => {
+          if (Date.now() > deadline) throw err
+          return new Promise<undefined>(r => setTimeout(() => r(undefined), 20))
+        })
+      }
+      await h.ping(site, [`sd:${site}:c`], change('n1'))
+      await heard(c, 'n1')
+      await Promise.all([b.close(), c.close(), other.close()])
     })
 
     it('forgets a connection whose transport is gone, and the others still hear', async ctx => {

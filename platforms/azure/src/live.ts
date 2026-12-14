@@ -14,6 +14,12 @@
  *   sender, so it is always empty; replies go out through the service's REST API.
  * - `disconnected`: forgotten, and the room hears `leave`.
  *
+ * Site data's watchers (a watch ticket) are stored apart (`SITE#<siteId>/WATCH#<connectionId>`)
+ * and put in their room's group (`watchGroupOf`): `connect` refuses one past the site's cap
+ * (SITE_WATCHERS, in the ticket) with 429, counting the site's stored watchers, so racing connects
+ * may pass it by a few; what a watcher sends is ignored; `ping` is a send to each room's group.
+ * Pings are not coalesced: the host may run as several replicas, none holding all of a site's.
+ *
  * `publish` is one REST call, a send to the site's group. A send to one connection that the
  * service reports gone (404) forgets the connection.
  *
@@ -22,10 +28,11 @@
  * time, and the event must name the hub and come from the service's host. The abuse-protection
  * handshake (an OPTIONS request with `WebHook-Request-Origin`) is answered only for that host.
  */
-import { timingSafeEqual } from 'node:crypto'
+import { createHash, timingSafeEqual } from 'node:crypto'
 import type { WebPubSubServiceClient } from '@azure/web-pubsub'
 import {
-  admitTicket,
+  admitLive,
+  isWatch,
   joinRoom,
   LIVE_CONNECTION_TTL_SECONDS,
   type LiveHub,
@@ -36,7 +43,7 @@ import {
 } from '@fling/api/live'
 import type { Store } from '@fling/api/store'
 import type { Deps } from '@fling/api/types'
-import type { LiveServerMessage } from '@fling/shared'
+import type { LiveServerMessage, SiteDataChange } from '@fling/shared'
 
 /** Where the hub's event handler posts, on the app host. */
 export const LIVE_EVENTS_PATH = '/webpubsub/events'
@@ -71,6 +78,10 @@ export function webPubSubConnections(client: WebPubSubServiceClient): PubSubConn
 /** A site's group in the hub. */
 export const groupOf = (siteId: string) => `site.${siteId}`
 
+/** A named room's group: a hash of the room, which may be longer than a group's name may be. */
+export const watchGroupOf = (room: string) =>
+  `sd.${createHash('sha256').update(room).digest('base64url')}`
+
 export class WebPubSubLiveHub implements LiveHub {
   constructor(
     private store: Store,
@@ -95,6 +106,13 @@ export class WebPubSubLiveHub implements LiveHub {
 
   async publish(siteId: string, message: LiveServerMessage) {
     await this.connections.sendToGroup(groupOf(siteId), JSON.stringify(message))
+  }
+
+  async ping(_siteId: string, rooms: readonly string[], change: SiteDataChange) {
+    const data = JSON.stringify(change)
+    await Promise.all(
+      [...new Set(rooms)].map(room => this.connections.sendToGroup(watchGroupOf(room), data))
+    )
   }
 }
 
@@ -152,9 +170,24 @@ export async function handleLiveEvents(
       return empty(400)
     }
     const admission = deps.config.live
-      ? admitTicket(deps.config.secrets.sessionSecret, ticketOf(body), now)
+      ? admitLive(deps.config.secrets.sessionSecret, ticketOf(body), now)
       : null
     if (!admission) return empty(401)
+    if (isWatch(admission)) {
+      const watching = await deps.store.listWatchConnections(admission.siteId)
+      if (watching.length >= admission.max) return empty(429)
+      await deps.store.putWatchConnection({
+        siteId: admission.siteId,
+        connectionId,
+        room: admission.room,
+        connectedAt: now.toISOString(),
+        expiresAt: new Date(now.getTime() + LIVE_CONNECTION_TTL_SECONDS * 1000).toISOString(),
+      })
+      return Response.json(
+        { groups: [watchGroupOf(admission.room)] },
+        { headers: { 'cache-control': 'no-store' } }
+      )
+    }
     const peer = newPeer(admission)
     await deps.store.putLiveConnection({
       siteId: admission.siteId,
@@ -172,6 +205,7 @@ export async function handleLiveEvents(
   if (type === 'azure.webpubsub.sys.disconnected') {
     const gone = await deps.store.deleteLiveConnection(connectionId)
     if (gone) await leaveRoom(hub.room(gone.siteId), gone.peer.id)
+    else await deps.store.deleteWatchConnection(connectionId)
     return empty(204)
   }
   if (type === 'azure.webpubsub.user.message') {

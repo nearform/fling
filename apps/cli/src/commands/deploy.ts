@@ -50,6 +50,7 @@ import {
   type AudienceInput,
   accessChangeHint,
   checkFormsConfig,
+  describeIndexChanges,
   describeSiteAccess,
   FORMS_FILE,
   type FormsSummary,
@@ -430,6 +431,7 @@ async function deployPrepared(
 
   for (const warning of result.warnings) if (warning !== NO_INDEX_WARNING) ctx.log.warn(warning)
   for (const hint of result.hints) ctx.log.info(hint.message)
+  for (const line of describeIndexChanges(result.indexes)) ctx.log.info(line)
   if (server && starting > 0) {
     const secs = ((performance.now() - starting) / 1000).toFixed(1)
     const probe = server.config.health ? `GET ${server.config.health} answered` : 'started'
@@ -512,6 +514,7 @@ async function deployPrepared(
     ...(folder ? { path: folder, url } : {}),
     versionId: result.versionId,
     ...(result.hints.length ? { hints: result.hints } : {}),
+    ...(result.indexes ? { indexes: result.indexes } : {}),
     ...(changes && link ? { base: opts.force ? null : link.versionId, changes } : {}),
     access: level,
     ...(result.first ? { created: true } : {}),

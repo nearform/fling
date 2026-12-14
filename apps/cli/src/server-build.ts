@@ -81,7 +81,7 @@ const exists = (path: string) =>
     () => false
   )
 
-/** The folder's `fling.json`, checked: `{ server?, secrets?, health? }`; null without one. */
+/** The folder's `fling.json`, checked: `{ server?, secrets?, health?, indexes? }`; null without one. */
 export async function readServerConfig(
   dir: string
 ): Promise<{ server?: string; config: ServerConfig } | null> {
@@ -110,7 +110,7 @@ export async function readServerConfig(
     const issue = parsed.error.issues[0]
     const where = issue?.path.length ? ` "${issue.path.join('.')}"` : ''
     throw new CliError(`${SERVER_CONFIG_FILE}${where}: ${issue?.message ?? 'invalid'}`, {
-      hint: 'It takes "server" (the entry), "secrets" (names like SLACK_WEBHOOK_URL) and "health" (a path under /api/).',
+      hint: 'It takes "server" (the entry), "secrets" (names like SLACK_WEBHOOK_URL), "health" (a path under /api/) and "indexes" (by collection, fields to list by, e.g. {"posts": ["owner", ["state", "createdAt"]]}).',
     })
   }
   const reserved = parsed.data.secrets.filter(isReservedSecretName)
@@ -389,6 +389,7 @@ export const serverRequest = (plan: ServerPlan): { server?: ServerConfig } =>
         server: {
           secrets: plan.config.secrets,
           ...(plan.config.health ? { health: plan.config.health } : {}),
+          ...(plan.config.indexes ? { indexes: plan.config.indexes } : {}),
         },
       }
     : {}

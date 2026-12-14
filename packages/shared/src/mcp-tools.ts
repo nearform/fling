@@ -690,7 +690,7 @@ export function describeServerError(
 
 /** `fling.json` as a tool argument: the secrets the server needs and its health path. */
 const serverConfig = ServerConfigSchema.describe(
-  `The site server's ${SERVER_CONFIG_FILE}: \`secrets\` (the names of the site secrets it needs, never their values) and \`health\` (a path under ${SERVER_PREFIX} that must answer 2xx before the version goes live)`
+  `The site server's ${SERVER_CONFIG_FILE}: \`secrets\` (the names of the site secrets it needs, never their values), \`health\` (a path under ${SERVER_PREFIX} that must answer 2xx before the version goes live) and \`indexes\` (its site data's, by collection: each a field or up to 3 fields its server lists by, e.g. {"posts": ["owner", ["state", "createdAt"]]}; the site's follow the live version's)`
 )
 
 const confirmPublicServer = z

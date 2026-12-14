@@ -14,7 +14,7 @@ import {
   SiteRoleMembersSchema,
   SiteRoleSchema,
 } from './site-roles.ts'
-import { ServerConfigSchema, SiteServerSchema } from './site-server.ts'
+import { ServerConfigSchema, SiteDataIndexChangesSchema, SiteServerSchema } from './site-server.ts'
 import { EmailInputSchema } from './text.ts'
 import { ThumbnailSchema, ThumbnailStampSchema } from './thumbnails.ts'
 
@@ -369,6 +369,7 @@ export const DeployResponseSchema = z.discriminatedUnion('status', [
     versionId: z.string(),
     site: SiteSchema,
     hints: z.array(PublishHintSchema).optional(),
+    indexes: SiteDataIndexChangesSchema.optional(),
   }),
   /** this content was deployed before — site now points at that version again */
   z.object({
@@ -376,6 +377,7 @@ export const DeployResponseSchema = z.discriminatedUnion('status', [
     versionId: z.string(),
     site: SiteSchema,
     hints: z.array(PublishHintSchema).optional(),
+    indexes: SiteDataIndexChangesSchema.optional(),
   }),
   /** new content — PUT every upload, then POST /api/sites/:name/deploys/:versionId/finalize */
   z.object({
@@ -394,6 +396,8 @@ export const FinalizeResponseSchema = z.object({
   /** this deploy made the site live for the first time (a new site, its access just set) */
   first: z.boolean().optional(),
   hints: z.array(PublishHintSchema).optional(),
+  /** how its site data's indexes changed to the ones its `fling.json` declares */
+  indexes: SiteDataIndexChangesSchema.optional(),
 })
 
 /**
@@ -447,6 +451,7 @@ export const UploadFinishResponseSchema = z.discriminatedUnion('kind', [
     warnings: z.array(z.string()),
     path: z.string().optional(),
     hints: z.array(PublishHintSchema).optional(),
+    indexes: SiteDataIndexChangesSchema.optional(),
   }),
 ])
 export type UploadFinishResponse = z.infer<typeof UploadFinishResponseSchema>

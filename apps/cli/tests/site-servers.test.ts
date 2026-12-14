@@ -387,6 +387,44 @@ describe('fling deploy with a server', () => {
     expect(text).toContain('fling logs my-app')
   })
 
+  it("sends fling.json's indexes, and says how the site's changed", async () => {
+    const dir = await serverFolder({
+      'fling.json': JSON.stringify({ indexes: { posts: ['owner', ['state', 'createdAt']] } }),
+    })
+    const bodies: any[] = []
+    const m = mockFetch({
+      'POST /api/sites/my-app/deploys': (_u, init) => {
+        bodies.push(JSON.parse(String(init.body)))
+        return upload()
+      },
+      'PUT /put/bundle': () => new Response(null, { status: 200 }),
+      [`POST /api/sites/my-app/deploys/${VERSION}/finalize`]: () =>
+        jsonResponse({
+          status: 'live',
+          versionId: VERSION,
+          site: site({ hasServer: true }),
+          indexes: {
+            added: [{ collection: 'posts', fields: ['owner'] }],
+            dropped: [{ collection: 'notes', fields: ['tag'] }],
+          },
+        }),
+    })
+    const { ctx, out, log } = await testContext({ store: await serversStore(), fetch: m.fetch })
+    await runDeploy(ctx, dir, { name: 'my-app' })
+    expect(bodies[0].server).toEqual({
+      secrets: [],
+      indexes: { posts: ['owner', ['state', 'createdAt']] },
+    })
+    const text = `${log.lines.join('\n')}\n${out.content()}`
+    expect(text).toContain('Site data indexes added: posts (owner)')
+    expect(text).toContain('Site data indexes dropped: notes (tag)')
+
+    await writeTree(dir, { 'fling.json': JSON.stringify({ indexes: { posts: [['a', 'a']] } }) })
+    expect((await captureError(runDeploy(ctx, dir, { name: 'my-app' }))).message).toMatch(
+      /fling\.json "indexes\.posts\.0"/
+    )
+  })
+
   it('public_server: refused without a terminal, confirmed up front with --yes', async () => {
     const dir = await serverFolder()
     const refuse = () =>

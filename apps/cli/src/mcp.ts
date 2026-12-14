@@ -35,6 +35,7 @@ import {
   COMMENTS_NOTE,
   checkFormsConfig,
   describeFormsSummary,
+  describeIndexChanges,
   describePublishHints,
   describeServerError,
   describeServerLive,
@@ -649,7 +650,11 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
     return {
       kind: 'deployed',
       summary:
-        `${head}${serverText}${access}${warnings}${notes}${describePublishHints(result.hints)}${skippedNote}${edge.note}${onFling(t.url, instance)}` +
+        `${head}${serverText}${describeIndexChanges(result.indexes)
+          .map(l => `\n${l}`)
+          .join(
+            ''
+          )}${access}${warnings}${notes}${describePublishHints(result.hints)}${skippedNote}${edge.note}${onFling(t.url, instance)}` +
         `\nTo check exactly which files the site has, call fling_files with name "${result.name}".` +
         (formsHint ? `\n${formsHint}` : ''),
       data: {
@@ -658,6 +663,7 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
         server: t.url,
         name: result.name,
         nameGenerated: !opts.nameGiven,
+        ...(result.indexes ? { indexes: result.indexes } : {}),
         versionId: result.versionId,
         site: result.site,
         ...(shownFolder === undefined ? {} : { path: shownFolder, url }),

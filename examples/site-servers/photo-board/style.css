@@ -1,0 +1,15 @@
+body { font: 1rem/1.5 system-ui, sans-serif; margin: 0; background: #fafafa; color: #1d1d27; }
+main { max-width: 40rem; margin: 0 auto; padding: 2rem 1rem; display: grid; gap: 1.25rem; }
+h1 { margin: 0; font-size: 1.6rem; }
+.muted { color: #6b6b7b; font-size: 0.85rem; margin: 0; }
+form { display: grid; grid-template-columns: 1fr 1fr auto; gap: 0.5rem; align-items: center; }
+form .muted { grid-column: 1 / -1; }
+input[type="text"] { padding: 0.45rem 0.6rem; border: 1px solid #d4d4dc; border-radius: 8px; font: inherit; }
+button { font: inherit; padding: 0.45rem 0.9rem; border-radius: 8px; border: 1px solid #d4d4dc; background: white; cursor: pointer; }
+button[type="submit"] { background: #4f46e5; border-color: #4f46e5; color: white; }
+ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 1rem; }
+li { background: white; border: 1px solid #ececf1; border-radius: 12px; padding: 0.75rem; display: grid; gap: 0.35rem; }
+li img { width: 100%; border-radius: 8px; background: #f0f0f4; min-height: 4rem; object-fit: cover; }
+li p { margin: 0; }
+li button { justify-self: start; font-size: 0.8rem; padding: 0.2rem 0.6rem; color: #b42318; }
+@media (width < 32rem) { form { grid-template-columns: 1fr; } }

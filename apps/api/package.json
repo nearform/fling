@@ -47,6 +47,7 @@
     "./servers/logs": "./src/servers/logs.ts",
     "./servers/memory-logs": "./src/servers/memory-logs.ts",
     "./servers/site-data": "./src/servers/site-data/index.ts",
+    "./servers/site-files": "./src/servers/site-files.ts",
     "./servers/node": "./src/servers/node/runtime.ts",
     "./servers/node/restart": "./src/servers/node/restart.ts",
     "./servers/node/entry": "./src/servers/node/entry.mjs",

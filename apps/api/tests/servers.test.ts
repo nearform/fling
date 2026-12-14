@@ -842,6 +842,32 @@ describe('the kill switch', () => {
     expect((await env.store.findSite('srv'))?.server?.dataBytes).toBeUndefined()
   })
 
+  it("raises one site's files quotas from an admin's browser session, and puts them back", async () => {
+    const alice = await createUser(env, ALICE)
+    const boss = await createUser(env, BOSS)
+    await deploy(alice.key, 'srv', site())
+    const { filesBytes, fileBytes } = env.config.servers
+    const raised = await browser(boss.session, 'PUT', '/api/admin/sites/srv/server', {
+      filesBytes: filesBytes * 2,
+      fileBytes: fileBytes * 2,
+    })
+    expect(await json(raised)).toMatchObject({
+      filesBytes: filesBytes * 2,
+      fileBytes: fileBytes * 2,
+    })
+    expect((await env.store.findSite('srv'))?.server).toMatchObject({
+      filesBytes: filesBytes * 2,
+      fileBytes: fileBytes * 2,
+    })
+    const back = await browser(boss.session, 'PUT', '/api/admin/sites/srv/server', {
+      filesBytes: null,
+      fileBytes: null,
+    })
+    expect(await json(back)).toMatchObject({ filesBytes, fileBytes })
+    expect((await env.store.findSite('srv'))?.server?.filesBytes).toBeUndefined()
+    expect((await env.store.findSite('srv'))?.server?.fileBytes).toBeUndefined()
+  })
+
   it('refuses a time per request past what the platform serves, and runs a longer one as its most', async () => {
     const alice = await createUser(env, ALICE)
     const boss = await createUser(env, BOSS)

@@ -61,6 +61,7 @@ import {
 import { readLogs, resolveViewer, sinceOf } from './logs.ts'
 import { listSecrets, removeSecret, secretValues, setSecret } from './secrets.ts'
 import { dataQuotaOf } from './site-data/index.ts'
+import { fileQuotaOf, filesQuotaOf } from './site-files.ts'
 
 /** 404 unless the instance runs site servers: the routes are not there without them. */
 export function requireServers(deps: Deps) {
@@ -268,6 +269,10 @@ export const AdminServerRequestSchema = z.object({
     .optional(),
   /** the site's data quota in bytes, over the instance's (`SITE_DATA_BYTES`); null puts it back */
   dataBytes: z.number().int().nonnegative().nullable().optional(),
+  /** the site's files quota in bytes, over the instance's (`SITE_FILES_BYTES`); null puts it back */
+  filesBytes: z.number().int().nonnegative().nullable().optional(),
+  /** the site's largest file in bytes, over the instance's (`SITE_FILE_BYTES`); null puts it back */
+  fileBytes: z.number().int().nonnegative().nullable().optional(),
 })
 export type AdminServerRequest = z.infer<typeof AdminServerRequestSchema>
 
@@ -281,10 +286,14 @@ export interface AdminServerState {
   raised: Partial<ServerLimits>
   /** the site data quota it has, in bytes (`dataQuotaOf`) */
   dataBytes: number
+  /** the site files quota it has, in bytes (`filesQuotaOf`) */
+  filesBytes: number
+  /** the largest site file it may keep, in bytes (`fileQuotaOf`) */
+  fileBytes: number
 }
 
 /**
- * An admin's kill switch, limits and data quota for one site's server (`site.server`, audited as a change):
+ * An admin's kill switch, limits and data and files quotas for one site's server (`site.server`, audited as a change):
  * stopped, the route says `x` and `/api/*` answers 503; the platform is told either way. A time
  * per request past what the platform serves (`SiteServers.maxTimeoutSeconds`) is 400
  * `limit_too_high`.
@@ -322,8 +331,10 @@ export async function adminSetServer(
       if (Object.keys(limits).length) state.limits = limits
       else delete state.limits
     }
-    if (req.dataBytes === null) delete state.dataBytes
-    else if (req.dataBytes !== undefined) state.dataBytes = req.dataBytes
+    for (const field of ['dataBytes', 'filesBytes', 'fileBytes'] as const) {
+      if (req[field] === null) delete state[field]
+      else if (req[field] !== undefined) state[field] = req[field]
+    }
     s.server = state
     if (req.limits) await reconfigureLive(deps, s)
     return true
@@ -339,6 +350,8 @@ export async function adminSetServer(
     limits: limitsOf(deps, site),
     raised: { ...server.limits },
     dataBytes: dataQuotaOf(deps, site),
+    filesBytes: filesQuotaOf(deps, site),
+    fileBytes: fileQuotaOf(deps, site),
   }
 }
 

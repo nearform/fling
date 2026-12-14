@@ -4,8 +4,10 @@
  * which calls `acceptUpload`, and presigned GETs at `GET /dev-download/<key>?exp=&sig=`, which
  * calls `serveDownload`: the scheme in `signed-url.ts` (shared with R2Blobs), with an upload's
  * SHA-256 checked like S3 checks `x-amz-checksum-sha256`, or a sized upload's length
- * (`acceptSizedUpload`). Objects keep no Content-Type: `head` has none, and a list's order is the
- * keys' code-unit order, which matches the stores' byte order for the ASCII keys tests use.
+ * (`acceptSizedUpload`). An object's Content-Type, when it was written with one, is kept beside it
+ * under `.types/` (TYPES_DIR) at the root, which no listing shows; `head` gives it, and `copy` and
+ * the deletes carry it along. A list's order is the keys' code-unit order, which matches the stores'
+ * byte order for the ASCII keys tests use.
  */
 import { createHash } from 'node:crypto'
 import type { Dirent } from 'node:fs'
@@ -32,6 +34,9 @@ import type {
   PresignSizedPutOptions,
 } from './types.ts'
 
+/** Where the objects' Content-Types are kept, under the root: never a key Fling writes. */
+const TYPES_DIR = '.types'
+
 /** Where the app mounts FsBlobs' signed upload and download routes. */
 export const FS_UPLOAD_ROUTE = '/dev-upload'
 export const FS_DOWNLOAD_ROUTE = '/dev-download'
@@ -54,6 +59,24 @@ export class FsBlobs implements Blobs {
     const full = resolve(this.root, key)
     if (full !== this.root && !full.startsWith(this.root + sep)) throw new Error('bad key')
     return full
+  }
+
+  /** Where an object's Content-Type is kept. */
+  private typePath(key: string) {
+    return this.pathFor(`${TYPES_DIR}/${key}`)
+  }
+
+  /** Writes the object and its Content-Type (none: forgets any it had). */
+  private async write(key: string, body: Uint8Array | string, contentType?: string) {
+    const file = this.pathFor(key)
+    await mkdir(dirname(file), { recursive: true })
+    await writeFile(file, body)
+    if (contentType) {
+      await mkdir(dirname(this.typePath(key)), { recursive: true })
+      await writeFile(this.typePath(key), contentType)
+    } else {
+      await rm(this.typePath(key), { force: true })
+    }
   }
 
   private signer(route: string) {
@@ -80,7 +103,7 @@ export class FsBlobs implements Blobs {
   /** Verify a sized upload and store it. Returns false if the signature/expiry/length is bad. */
   async acceptSizedUpload(input: SignedSizedUploadRequest & { body: Uint8Array }) {
     if (!this.verifiesSizedUpload(input) || input.body.byteLength !== input.size) return false
-    await this.put(input.key, input.body)
+    await this.write(input.key, input.body, input.contentType)
     return true
   }
 
@@ -99,16 +122,20 @@ export class FsBlobs implements Blobs {
   async acceptUpload(input: SignedUploadRequest & { body: Uint8Array }): Promise<boolean> {
     if (!this.verifiesUpload(input)) return false
     if (createHash('sha256').update(input.body).digest('base64') !== input.checksum) return false
-    const file = this.pathFor(input.key)
-    await mkdir(dirname(file), { recursive: true })
-    await writeFile(file, input.body)
+    await this.write(input.key, input.body, input.contentType)
     return true
   }
 
   async head(key: string) {
     try {
       const s = await stat(this.pathFor(key))
-      return s.isFile() ? { size: s.size, updated: s.mtime.toISOString() } : null
+      if (!s.isFile()) return null
+      const contentType = await readFile(this.typePath(key), 'utf8').catch(() => undefined)
+      return {
+        size: s.size,
+        updated: s.mtime.toISOString(),
+        ...(contentType ? { contentType } : {}),
+      }
     } catch {
       return null
     }
@@ -132,6 +159,7 @@ export class FsBlobs implements Blobs {
       for (const entry of entries) {
         const full = join(dir, entry.name)
         const key = relative(this.root, full).split(sep).join('/')
+        if (key === TYPES_DIR) continue
         if (entry.isDirectory()) {
           if (`${key}/`.startsWith(prefix) || prefix.startsWith(`${key}/`)) await walk(full)
         } else if (entry.isFile() && key.startsWith(prefix)) {
@@ -148,10 +176,8 @@ export class FsBlobs implements Blobs {
     return found.length > limit && last ? { items, cursor: last.key } : { items }
   }
 
-  async put(key: string, body: Uint8Array) {
-    const file = this.pathFor(key)
-    await mkdir(dirname(file), { recursive: true })
-    await writeFile(file, body)
+  async put(key: string, body: Uint8Array, opts: { contentType?: string } = {}) {
+    await this.write(key, body, opts.contentType)
   }
 
   async get(key: string): Promise<Uint8Array | null> {
@@ -163,9 +189,7 @@ export class FsBlobs implements Blobs {
   }
 
   async putJson(key: string, value: unknown) {
-    const file = this.pathFor(key)
-    await mkdir(dirname(file), { recursive: true })
-    await writeFile(file, JSON.stringify(value))
+    await this.write(key, JSON.stringify(value), 'application/json')
   }
 
   async getJson<T>(key: string): Promise<T | null> {
@@ -176,15 +200,23 @@ export class FsBlobs implements Blobs {
     }
   }
 
-  /** Files carry no metadata here: the dev sites server derives the content type from the name. */
+  /** Copies the object and its Content-Type (the dev sites server derives a type from the name). */
   async copy(from: string, to: string) {
     const file = this.pathFor(to)
     await mkdir(dirname(file), { recursive: true })
     await copyFile(this.pathFor(from), file)
+    const type = await readFile(this.typePath(from), 'utf8').catch(() => undefined)
+    if (type) {
+      await mkdir(dirname(this.typePath(to)), { recursive: true })
+      await writeFile(this.typePath(to), type)
+    } else {
+      await rm(this.typePath(to), { force: true })
+    }
   }
 
   async delete(key: string) {
     await rm(this.pathFor(key), { force: true })
+    await rm(this.typePath(key), { force: true })
   }
 
   async deletePrefix(prefix: string) {
@@ -193,5 +225,6 @@ export class FsBlobs implements Blobs {
     const dir = this.pathFor(prefix.replace(/\/+$/, ''))
     if (dir === this.root) throw new Error('refusing to delete storage root')
     await rm(join(dir), { recursive: true, force: true })
+    await rm(this.typePath(prefix.replace(/\/+$/, '')), { recursive: true, force: true })
   }
 }

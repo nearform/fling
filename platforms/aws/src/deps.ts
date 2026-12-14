@@ -33,9 +33,10 @@ export function buildAwsDeps(
     blobs,
     ...(servers ? { servers: servers.servers, serverLogs: servers.logs } : {}),
     // Servers reach their site data over HTTPS at the app origin, so only with egress open: with
-    // `none` their VPC has no route out, and site data is off.
+    // `none` their VPC has no route out, and site data is off. A call waits for its change pings
+    // (`later`): Lambda freezes once it answers.
     ...(table && config.servers.egress === 'open'
-      ? { serverData: { table, origin: config.appOrigin } }
+      ? { serverData: { table, origin: config.appOrigin, later: work => work } }
       : {}),
     routeTable:
       config.kvsDriver === 'cloudfront' ? new CloudFrontRouteTable(config.kvsArn ?? '') : undefined,

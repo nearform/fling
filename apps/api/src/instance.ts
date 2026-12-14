@@ -63,6 +63,8 @@ function notificationCapabilities(config: Config) {
 export interface InstanceWays {
   /** site servers reach their site data and files (`serverDataOn`, servers/data-route.ts) */
   serverData?: boolean
+  /** site data is on and the instance has live rooms (`siteRealtimeOn`, servers/data-route.ts) */
+  realtime?: boolean
 }
 
 export function instanceMetadata(config: Config, ways: InstanceWays = {}): InstanceMetadata {
@@ -91,8 +93,8 @@ export function instanceMetadata(config: Config, ways: InstanceWays = {}): Insta
       // Site data and site files: servers on and the platform gave them a way in (Deps.serverData).
       siteData: ways.serverData === true,
       siteFiles: ways.serverData === true,
-      // Change pings over the live rooms: not yet offered.
-      siteRealtime: false,
+      // Change pings over the live rooms: site data on, and live rooms with a hub (Deps.live).
+      siteRealtime: ways.serverData === true && ways.realtime === true,
       // A deleted site's files are kept and an admin can restore it (SITE_DELETE, deletion.ts).
       recoverableDeletes: config.siteDelete === 'soft',
       // Sites nobody uses are archived (ARCHIVE_INACTIVE_DAYS, archive-policy.ts): the keep flag.

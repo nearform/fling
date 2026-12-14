@@ -239,6 +239,7 @@ Values reach the function two ways, and the function's own environment wins:
 | `SITE_DATA_BYTES` | no (`104857600`) | The most bytes of site data one site's server may keep. An admin may raise it for one site. |
 | `SITE_FILES_BYTES` | no (`1073741824`) | The most bytes of site files one site's server may keep, counting uploads in flight. An admin may raise it for one site. |
 | `SITE_FILE_BYTES` | no (`26214400`) | The largest site file. An admin may raise it for one site. |
+| `SITE_WATCHERS` | no (`100`) | The most sockets that may watch one site's data at once (change pings, the `siteRealtime` capability); one more is refused. Counted exactly on Cloudflare, AWS and Azure; on the Node host, per process. |
 | `INSTANCE_NAME` | no (`Fling`) | The name the UI, the CLI and the MCP descriptions show. |
 | `SITE_DEFAULT_ACCESS` | no (`only_me`) | Who can open a new site whose first deploy names no access level: `only_me` (its owner alone) or `members` (everyone signed in). Published as `defaultAccess` in the metadata, so the CLI, the MCP servers and the web say who a new site is open to. It applies to sites created after the deploy that sets it; existing sites keep their access. |
 | `INSTALL_COMMAND` | no (`npm install -g` + the CLI package) | How the Get started page tells people to install the CLI. |

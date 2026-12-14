@@ -1,7 +1,9 @@
 // Types of data-client.mjs for the core's own code and tests; the CLI package ships its own,
 // self-contained copy (apps/cli/src/server/index.d.ts), checked against these.
+import type { SiteDataWatch } from '@fling/shared'
 import type {
   BatchOp,
+  IndexValue,
   ListOptions,
   ListPage,
   SiteDataUsage,
@@ -47,6 +49,7 @@ export interface DataCollection {
   update(id: string, patch: Record<string, unknown>, options?: { rev?: string }): Promise<SiteDocument>
   delete(id: string, options?: { rev?: string }): Promise<boolean>
   list(options?: Omit<ListOptions, 'filter'>): Promise<ListPage>
+  watch(options?: { where?: Record<string, IndexValue | { eq: IndexValue }> }): Promise<SiteDataWatch>
 }
 
 export interface Db {

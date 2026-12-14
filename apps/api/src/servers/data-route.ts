@@ -18,6 +18,12 @@
  * those of `SiteData`, `Collection` and `SiteFiles` a server needs (OPS); declaring, backfilling
  * and dropping indexes, sweeps and deleting everything are the instance's, never a server's.
  *
+ * `watch` answers a watch on a collection's changes (site-data/realtime.ts): a socket URL for the
+ * page, good for a short while. The change pings a write makes are never awaited by the call: each
+ * goes to the caller's `later` (Cloudflare's `waitUntil`), else the way's (`ServerDataWay.later`:
+ * AWS waits for them, since Lambda freezes once it answers), else runs on its own (a process that
+ * outlives the answer).
+ *
  * Refused before any work: the site gone or deleted (404), archived, its server stopped by an
  * admin, or its live version without a server (403). A site's calls are counted in a one-second
  * window per handling process: at most DATA_CALLS_PER_INVOKE times the requests per second its
@@ -33,7 +39,7 @@ import type { SiteRecord } from '../store/types.ts'
 import type { Deps } from '../types.ts'
 import { limitsOf, serversOn } from './index.ts'
 import type { BatchOp, ListOptions, SiteData } from './site-data/index.ts'
-import { siteDataOf } from './site-data/index.ts'
+import { realtimeOn, siteDataOf, watchOf } from './site-data/index.ts'
 import { type SiteFiles, siteFilesOf } from './site-files.ts'
 
 /** The route on the app host a server calls over HTTP: `POST SITE_DATA_PATH/<op>`. */
@@ -49,7 +55,13 @@ export const DATA_CALLS_PER_INVOKE = 50
 const TOKEN_LABEL = 'fling:site-data:v1'
 
 type Handler = (
-  ctx: { data: () => SiteData; files: () => SiteFiles; request: Request; site: SiteRecord },
+  ctx: {
+    data: () => SiteData
+    files: () => SiteFiles
+    request: Request
+    site: SiteRecord
+    deps: Deps
+  },
   args: Record<string, unknown>
 ) => Promise<unknown>
 
@@ -79,6 +91,8 @@ const OPS: Record<string, Handler> = {
   },
   batch: ({ data }, a) => data().batch(a.ops as BatchOp[]),
   id: async ({ data }) => data().id(),
+  watch: ({ data, deps, site }, a) =>
+    watchOf(deps, data(), site.id, siteRealtimeOn(deps), str(a.collection), opts(a.options)),
   usage: ({ data }) => data().usage(),
   'files.uploadUrl': ({ files }, a) =>
     files().uploadUrl(str(a.key), opts<{ size: number; type: string }>(a.options)),
@@ -128,6 +142,14 @@ export function siteOfToken(key: string, token: string): string | null {
 export function serverDataOn(deps: Deps): boolean {
   if (!serversOn(deps) || !deps.serverData) return false
   return deps.serverData.origin === undefined || deps.config.secrets.siteDataKey !== undefined
+}
+
+/**
+ * A site's pages may watch its data (site-data/realtime.ts): site data is on and the instance has
+ * live rooms. The `siteRealtime` capability.
+ */
+export function siteRealtimeOn(deps: Deps): boolean {
+  return realtimeOn(deps, serverDataOn(deps))
 }
 
 /**
@@ -204,7 +226,8 @@ const argsOf = async (request: Request): Promise<Record<string, unknown> | null>
 export async function handleSiteData(
   deps: Deps,
   siteId: string,
-  request: Request
+  request: Request,
+  opts: { later?: (work: Promise<unknown>) => unknown } = {}
 ): Promise<Response> {
   const way = deps.serverData
   if (!way || !serverDataOn(deps)) {
@@ -227,16 +250,18 @@ export async function handleSiteData(
   }
 
   const started = performance.now()
+  const pings: Promise<void>[] = []
   let res: Response
   let what = op.startsWith('files.') ? 'files' : ''
   try {
     let data: SiteData | undefined
     let files: SiteFiles | undefined
     const ctx = {
-      data: () => (data ??= siteDataOf(deps, way.table, site)),
+      data: () => (data ??= siteDataOf(deps, way.table, site, { pings: p => void pings.push(p) })),
       files: () => (files ??= siteFilesOf(deps, way.table, deps.blobs, site)),
       request,
       site,
+      deps,
     }
     if (op === 'files.put') {
       res = await putFile(deps, ctx.files(), site, request, url)
@@ -262,6 +287,11 @@ export async function handleSiteData(
     }
   }
   await logCall(deps, site, op, what, res.status, performance.now() - started)
+  if (pings.length > 0) {
+    const later = opts.later ?? way.later
+    const work = Promise.all(pings)
+    if (later) await later(work)
+  }
   return res
 }
 

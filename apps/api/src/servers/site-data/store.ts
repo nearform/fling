@@ -46,6 +46,11 @@
  * whole collection, up to `scanMax` documents (SCAN_MAX), and past that fails with 400
  * `declare_index`.
  *
+ * Change pings (`onChange`): after a write commits, the caller hears each document's id and
+ * operation with the values its first indexed fields had before and after (what a watch names,
+ * servers/site-data/realtime.ts); after the sweep takes an expired document's size off, a delete
+ * with no values (the document is gone by then).
+ *
  * The maintenance tick's work (`maintain`): backfilling building indexes, purging dropped ones and
  * sweeping expired documents' sizes, within a budget of items, resuming where the last run
  * stopped (the `work` item keeps the cursors). What makes work for it says when (`onWork`): an
@@ -218,6 +223,20 @@ export interface SiteDataOptions {
    * (`index`), or a document expires (`expiry`). Never fails a write: errors are the caller's.
    */
   onWork?: (at: Date, why: 'index' | 'expiry') => Promise<void>
+  /** Told what a committed write changed (see DataChange). Its errors are logged, never thrown. */
+  onChange?: (changes: DataChange[]) => void
+}
+
+/**
+ * One document a committed write changed: `put` (a create too), `update` or `delete` (an expiry
+ * too), with the value of each index's first field the document had before or has now, once per
+ * field and value.
+ */
+export interface DataChange {
+  collection: string
+  id: string
+  op: 'put' | 'update' | 'delete'
+  indexed: { field: string; value: IndexValue }[]
 }
 
 /** A resumable step of work: `done`, or call again (with `cursor` where one is returned). */
@@ -674,6 +693,7 @@ export class SiteData {
         await backoff(attempt)
         continue
       }
+      this.changed(write.changes)
       await Promise.all(
         [...write.usage].map(([collection, change]) => this.addUsage(collection, change))
       )
@@ -683,6 +703,18 @@ export class SiteData {
       )
       if (expires) await this.opts.onWork?.(new Date(expires), 'expiry')
       return write.results
+    }
+  }
+
+  /** Tells `onChange`, which may never fail a write. */
+  private changed(changes: DataChange[]) {
+    if (!this.opts.onChange || changes.length === 0) return
+    try {
+      this.opts.onChange(changes)
+    } catch (err) {
+      console.error(
+        JSON.stringify({ level: 'warn', msg: 'site data onChange failed', error: String(err) })
+      )
     }
   }
 
@@ -702,6 +734,7 @@ export class SiteData {
     ops: TransactOp[]
     results: (SiteDocument | null)[]
     usage: Map<string, { bytes: number; docs: number }>
+    changes: DataChange[]
   }> {
     const now = this.now()
     const nowIso = now.toISOString()
@@ -718,6 +751,7 @@ export class SiteData {
     const usage = new Map<string, { bytes: number; docs: number }>()
     const ops: TransactOp[] = []
     const results: (SiteDocument | null)[] = []
+    const changes: DataChange[] = []
     let added = 0
 
     plans.forEach((p, i) => {
@@ -768,6 +802,12 @@ export class SiteData {
       else if (old) ops.push({ delete: docKey, cond: fieldEquals('_rev', old._rev) })
 
       const indexes = byName.get(p.collection)?.indexes ?? {}
+      changes.push({
+        collection: p.collection,
+        id: p.id,
+        op: next ? (p.kind === 'update' ? 'update' : 'put') : 'delete',
+        indexed: indexedValues(Object.values(indexes), [old?.d, next?.d]),
+      })
       for (const [name, info] of Object.entries(indexes)) {
         if (info.state === 'dropping') continue
         const pk = this.entryPk(p.collection, name)
@@ -797,7 +837,7 @@ export class SiteData {
       }
     }
     if (ops.length > TRANSACT_MAX) throw this.batchTooLarge(ops.length)
-    return { ops, results, usage }
+    return { ops, results, usage, changes }
   }
 
   /** Adds a write's change to a collection's usage, making its item if it has none. */
@@ -1194,6 +1234,7 @@ export class SiteData {
       throw err
     }
     await this.addUsage(collection, { bytes: -size.bytes, docs: -1 })
+    this.changed([{ collection, id, op: 'delete', indexed: [] }])
   }
 
   /**
@@ -1321,6 +1362,31 @@ export class SiteData {
       }
     }
   }
+}
+
+/**
+ * The value of each index's first field in each of `docs`, once per field and value: what a watch
+ * on that field names. Indexes being dropped are left out.
+ */
+function indexedValues(
+  indexes: IndexInfo[],
+  docs: (Record<string, unknown> | undefined)[]
+): DataChange['indexed'] {
+  const out: DataChange['indexed'] = []
+  const seen = new Set<string>()
+  for (const info of indexes) {
+    const field = info.fields[0]
+    if (info.state === 'dropping' || field === undefined) continue
+    for (const d of docs) {
+      const value = d?.[field]
+      if (!isIndexValue(value)) continue
+      const key = `${field}\u0000${encodeValue(value)}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push({ field, value })
+    }
+  }
+  return out
 }
 
 /**

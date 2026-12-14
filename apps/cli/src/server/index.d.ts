@@ -137,6 +137,20 @@ export interface Collection {
   /** whether there was one */
   delete(id: string, options?: { rev?: string }): Promise<boolean>
   list(options?: ListOptions): Promise<ListPage>
+  /**
+   * Where a page hears this collection change (the siteRealtime capability): open a WebSocket on
+   * `url` before `expires`. Each message is `{ type: 'change', collection, id, op }` (op: put,
+   * update or delete), never the document: fetch it again through your server. With `where`, only
+   * one value of a field a built index starts with (`{ state: 'live' }`); anything else is a
+   * FlingDataError `watch_index`, and a Fling without live rooms answers `realtime_off`.
+   */
+  watch(options?: { where?: Record<string, IndexValue | { eq: IndexValue }> }): Promise<Watch>
+}
+
+/** Where a page opens its watch's socket, and until when the URL admits one (ISO 8601). */
+export interface Watch {
+  url: string
+  expires: string
 }
 
 export interface Db {

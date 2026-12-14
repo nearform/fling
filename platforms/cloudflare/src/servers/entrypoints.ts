@@ -54,7 +54,10 @@ export class SiteFiles extends WorkerEntrypoint<FilesEnv, { prefix: string }> {
 
 export class SiteData extends WorkerEntrypoint<Env, { siteId: string }> {
   async fetch(request: Request): Promise<Response> {
-    return handleSiteData(instanceOf(this.env).deps, this.ctx.props.siteId, request)
+    // A write's change pings outlive the call under the entrypoint's waitUntil.
+    return handleSiteData(instanceOf(this.env).deps, this.ctx.props.siteId, request, {
+      later: work => this.ctx.waitUntil(work),
+    })
   }
 }
 

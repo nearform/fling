@@ -114,6 +114,17 @@ been through the collection (meanwhile a large collection's lists answer 409 `in
 list skips and deletes entries that no longer fit their document. Without an index, a list reads
 the whole collection, up to 1,000 documents, and past that fails with 400 `declare_index`.
 
+**Watch** (site data's) — how a page hears its site's data change (`servers/site-data/realtime.ts`,
+`collection.watch({ where? })` in the server helpers; the `siteRealtime` capability, on with site
+data where the instance has **Live rooms**). The server asks; the answer is the live socket URL with
+a **watch ticket** (60 s to connect) naming a **site-data room**: `sd:<siteId>:<collection>`, or
+`…:<field>=<value>` for one value of a field a ready index starts with (else 400 `watch_index`;
+403 `realtime_off` without live rooms). After each committed write the core sends a **change
+ping**, `{ type: 'change', collection, id, op }` and never the document, to the collection's room
+and each indexed value's the document had before or has now; the page refetches through its
+server. Pings never hold up or fail a write, and are coalesced per document within 250 ms where
+the hub lives long enough. A site has at most `SITE_WATCHERS` (100) watchers.
+
 **Site file** — an object a site's server keeps in the instance's Blobs, under
 `site-data/<siteId>/<key>` (`apps/api/src/servers/site-files.ts`, `SiteFiles`): outside every
 version, so it belongs to the site, is never served as a page and never travels with pull or
@@ -779,7 +790,9 @@ and is answered `welcome`. The core publishes through the **LiveHub** port (`pub
 message)`); the room logic (`relay`, `joinRoom`, `receive`, `leaveRoom`) is the core's and every
 hub only keeps connections: in memory locally and in the **Node host** (`live-memory.ts`), a
 Durable Object per site on Cloudflare, API Gateway WebSockets with live connection records
-(`SITE#<id>/LIVE#<connectionId>`) on AWS. Every hub passes `liveHubConformance`.
+(`SITE#<id>/LIVE#<connectionId>`) on AWS. A site also has receive-only **site-data rooms** for
+its **Watch**ers, who are no peers: the hub's `ping(siteId, rooms, change)` reaches them. Every hub
+passes `liveHubConformance`.
 
 **Live fan-out** — how the processes of one instance share their live rooms (`LiveFanout`,
 `apps/api/src/live-memory.ts`): each `MemoryLiveHub` tells the fan-out every room event (a join, a

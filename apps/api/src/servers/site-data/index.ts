@@ -9,9 +9,11 @@ import { queueSiteWork } from '../../maintenance.ts'
 import type { SiteRecord } from '../../store/types.ts'
 import type { Table } from '../../table/types.ts'
 import type { Deps } from '../../types.ts'
+import { pingChanges, realtimeOn } from './realtime.ts'
 import { type IndexInfo, SiteData } from './store.ts'
 
 export { encodeValue } from './encoding.ts'
+export { collectionRoom, realtimeOn, valueRoom, watchOf } from './realtime.ts'
 export * from './store.ts'
 
 /** The most bytes of documents a site may keep: an admin's raise, or `SITE_DATA_BYTES`. */
@@ -21,20 +23,32 @@ export function dataQuotaOf(deps: Pick<Deps, 'config'>, site: Pick<SiteRecord, '
 
 /**
  * A site's data in `table`, with the site's quota, the instance's clock and index grace, its
- * maintenance queued when it makes work for the tick (servers/data-work.ts).
+ * maintenance queued when it makes work for the tick (servers/data-work.ts), and, with realtime
+ * on, a change ping after each committed write (realtime.ts). `pings` is handed each ping's work,
+ * for a caller that must keep it alive past its answer; without it, the work runs on its own.
  */
 export function siteDataOf(
   deps: Deps,
   table: Table,
-  site: Pick<SiteRecord, 'id' | 'name' | 'server'>
+  site: Pick<SiteRecord, 'id' | 'name' | 'server'>,
+  opts: { pings?: (work: Promise<void>) => void } = {}
 ): SiteData {
   const { indexGraceMs } = deps.config.servers
+  const realtime = realtimeOn(deps, deps.serverData !== undefined)
   return new SiteData(table, {
     siteId: site.id,
     quotaBytes: dataQuotaOf(deps, site),
     now: () => deps.clock.now(),
     ...(indexGraceMs === undefined ? {} : { indexGraceMs }),
     onWork: (at, why) => queueSiteWork(deps, site, at, { round: why === 'expiry' }),
+    ...(realtime
+      ? {
+          onChange: changes => {
+            const work = pingChanges(deps, site.id, changes)
+            if (opts.pings) opts.pings(work)
+          },
+        }
+      : {}),
   })
 }
 

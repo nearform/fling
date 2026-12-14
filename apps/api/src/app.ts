@@ -26,7 +26,12 @@ import { mcpRoutes } from './routes/mcp.ts'
 import { notificationRoutes } from './routes/notifications.ts'
 import { oauthRoutes } from './routes/oauth.ts'
 import { SLACK_EVENTS_BASE, slackRoutes } from './routes/slack.ts'
-import { SITE_DATA_PATH, serverDataOn, siteDataRoute } from './servers/data-route.ts'
+import {
+  SITE_DATA_PATH,
+  serverDataOn,
+  siteDataRoute,
+  siteRealtimeOn,
+} from './servers/data-route.ts'
 import type { AppEnv, Deps } from './types.ts'
 
 export interface AppOptions {
@@ -72,7 +77,9 @@ export function createApp(deps: Deps, opts: AppOptions = {}) {
     c.header('Cache-Control', `public, max-age=${INSTANCE_METADATA_MAX_AGE}`)
     c.header('Access-Control-Allow-Origin', '*')
     const d = c.get('deps')
-    return c.json(instanceMetadata(d.config, { serverData: serverDataOn(d) }))
+    return c.json(
+      instanceMetadata(d.config, { serverData: serverDataOn(d), realtime: siteRealtimeOn(d) })
+    )
   })
   app.route('/auth', authRoutes)
   // The instance's Slack app's events (link previews): signed by Slack, no session. Under /api/,

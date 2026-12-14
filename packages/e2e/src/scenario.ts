@@ -1048,7 +1048,17 @@ export async function runScenario(opts: ScenarioOptions): Promise<void> {
         propagationMs,
       })
       if (meta.capabilities.siteData === true && meta.capabilities.siteFiles === true) {
-        await siteDataStep({ appOrigin, nonce, work, fling, made, opts, step, propagationMs })
+        await siteDataStep({
+          appOrigin,
+          nonce,
+          work,
+          fling,
+          made,
+          opts,
+          step,
+          propagationMs,
+          realtime: meta.capabilities.siteRealtime === true,
+        })
       } else {
         step('site data: not on this instance (the siteData capability is off; skipped)')
       }
@@ -3665,6 +3675,10 @@ export default {
       if (path === '/api/notes' && tag) return json(await notes.list({ where: { tag }, limit: 50 }))
       if (path === '/api/notes') return json(await notes.list({ limit: 50 }))
       if (path === '/api/indexes') return json(await db.usage())
+      if (path === '/api/watch') {
+        const field = url.searchParams.get('field')
+        return json(await notes.watch(field ? { where: { [field]: url.searchParams.get('value') } } : {}))
+      }
       if (path.startsWith('/api/notes/')) return json({ note: await notes.get(path.slice(11)) })
       if (path === '/api/upload') {
         const { key, size, type } = await request.json()
@@ -3699,7 +3713,8 @@ export default {
  * and lists them by id; it hands out a link the scenario uploads a file to, then a link it
  * downloads the file back from. A second site's server, the same code, finds none of the first's
  * notes and, where servers hold a token, a token for the first site forged from its own is
- * refused.
+ * refused. Where the instance has live rooms (`siteRealtime`), a page's socket from the server's
+ * watch hears a note written through the server; elsewhere the watch is refused (`realtime_off`).
  */
 async function siteDataStep(ctx: {
   appOrigin: string
@@ -3710,6 +3725,7 @@ async function siteDataStep(ctx: {
   opts: ScenarioOptions
   step: (line: string) => void
   propagationMs: number
+  realtime: boolean
 }) {
   const { nonce, work, fling, made, opts, step, propagationMs } = ctx
   const viewer = opts.member?.siteCookie ? opts.member : opts.session
@@ -3789,6 +3805,7 @@ async function siteDataStep(ctx: {
   step(`site data: ${first.name}'s server wrote 3 notes and lists them by id, in order`)
 
   await siteIndexStep({ ...ctx, publish, written })
+  await siteRealtimeStep({ ...ctx, call: first.call })
 
   const content = `site file ${nonce}\n`
   const bytes = new TextEncoder().encode(content)
@@ -3838,6 +3855,75 @@ async function siteDataStep(ctx: {
     step(
       `isolation: ${second.name} reads none of ${first.name}'s notes (its binding is bound to its own site)`
     )
+  }
+}
+
+/**
+ * Site data's change pings (part of siteDataStep): with `siteRealtime`, the server's watch on its
+ * notes opens a socket as a page would, which hears the note the server writes next (its id and
+ * `put`, never its text), and a watch on a field no index starts with is refused (`watch_index`).
+ * Without it, the watch is refused with `realtime_off`.
+ */
+async function siteRealtimeStep(ctx: {
+  nonce: string
+  realtime: boolean
+  step: (line: string) => void
+  call: (
+    method: string,
+    path: string,
+    body?: unknown
+  ) => Promise<{ status: number; text: string; json: Record<string, unknown> | null }>
+}) {
+  const { call, nonce, step } = ctx
+  const watch = await call('GET', '/api/watch')
+  if (!ctx.realtime) {
+    check(
+      watch.status === 403 && watch.json?.error === 'realtime_off',
+      `a watch without live rooms: ${watch.status} ${watch.text}`
+    )
+    step('site data realtime: no live rooms here, so a watch is refused (realtime_off)')
+    return
+  }
+  const url = watch.json?.url
+  check(watch.status === 200 && typeof url === 'string', `GET /api/watch: ${watch.text}`)
+  const unindexed = await call('GET', '/api/watch?field=text&value=x')
+  check(
+    unindexed.status === 400 && unindexed.json?.error === 'watch_index',
+    `a watch on a field no index starts with: ${unindexed.status} ${unindexed.text}`
+  )
+  const ws = new WebSocket(url)
+  const heard: { type?: string; collection?: string; id?: string; op?: string }[] = []
+  ws.addEventListener('message', e => void heard.push(JSON.parse(String(e.data))))
+  try {
+    await new Promise<void>((resolve, reject) => {
+      ws.addEventListener('open', () => resolve())
+      ws.addEventListener('error', () => reject(new ScenarioError('the watch socket failed')))
+    })
+    // Whatever a page sends on its watch is ignored.
+    ws.send(JSON.stringify({ type: 'hello' }))
+    const written = await call('POST', '/api/notes', { text: `pinged ${nonce}`, tag: 'a' })
+    const id = written.json?.id
+    check(written.status === 200 && typeof id === 'string', `POST /api/notes: ${written.text}`)
+    const deadline = Date.now() + 10_000
+    while (!heard.some(m => m.id === id)) {
+      check(Date.now() < deadline, `no ping for note ${id}: ${JSON.stringify(heard)}`)
+      await new Promise(r => setTimeout(r, 50))
+    }
+    const ping = heard.find(m => m.id === id)
+    check(
+      JSON.stringify(ping) ===
+        JSON.stringify({ type: 'change', collection: 'notes', id, op: 'put' }),
+      `the ping for note ${id}: ${JSON.stringify(heard)}`
+    )
+    check(
+      !JSON.stringify(heard).includes(nonce) && heard.every(m => m.type === 'change'),
+      `the watch heard more than pings: ${JSON.stringify(heard)}`
+    )
+    step(
+      'site data realtime: a watch socket heard { change, notes, id, put } after a write, nothing else; a watch on an unindexed field is refused (watch_index)'
+    )
+  } finally {
+    ws.close(1000)
   }
 }
 

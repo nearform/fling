@@ -10,6 +10,7 @@ import {
   type AccessLevel,
   accessChangeHint,
   checkFormsConfig,
+  describeDataAfterDeploy,
   describeFormsSummary,
   describeIndexChanges,
   describePublishHints,
@@ -30,8 +31,10 @@ import {
   privateAudience,
   responsesPageUrl,
   reviewUrl,
+  SERVER_HELPER_MODULE,
   type Site,
   shareForFeedback,
+  siteDataUseOf,
 } from '@fling/shared'
 import {
   describeError as describeToolError,
@@ -54,7 +57,9 @@ import { readForms } from '../forms.ts'
 import { instanceMetadata, notificationChannels } from '../instance.ts'
 import { ApiError, errorRef, logUnexpected, reportFault } from '../lib/errors.ts'
 import { canInstance, type Principal } from '../policy.ts'
+import { dataSummary } from '../servers/data-api.ts'
 import { serverDataOn, siteRealtimeOn } from '../servers/data-route.ts'
+import { serverVersion } from '../servers/index.ts'
 import type { StoredManifest } from '../sites.ts'
 import type { User } from '../store/types.ts'
 import type { Deps } from '../types.ts'
@@ -129,6 +134,7 @@ function accessAfterPublish(
 
 async function publishResult(
   deps: Deps,
+  user: User,
   instance: InstanceMetadata,
   name: string,
   outcome: PublishOutcome,
@@ -171,9 +177,12 @@ async function publishResult(
           egress: deps.config.servers.egress,
         })
       : ''
+  const dataLines =
+    site.hasServer && status !== 'unchanged' ? await dataAfterPublish(deps, user, site.name) : []
+  const dataText = dataLines.map(l => `\n${l}`).join('')
   return {
     summary:
-      `${head}${formsText}${serverText}${describeIndexChanges(outcome.indexes)
+      `${head}${formsText}${serverText}${dataText}${describeIndexChanges(outcome.indexes)
         .map(l => `\n${l}`)
         .join('')}${privacy}${notReady}${warnings}${describePublishHints(outcome.hints)}` +
       `\nTo check exactly which files the site has, call fling_files with name "${site.name}".` +
@@ -211,6 +220,22 @@ async function publishResult(
           : {}),
     },
   }
+}
+
+/**
+ * What a publish result says about the site's data, when the live server's bundle imports `db` or
+ * `files`: its documents and files, and its indexes' states; none where site data is off.
+ */
+async function dataAfterPublish(deps: Deps, user: User, name: string): Promise<string[]> {
+  if (!serverDataOn(deps)) return []
+  const site = await deps.store.findSite(name)
+  if (!site?.currentVersionId) return []
+  const bundle = await deps.blobs.get(serverVersion(site.id, site.currentVersionId).bundle)
+  if (!bundle) return []
+  const use = siteDataUseOf(new TextDecoder().decode(bundle), SERVER_HELPER_MODULE)
+  if (!use.db && !use.files) return []
+  const summary = await dataSummary(deps, user, name).catch(() => null)
+  return describeDataAfterDeploy(summary, `fling_data with name "${name}"`)
 }
 
 /** The secrets the site's live version declares (its `fling.json`), for the publish result. */
@@ -420,7 +445,7 @@ function registerPublishing(
           })
         )
       )
-      return publishResult(deps, instance, args.name, outcome, 'fling_publish', args.access)
+      return publishResult(deps, user, instance, args.name, outcome, 'fling_publish', args.access)
     })
   )
 
@@ -477,7 +502,15 @@ function registerPublishing(
           })
         )
       )
-      return publishResult(deps, instance, name, outcome, 'fling_upload_finish', upload?.access)
+      return publishResult(
+        deps,
+        user,
+        instance,
+        name,
+        outcome,
+        'fling_upload_finish',
+        upload?.access
+      )
     })
   )
 }

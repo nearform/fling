@@ -20,6 +20,7 @@ import {
   describeComments,
   describeGroup,
   describeGroups,
+  describeIndexStates,
   describeMoreSites,
   describeNotificationSettings,
   describePathDetail,
@@ -31,12 +32,14 @@ import {
   describeRollback,
   describeSharedSite,
   describeSiteArchive,
+  describeSiteData,
   describeSiteMetrics,
   describeVersionFiles,
   editAudienceInput,
   editRoleInput,
   FORMS_FILE,
   FORMS_HINT,
+  formatDataBytes,
   formatLogLine,
   formsSummaryLines,
   formsTemplate,
@@ -55,6 +58,8 @@ import {
   reviewUrl,
   roleLabel,
   SERVER_CONFIG_FILE,
+  SERVER_DATA_TEMPLATE,
+  SERVER_DATA_TEMPLATE_CONFIG,
   SERVER_TEMPLATE,
   SERVER_TEMPLATE_CONFIG,
   type Site,
@@ -566,26 +571,130 @@ export const mcpHandlers: { [K in SharedTool]: McpHandler<ToolInput<K>> } = {
     },
   },
 
+  data: {
+    gate: GATES.siteData,
+    async run(args, ops) {
+      const action = args.action ?? 'summary'
+      const name = args.name
+      const need = (value: string | undefined, what: string) => {
+        if (!value) throw new ToolError(`fling_data ${action} needs \`${what}\``)
+        return value
+      }
+      switch (action) {
+        case 'summary': {
+          const summary = await ops.dataSummary(name)
+          return {
+            summary: [
+              `${name}'s data:`,
+              ...describeSiteData(summary),
+              ...describeIndexStates(summary),
+            ].join('\n'),
+            data: summary,
+          }
+        }
+        case 'ls': {
+          const collection = need(args.collection, 'collection')
+          const page = await ops.listDocuments(name, collection, {
+            ...(args.where ? { where: args.where } : {}),
+            ...(args.limit ? { limit: args.limit } : {}),
+            ...(args.cursor ? { cursor: args.cursor } : {}),
+          })
+          const more = page.cursor ? `\nMore follow: call again with cursor "${page.cursor}".` : ''
+          return {
+            summary: page.items.length
+              ? `${page.items.length} document(s) of ${collection}:\n${page.items.map(d => JSON.stringify(d)).join('\n')}${more}`
+              : `No documents in ${collection}${args.where ? ' match' : ''}.`,
+            data: { name, collection, ...page },
+          }
+        }
+        case 'get': {
+          const collection = need(args.collection, 'collection')
+          const doc = await ops.getDocument(name, collection, need(args.id, 'id'))
+          return {
+            summary: JSON.stringify(doc, null, 2),
+            data: { name, collection, document: doc },
+          }
+        }
+        case 'put': {
+          const collection = need(args.collection, 'collection')
+          if (!args.document) throw new ToolError('fling_data put needs `document`, a JSON object')
+          const doc = await ops.putDocument(name, collection, need(args.id, 'id'), args.document)
+          return {
+            summary: `Wrote ${doc.id} in ${collection} (revision ${doc._rev}).`,
+            data: { name, collection, document: doc },
+          }
+        }
+        case 'delete': {
+          const collection = need(args.collection, 'collection')
+          const id = need(args.id, 'id')
+          const { deleted } = await ops.deleteDocument(name, collection, id)
+          return {
+            summary: deleted ? `Deleted ${id} from ${collection}.` : `${collection} had no ${id}.`,
+            data: { name, collection, id, deleted },
+          }
+        }
+        case 'files': {
+          const page = await ops.listDataFiles(name, {
+            ...(args.prefix ? { prefix: args.prefix } : {}),
+            ...(args.limit ? { limit: args.limit } : {}),
+            ...(args.cursor ? { cursor: args.cursor } : {}),
+          })
+          const more = page.cursor ? `\nMore follow: call again with cursor "${page.cursor}".` : ''
+          return {
+            summary: page.items.length
+              ? `${page.items.length} file(s):\n${page.items.map(f => `- ${f.key} (${formatDataBytes(f.size)}, ${f.updated})`).join('\n')}${more}`
+              : `No files${args.prefix ? ` under ${args.prefix}` : ''}.`,
+            data: { name, ...page },
+          }
+        }
+        case 'clear': {
+          if (args.confirm !== name) {
+            throw new ToolError(
+              `fling_data clear deletes every document and file of ${name}: only when the user asked, with confirm: "${name}"`
+            )
+          }
+          await ops.clearData(name, args.confirm)
+          return {
+            summary: `Deleted every document and file of ${name}.`,
+            data: { name, cleared: true },
+          }
+        }
+      }
+    },
+  },
+
   serverTemplate: {
     gate: GATES.servers,
     offline: true,
     dataInText: 'included',
     async run(_args, _ops, ctx) {
-      const config = JSON.stringify(SERVER_TEMPLATE_CONFIG, null, 2)
-      const files = `_fling/server.mjs:\n${SERVER_TEMPLATE}\n${SERVER_CONFIG_FILE}:\n${config}`
+      // The data template unless the Fling is known to lack site data (offline, it isn't known).
+      const withData = !ctx.instance || gateOn(GATES.siteData, ctx.instance)
+      const server = withData ? SERVER_DATA_TEMPLATE : SERVER_TEMPLATE
+      const config = JSON.stringify(
+        withData ? SERVER_DATA_TEMPLATE_CONFIG : SERVER_TEMPLATE_CONFIG,
+        null,
+        2
+      )
+      const files = `_fling/server.mjs:\n${server}\n${SERVER_CONFIG_FILE}:\n${config}`
+      const data = withData
+        ? ' It keeps a todo list in the site\'s data (db.collection("todos"), listed by owner through the index ' +
+          `${SERVER_CONFIG_FILE} declares under "indexes") and hands out upload links for attachments (files); ` +
+          'fling_data shows what it stored. Every field a list filters by needs an index in "indexes".'
+        : ''
       return {
         summary: ctx.local
-          ? "A dependency-free site server to start from. Save it in the site's folder as _fling/server.mjs " +
+          ? "A site server to start from. Save it in the site's folder as _fling/server.mjs " +
             `(or as server.js at the top, which fling_deploy bundles), with this ${SERVER_CONFIG_FILE} beside the pages; ` +
             'add the routes the site needs, and the names of any site secrets it reads to "secrets" (the user sets ' +
-            `their values: never the conversation). fling_dev runs it locally.\n\n${files}`
-          : 'A dependency-free site server to start from. Add the routes the site needs to its table (plain ' +
+            `their values: never the conversation). fling_dev runs it locally, with its data in .fling/ in the folder.${data}\n\n${files}`
+          : 'A site server to start from. Add the routes the site needs to its table (plain ' +
             'JavaScript, no npm packages: a remote publish takes the server as one file), then call fling_publish with ' +
             `the site's pages plus these two files: _fling/server.mjs and ${SERVER_CONFIG_FILE} (add the names of any ` +
-            `site secrets it reads to "secrets"; the user sets their values, never the conversation).\n\n${files}`,
+            `site secrets it reads to "secrets"; the user sets their values, never the conversation).${data}\n\n${files}`,
         data: {
           files: [
-            { path: '_fling/server.mjs', content: SERVER_TEMPLATE },
+            { path: '_fling/server.mjs', content: server },
             { path: SERVER_CONFIG_FILE, content: `${config}\n` },
           ],
         },

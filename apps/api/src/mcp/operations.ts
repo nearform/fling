@@ -37,6 +37,7 @@ import { type Principal, userActor } from '../policy.ts'
 import * as publication from '../publication.ts'
 import { versionFiles } from '../pull.ts'
 import { siteLogs } from '../servers/api.ts'
+import * as dataApi from '../servers/data-api.ts'
 import type { StoredManifest } from '../sites.ts'
 import * as sites from '../sites.ts'
 import type { User } from '../store/types.ts'
@@ -192,6 +193,21 @@ export function inProcessOperations(deps: Deps, user: User, principal: Principal
     },
 
     siteLogs: (name, opts) => siteLogs(deps, user, name, opts),
+    dataSummary: name => dataApi.dataSummary(deps, user, name),
+    listDocuments: (name, collection, opts) =>
+      dataApi.listDocuments(deps, user, name, collection, opts),
+    getDocument: (name, collection, id) => dataApi.getDocument(deps, user, name, collection, id),
+    putDocument: (name, collection, id, doc) =>
+      dataApi.putDocument(deps, user, name, collection, id, doc),
+    deleteDocument: (name, collection, id) =>
+      dataApi.deleteDocument(deps, user, name, collection, id),
+    listDataFiles: (name, opts) => dataApi.listFiles(deps, user, name, opts),
+    async clearData(name, confirm) {
+      for (;;) {
+        const res = await dataApi.clearData(deps, user, name, confirm)
+        if (res.done) return res
+      }
+    },
 
     listGroups: opts => groups.listGroups(deps, user, opts),
     groupDetail: slug => groups.groupDetail(deps, user, slug),

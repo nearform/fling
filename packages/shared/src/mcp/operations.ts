@@ -34,6 +34,13 @@ import type { PathsHome } from '../mcp-tools.ts'
 import type { SiteMetrics, SitesMetrics } from '../metrics.ts'
 import type { NotificationPreferencesUpdate, NotificationSettings } from '../notifications.ts'
 import type { ReadFile } from '../read-files.ts'
+import type {
+  SiteDataClearResponse,
+  SiteDataDocument,
+  SiteDataDocumentsPage,
+  SiteDataSummary,
+  SiteFilesPage,
+} from '../site-data.ts'
 import type { ServerConfig, ServerLogLine } from '../site-server.ts'
 import type { SiteSort } from '../site-sort.ts'
 
@@ -129,6 +136,31 @@ export interface McpOperations {
   /** The site's Paths, and what its home page does with them when the adapter can tell. */
   listPaths(name: string): Promise<{ paths: SitePath[]; home?: PathsHome }>
   siteLogs(name: string, opts: { since?: string }): Promise<ServerLogLine[]>
+  /** The site's data and files (the owner API, `siteData` capability): owners and admins. */
+  dataSummary(name: string): Promise<SiteDataSummary>
+  listDocuments(
+    name: string,
+    collection: string,
+    opts: {
+      where?: Record<string, string | number | boolean | null>
+      limit?: number
+      cursor?: string
+    }
+  ): Promise<SiteDataDocumentsPage>
+  getDocument(name: string, collection: string, id: string): Promise<SiteDataDocument>
+  putDocument(
+    name: string,
+    collection: string,
+    id: string,
+    doc: Record<string, unknown>
+  ): Promise<SiteDataDocument>
+  deleteDocument(name: string, collection: string, id: string): Promise<{ deleted: boolean }>
+  listDataFiles(
+    name: string,
+    opts: { prefix?: string; limit?: number; cursor?: string }
+  ): Promise<SiteFilesPage>
+  /** Delete every document and file, once `confirm` is the site's name: until done. */
+  clearData(name: string, confirm: string): Promise<SiteDataClearResponse>
   listGroups(opts: { mine?: boolean; members?: string[] }): Promise<GroupSummary[]>
   groupDetail(slug: string): Promise<GroupDetail>
   createGroup(input: CreateGroupRequest): Promise<GroupDetail>

@@ -1,7 +1,12 @@
 // The remote MCP's site server tools: fling_publish with a dependency-free `_fling/server.mjs`
 // and its fling.json (a file among the others, or `siteServer`), the refusals said as what to do
 // next, fling_server_template and fling_logs.
-import { PULLED_SERVER_NOTE, SERVER_TEMPLATE } from '@fling/shared'
+import {
+  PULLED_SERVER_NOTE,
+  SERVER_DATA_TEMPLATE,
+  SERVER_DATA_TEMPLATE_CONFIG,
+  SERVER_TEMPLATE,
+} from '@fling/shared'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { logInvoke } from '../src/servers/logs.ts'
 import { MemoryServerLogs } from '../src/servers/memory-logs.ts'
@@ -207,5 +212,94 @@ describe('fling_server_template and fling_logs', () => {
     })
     const r = await callTool(env, bearer, 'fling_logs', { name: 'logged' })
     expect(r.content[0]?.text).toMatch(/GET \/api\/me {2}200 {2}3 ms/)
+  })
+})
+
+describe('site data: the template, the publish result and fling_data', () => {
+  beforeEach(() => {
+    env.deps.serverData = { table: env.table }
+  })
+
+  it('fling_server_template gives the data template where the Fling has site data', async () => {
+    const r = await callTool(env, bearer, 'fling_server_template', {})
+    expect(r.content[0]?.text).toContain(SERVER_DATA_TEMPLATE)
+    expect(r.content[0]?.text).toContain('fling_data')
+  })
+
+  it("says a server's data and its indexes' states when its bundle uses db", async () => {
+    const r = await callTool(env, bearer, 'fling_publish', {
+      name: 'todo',
+      access: 'members',
+      files: [page, bundle(SERVER_DATA_TEMPLATE)],
+      siteServer: SERVER_DATA_TEMPLATE_CONFIG,
+    })
+    expect(r.isError).toBeFalsy()
+    const text = r.content[0]?.text ?? ''
+    expect(text).toContain('data: 0 documents · files: 0 bytes')
+    expect(text).toContain('Index todos (owner) is building')
+    // A server that keeps nothing says nothing of it.
+    const plain = await callTool(env, bearer, 'fling_publish', {
+      name: 'plain',
+      access: 'members',
+      files: [page, bundle()],
+    })
+    expect(plain.content[0]?.text).not.toContain('data:')
+  })
+
+  it("fling_data reads and changes the site's documents and files, and clears them once confirmed", async () => {
+    await callTool(env, bearer, 'fling_publish', {
+      name: 'todo',
+      access: 'members',
+      files: [page, bundle(SERVER_DATA_TEMPLATE)],
+    })
+    const put = await callTool(env, bearer, 'fling_data', {
+      name: 'todo',
+      action: 'put',
+      collection: 'todos',
+      id: 't1',
+      document: { title: 'milk', owner: 'u1' },
+    })
+    expect(put.isError).toBeFalsy()
+    const got = await callTool(env, bearer, 'fling_data', {
+      name: 'todo',
+      action: 'get',
+      collection: 'todos',
+      id: 't1',
+    })
+    expect(got.content[0]?.text).toContain('"title": "milk"')
+    const ls = await callTool(env, bearer, 'fling_data', {
+      name: 'todo',
+      action: 'ls',
+      collection: 'todos',
+      where: { owner: 'u1' },
+    })
+    expect(ls.content[0]?.text).toContain('1 document(s) of todos')
+    const summary = await callTool(env, bearer, 'fling_data', { name: 'todo' })
+    expect(summary.content[0]?.text).toMatch(/todos\s+1 document/)
+    expect(summary.structuredContent).toMatchObject({ name: 'todo', files: { files: 0 } })
+    const files = await callTool(env, bearer, 'fling_data', { name: 'todo', action: 'files' })
+    expect(files.content[0]?.text).toContain('No files')
+
+    const unconfirmed = await callTool(env, bearer, 'fling_data', { name: 'todo', action: 'clear' })
+    expect(unconfirmed.isError).toBe(true)
+    const cleared = await callTool(env, bearer, 'fling_data', {
+      name: 'todo',
+      action: 'clear',
+      confirm: 'todo',
+    })
+    expect(cleared.isError).toBeFalsy()
+    const gone = await callTool(env, bearer, 'fling_data', {
+      name: 'todo',
+      action: 'delete',
+      collection: 'todos',
+      id: 't1',
+    })
+    expect(gone.content[0]?.text).toContain('todos had no t1')
+  })
+
+  it('is not offered where the Fling has no site data', async () => {
+    env.deps.serverData = undefined
+    const r = await callTool(env, bearer, 'fling_data', { name: 'todo' })
+    expect(r.isError).toBe(true)
   })
 })

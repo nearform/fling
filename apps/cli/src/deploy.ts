@@ -24,6 +24,7 @@ import {
   type ServerConfig,
   SITE_NAME_MAX,
   type Site,
+  type SiteDataIndexChanges,
   slugify,
 } from '@fling/shared'
 import { type ApiClient, CliApiError, type FetchLike, putUpload, UploadError } from './api.ts'
@@ -174,6 +175,8 @@ export interface DeployResult {
   path?: string
   /** for the publisher to act on (PublishHintSchema) */
   hints: PublishHint[]
+  /** how the site's data indexes changed to the ones its `fling.json` declares */
+  indexes?: SiteDataIndexChanges
 }
 
 const defaultSleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
@@ -249,6 +252,7 @@ async function deployOnce(
       uploaded: 0,
       first: false,
       hints: res.hints ?? [],
+      ...(res.indexes ? { indexes: res.indexes } : {}),
     }
   }
 
@@ -286,6 +290,7 @@ async function deployOnce(
     uploaded: uploads.length,
     first: fin.first === true,
     hints: fin.hints ?? [],
+    ...(fin.indexes ? { indexes: fin.indexes } : {}),
   }
 }
 

@@ -10,6 +10,7 @@ import { z } from 'zod'
 import { CLI_PACKAGE } from './distribution.ts'
 import { SERVER_BUNDLE, SERVER_PREFIX, SERVER_SITE_HEADER, VIEWER_HEADER } from './route-keys.ts'
 import { type SiteInvoke, type SiteViewer, serverSiteHeader } from './site-routing.ts'
+import { isStorableText } from './text.ts'
 
 export type { SiteViewer }
 
@@ -69,10 +70,103 @@ export const SiteSecretNameSchema = z
     'A secret name is A-Z, 0-9 and _, not starting with a digit, at most 64'
   )
 
+/** The longest site data collection name or document id, in characters. */
+export const SITE_DATA_NAME_MAX_LENGTH = 128
+/** The longest field name a site data index may name, in characters. */
+export const SITE_DATA_INDEX_FIELD_MAX_LENGTH = 64
+/** The most fields one site data index may have (a compound index). */
+export const SITE_DATA_INDEX_FIELDS_MAX = 3
+/** The most indexes `fling.json` may declare on one collection. */
+export const SITE_DATA_INDEXES_PER_COLLECTION_MAX = 10
+/** The most collections `fling.json` may declare indexes on. */
+export const SITE_DATA_INDEXED_COLLECTIONS_MAX = 50
+
+/** A site data collection's name: 1–128 characters, no `#`, no NUL or lone surrogate. */
+export const isSiteDataName = (name: string) =>
+  name.length >= 1 &&
+  name.length <= SITE_DATA_NAME_MAX_LENGTH &&
+  !name.includes('#') &&
+  isStorableText(name)
+
+/** A field an index may name: 1–64 characters, not starting with `_`, no `#` or `,`. */
+export const isIndexField = (field: string) =>
+  field.length >= 1 &&
+  field.length <= SITE_DATA_INDEX_FIELD_MAX_LENGTH &&
+  !field.startsWith('_') &&
+  !field.includes('#') &&
+  !field.includes(',') &&
+  isStorableText(field)
+
+const IndexFieldSchema = z
+  .string()
+  .refine(
+    isIndexField,
+    `An index's field is 1 to ${SITE_DATA_INDEX_FIELD_MAX_LENGTH} characters, not starting with _ and with no # or ,`
+  )
+
+/** One index of a collection: a field, or a compound of up to three (equality, then a range). */
+const IndexEntrySchema = z.union([
+  IndexFieldSchema,
+  z
+    .array(IndexFieldSchema)
+    .min(1)
+    .max(SITE_DATA_INDEX_FIELDS_MAX)
+    .refine(f => new Set(f).size === f.length, 'A compound index names each field once'),
+])
+
+/**
+ * `fling.json`'s `indexes`: for each collection of the site's data, the indexes a list by `where`
+ * uses, each one field (`"owner"`) or a compound of up to three (`["owner", "createdAt"]`).
+ * `{ "posts": ["owner", ["state", "createdAt"]] }`.
+ */
+export const SiteDataIndexesSchema = z
+  .record(z.string(), z.array(IndexEntrySchema).max(SITE_DATA_INDEXES_PER_COLLECTION_MAX))
+  .superRefine((indexes, ctx) => {
+    const names = Object.keys(indexes)
+    if (names.length > SITE_DATA_INDEXED_COLLECTIONS_MAX) {
+      ctx.addIssue({
+        code: 'custom',
+        message: `Indexes on at most ${SITE_DATA_INDEXED_COLLECTIONS_MAX} collections`,
+      })
+    }
+    for (const name of names) {
+      if (!isSiteDataName(name)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [name],
+          message: `A collection's name is 1 to ${SITE_DATA_NAME_MAX_LENGTH} characters, with no #`,
+        })
+      }
+    }
+  })
+export type SiteDataIndexes = z.infer<typeof SiteDataIndexesSchema>
+
+/**
+ * Indexes as the core keeps them: each collection's, as lists of fields, each index once and in
+ * the order declared. Collections with none are left out.
+ */
+export function normaliseIndexes(indexes: SiteDataIndexes | undefined): Record<string, string[][]> {
+  const out: Record<string, string[][]> = {}
+  for (const [collection, entries] of Object.entries(indexes ?? {})) {
+    const seen = new Set<string>()
+    const list: string[][] = []
+    for (const entry of entries) {
+      const fields = typeof entry === 'string' ? [entry] : [...entry]
+      const name = fields.join(',')
+      if (seen.has(name)) continue
+      seen.add(name)
+      list.push(fields)
+    }
+    if (list.length) out[collection] = list
+  }
+  return out
+}
+
 /**
  * `fling.json` as the deploy sends it (`DeployRequest.server`): the site secrets the server needs
- * (a publish or rollback to it is refused until they are all set), and the path the start probe
- * asks, which must answer 2xx. `server` (the entry the CLI bundles) stays on the author's machine.
+ * (a publish or rollback to it is refused until they are all set), the path the start probe
+ * asks, which must answer 2xx, and the indexes of its site data (reconciled with the site's as
+ * the version goes live). `server` (the entry the CLI bundles) stays on the author's machine.
  */
 export const ServerConfigSchema = z.object({
   secrets: z.array(SiteSecretNameSchema).max(SITE_SECRETS_MAX).default([]),
@@ -81,8 +175,49 @@ export const ServerConfigSchema = z.object({
     .max(200)
     .refine(p => p.startsWith(SERVER_PREFIX), `The health path is under ${SERVER_PREFIX}`)
     .optional(),
+  indexes: SiteDataIndexesSchema.optional(),
 })
 export type ServerConfig = z.infer<typeof ServerConfigSchema>
+
+/** One index of a collection of a site's data, as a deploy result names it. */
+export const SiteDataIndexRefSchema = z.object({
+  collection: z.string(),
+  fields: z.array(z.string()),
+})
+export type SiteDataIndexRef = z.infer<typeof SiteDataIndexRefSchema>
+
+/**
+ * How a version going live changed its site's indexes to the ones its `fling.json` declares:
+ * `added`, building from now (lists by them answer once the maintenance tick has backfilled
+ * them); `dropped`, no longer kept, their entries deleted by the tick; `waiting`, declared again
+ * while still being dropped, so declared once the tick has deleted the old entries.
+ */
+export const SiteDataIndexChangesSchema = z.object({
+  added: z.array(SiteDataIndexRefSchema),
+  dropped: z.array(SiteDataIndexRefSchema),
+  waiting: z.array(SiteDataIndexRefSchema).optional(),
+})
+export type SiteDataIndexChanges = z.infer<typeof SiteDataIndexChangesSchema>
+
+/** A deploy result's index changes as the CLI and the MCP tools say them, a line each; [] with none. */
+export function describeIndexChanges(changes: SiteDataIndexChanges | undefined): string[] {
+  if (!changes) return []
+  const names = (list: readonly SiteDataIndexRef[]) =>
+    list.map(i => `${i.collection} (${i.fields.join(', ')})`).join(', ')
+  const lines: string[] = []
+  if (changes.added.length) {
+    lines.push(
+      `Site data indexes added: ${names(changes.added)}. They build over the next few minutes; until then a list by one reads the whole collection, and on a large one answers index_building.`
+    )
+  }
+  if (changes.dropped.length) lines.push(`Site data indexes dropped: ${names(changes.dropped)}.`)
+  if (changes.waiting?.length) {
+    lines.push(
+      `Site data indexes still being removed, added again once they have gone: ${names(changes.waiting)}.`
+    )
+  }
+  return lines
+}
 
 /** A site secret as the API lists it: never its value. */
 export const SiteSecretSchema = z.object({

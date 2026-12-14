@@ -1629,14 +1629,60 @@ export function mcpToolsFor(w: McpWording) {
       annotations: { readOnlyHint: true, openWorldHint: false },
     }),
 
+    data: tool({
+      name: 'fling_data',
+      title: "A site server's data",
+      description:
+        "Read and change the data a site's server keeps (its `db` collections and its `files`), for the site's " +
+        'owners and admins. `action`: summary (collections with documents, bytes and index states; files; quotas), ' +
+        'ls (a page of a collection, by id or `where` on an indexed field), get, put (replace one document with ' +
+        "`document`), delete, files (a page of files, by `prefix`), clear (delete every document and file: pass the site's " +
+        'name as `confirm`, and only when the user asked). Use it to check what a server stored after a deploy or a test, ' +
+        "and when the user asks about their site's data.",
+      inputSchema: {
+        name: siteName,
+        action: z
+          .enum(['summary', 'ls', 'get', 'put', 'delete', 'files', 'clear'])
+          .describe('What to do; default summary')
+          .optional(),
+        collection: z
+          .string()
+          .min(1)
+          .max(128)
+          .optional()
+          .describe('ls, get, put, delete: the collection, e.g. "todos"'),
+        id: z.string().min(1).max(128).optional().describe("get, put, delete: the document's id"),
+        document: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe(
+            "put: the whole document, a JSON object (its fields starting with _ are Fling's)"
+          ),
+        where: z
+          .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))
+          .optional()
+          .describe('ls: field → value, each an equality, e.g. { "state": "live" }'),
+        prefix: z.string().max(512).optional().describe('files: only keys starting with this'),
+        limit: z.number().int().min(1).max(100).optional().describe('ls, files: page size'),
+        cursor: z.string().optional().describe('ls, files: the cursor of the previous page'),
+        confirm: z
+          .string()
+          .optional()
+          .describe("clear: the site's name, confirming every document and file is deleted"),
+      },
+      annotations: { destructiveHint: true, openWorldHint: false },
+    }),
+
     serverTemplate: tool({
       name: 'fling_server_template',
       title: 'Start a site server',
       description:
         `A site server to start from: a ~30-line ${SERVER_BUNDLE} with no dependencies (a route table with ` +
         `GET ${SERVER_PREFIX}health for the start probe and GET ${SERVER_PREFIX}me for the viewer) and the matching ` +
-        `${SERVER_CONFIG_FILE}. Add the routes the site needs, without npm packages, and publish both with the ` +
-        `site's pages. Its bundle is at most ${SERVER_BUNDLE_MAX_BYTES / 1024 / 1024} MB.`,
+        `${SERVER_CONFIG_FILE}. Where the Fling has site data, a tiny todo list instead, kept in the site's data ` +
+        `(\`db\`, with an index in ${SERVER_CONFIG_FILE}) with upload links for attachments (\`files\`). Add the routes ` +
+        `the site needs, without npm packages, and publish both with the site's pages. Its bundle is at most ` +
+        `${SERVER_BUNDLE_MAX_BYTES / 1024 / 1024} MB.`,
       inputSchema: {},
       annotations: { readOnlyHint: true, openWorldHint: false },
     }),

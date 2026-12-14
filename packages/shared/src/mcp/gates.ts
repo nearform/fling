@@ -81,6 +81,11 @@ export const GATES = {
   },
   metrics: { capability: 'metrics', on: flag('metrics'), off: 'has no site metrics' },
   servers: { capability: 'servers', on: flag('servers'), off: "doesn't run site servers" },
+  siteData: {
+    capability: 'siteData',
+    on: flag('siteData'),
+    off: 'has no site data: its site servers keep nothing',
+  },
   archivePolicy: {
     capability: 'archivePolicy',
     on: archivePolicyOf,

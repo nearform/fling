@@ -270,3 +270,12 @@ export function parseWhere(text: string): [string, string | number | boolean | n
   }
   return [field, raw]
 }
+
+/**
+ * What a deploy result says when the server uses its data (`siteDataUseOf`): how much it holds
+ * and any index not ready, or, for a deployer who can't read it, where its owners can.
+ */
+export function describeDataAfterDeploy(summary: SiteDataSummary | null, how: string): string[] {
+  if (!summary) return [`Its server keeps site data: the site's owners see it with ${how}.`]
+  return [siteDataUsageLine(summary), ...describeIndexStates(summary)]
+}

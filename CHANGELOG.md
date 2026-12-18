@@ -13,6 +13,13 @@ Up to 0.6.0, each release was the CLI's alone (tagged `cli-v<version>`).
 
 ## Unreleased
 
+- **Review mode stops on a page that redirects off the site.** The frame used to undo the redirect
+  and load the page again for ever, flickering between the two sites; now it tries a few times, then
+  stops and says where the page goes, with **Open in new tab**.
+- **Copy and cancel selected text in review mode.** Selecting text in the page focuses the new
+  comment; Ctrl+C (⌘C) there copies the selected text, and Esc unselects it in the page as it
+  cancels the comment.
+
 ## 0.27.0 (2026-12-14)
 
 - **Site servers remember things: site data, site files and watches.** A server keeps documents with the server helper's `db` (collections of JSON documents up to 64 KB: `get`, `put`, `create`, `update` with `{ inc }` and a `rev` guard, `delete`, `list`, all-or-nothing `db.batch` of up to 25 items, `expiresIn`, and `db.id()` for ids that sort by time) and files with `files` (`uploadUrl` and `downloadUrl` hand the page a link for one upload of an exact size and type, or one download, for minutes; `put`, `get`, `head`, `list` and `delete` in the server). A `list` with `where` uses an index declared in `fling.json`'s new `indexes` (`{"posts": ["state", ["author", "createdAt"]]}`, up to three fields: equality, then a range or prefix); without one it reads the collection, up to 1,000 documents, then answers `declare_index`. The site's indexes follow its live version: a deploy that adds one says so, and it builds over the next few minutes. A page hears its data change through `collection.watch({ where? })`: a socket URL whose messages name the collection, the id and the operation, never the document. Data and files belong to the site, not a version: rollbacks, pull and publish leave them, a rename keeps them, and they are deleted when the site is purged. Each site may keep 100 MB of data (`SITE_DATA_BYTES`), 1 GB of files (`SITE_FILES_BYTES`) and files of 25 MB (`SITE_FILE_BYTES`), which admins raise per site; past them a write answers `quota_exceeded`. At most 100 sockets watch one site (`SITE_WATCHERS`). Instances advertise `siteData`, `siteFiles` and `siteRealtime`: on Cloudflare with servers, on AWS with servers and `SERVERS_EGRESS=open` (with `none` the servers' network reaches nothing, Fling included), and realtime where the instance has live rooms. Live rooms no longer need comments on: `LIVE` and the platform's `LIVE_URL` turn them on, and review mode's rooms (the `live` capability) still come with comments. The `photo-board` example (`examples/site-servers/photo-board/`), `docs/site-servers.md` and the design record `docs/design/site-data.md` show how. Upgrade notes:

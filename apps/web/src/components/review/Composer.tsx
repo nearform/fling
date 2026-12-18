@@ -14,6 +14,9 @@
  * one puts the form where the text was, and the response is posted with the pin like a comment.
  *
  * Typing `@` suggests people to mention (MentionField).
+ *
+ * Selecting text in the page focuses the field, so copying (Ctrl+C, ⌘C) with nothing selected in it
+ * copies the text selected in the page (`selectedText`), as it would have before the focus moved.
  */
 import type { CommentAnchor, FieldError, FormDefinition } from '@fling/shared'
 import { DocumentTextIcon, MapPinIcon, XMarkIcon } from '@heroicons/react/24/outline'
@@ -21,8 +24,9 @@ import { useEffect, useRef, useState } from 'react'
 import { useCommentActions } from '../../hooks/queries'
 import { useLocalStoragePreference } from '../../hooks/useLocalStoragePreference'
 import { ApiError } from '../../lib/api'
+import { copyText } from '../../lib/clipboard'
 import { commentTypeKey, composerFormId } from '../../lib/review'
-import { isSendKey } from '../../lib/review-shortcuts'
+import { isCopyKey, isSendKey } from '../../lib/review-shortcuts'
 import { FieldButtons } from './FieldButtons'
 import { LazyResponseForm } from './Forms'
 import { MentionField } from './MentionField'
@@ -32,6 +36,7 @@ export function Composer({
   path,
   canCreate,
   pin,
+  selectedText,
   placing,
   focusRequest,
   onPlacing,
@@ -43,6 +48,8 @@ export function Composer({
   path: string
   canCreate: boolean
   pin: CommentAnchor | null
+  /** the text selected in the page that the pin holds, as selected */
+  selectedText?: string | undefined
   placing: boolean
   focusRequest: number
   onPlacing: (on: boolean) => void
@@ -248,6 +255,11 @@ export function Composer({
                 if (isSendKey({ ...e, isComposing: e.nativeEvent.isComposing })) {
                   e.preventDefault()
                   submit(e)
+                }
+                const f = e.currentTarget
+                if (selectedText && isCopyKey(e) && f.selectionStart === f.selectionEnd) {
+                  e.preventDefault()
+                  copyText(selectedText).catch(() => {})
                 }
                 if (e.key === 'Escape' && !body.trim()) {
                   e.stopPropagation()

@@ -134,3 +134,19 @@ export function isTyping(target: EventTarget | null): boolean {
   }
   return field.getAttribute('contenteditable') !== 'false'
 }
+
+/** Whether a key press is the platform's copy: Ctrl+C, or ⌘C on Apple's keyboards. */
+export function isCopyKey(e: {
+  key: string
+  ctrlKey?: boolean
+  metaKey?: boolean
+  altKey?: boolean
+  shiftKey?: boolean
+}): boolean {
+  return (
+    (e.key === 'c' || e.key === 'C') &&
+    (e.ctrlKey || e.metaKey) === true &&
+    !e.altKey &&
+    !e.shiftKey
+  )
+}

@@ -99,7 +99,11 @@ shorter. Beside the site, drag their edge to make them wider; your browser remem
 
 - Press **Comment** (or the C key), then click a spot, drag a box, or select some text in the page.
   Each pinned comment gets a numbered pin. Without comment mode, hold Alt (⌥) and click or drag, or
-  just select text.
+  just select text. Selected text goes into the new comment, ready to type; Ctrl+C (⌘C) still
+  copies it, and Esc unselects it and cancels the comment while you haven't typed anything.
+- The frame stays on the site. A link to another site shows a message with **Open in new tab**
+  instead. A page that redirects to another site as it loads is tried a few times, then left blank,
+  with a message saying where it goes.
 - Before you post, drag the box to move it, or drag one of its corners to resize it; drag a spot's
   pin to move it. With the box or pin focused (Tab to it), the arrow keys move it (Shift: one pixel
   at a time) and Alt (⌥) with the arrow keys resizes it. Your own posted comments work the same

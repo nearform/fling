@@ -14,8 +14,10 @@ import {
   offscreenPins,
   PIN_BOX_MIN,
   PIN_NUDGE,
+  refreshTarget,
   resolveAnchor,
   type SelectorNode,
+  undoTarget,
 } from '../src/lib/review-shell'
 
 /** A tiny element tree: enough of the DOM for buildSelector. */
@@ -374,5 +376,37 @@ describe('adjusting a pin', () => {
       { selector: 'section', box: section }
     )
     expect(anchor).toMatchObject({ docX: 100, docY: 100, docW: 200, docH: 100, ew: 40, eh: 25 })
+  })
+})
+
+describe('undoTarget', () => {
+  it('goes back to the last page twice, then home, then stops', () => {
+    expect([1, 2, 3, 4].map(n => undoTarget(n, '/deck.html'))).toEqual([
+      '/deck.html',
+      '/deck.html',
+      '/',
+      null,
+    ])
+  })
+
+  it('stops after the third when the last page is the home page (a redirecting index.html)', () => {
+    expect([1, 2, 3].map(n => undoTarget(n, '/'))).toEqual(['/', '/', null])
+  })
+})
+
+describe('refreshTarget', () => {
+  const base = 'https://a.sites.example/deck/'
+
+  it('reads the URL a meta refresh sends the page to, made absolute', () => {
+    expect(refreshTarget('0; url=https://b.sites.example/kickoff.html', base)).toBe(
+      'https://b.sites.example/kickoff.html'
+    )
+    expect(refreshTarget("5;URL='next.html'", base)).toBe('https://a.sites.example/deck/next.html')
+    expect(refreshTarget('0,url=/x', base)).toBe('https://a.sites.example/x')
+  })
+
+  it('is null for a refresh that only reloads, or none', () => {
+    expect(refreshTarget('30', base)).toBeNull()
+    expect(refreshTarget(null, base)).toBeNull()
   })
 })

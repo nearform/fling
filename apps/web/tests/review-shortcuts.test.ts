@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  isCopyKey,
   isSendKey,
   isTyping,
   keyLabels,
@@ -74,5 +75,19 @@ describe('review shortcuts', () => {
     expect(isSendKey({ key: 'Enter', shiftKey: true })).toBe(false)
     expect(isSendKey({ key: 'Enter', isComposing: true })).toBe(false)
     expect(isSendKey({ key: 'a' })).toBe(false)
+  })
+})
+
+describe('isCopyKey', () => {
+  it('is Ctrl+C or ⌘C, either case', () => {
+    expect(isCopyKey({ key: 'c', ctrlKey: true })).toBe(true)
+    expect(isCopyKey({ key: 'c', metaKey: true })).toBe(true)
+    expect(isCopyKey({ key: 'C', ctrlKey: true })).toBe(true)
+  })
+
+  it('is not C alone (the comment shortcut), nor with Shift or Alt', () => {
+    expect(isCopyKey({ key: 'c' })).toBe(false)
+    expect(isCopyKey({ key: 'C', ctrlKey: true, shiftKey: true })).toBe(false)
+    expect(isCopyKey({ key: 'c', metaKey: true, altKey: true })).toBe(false)
   })
 })

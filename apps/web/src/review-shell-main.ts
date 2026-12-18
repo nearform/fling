@@ -9,7 +9,8 @@
  * - it keeps the frame on the site: a link or form to another origin does nothing and is reported
  *   (`blocked`; the page offers to open it in a new tab, on the reviewer's own click), same-origin
  *   `_top`/`_parent` links stay in the frame, and a load it cannot read (another origin) or of the
- *   shell itself is undone;
+ *   shell itself is undone; a page that keeps sending the frame away as it loads (a redirect off
+ *   the site) is undone a few times, then left (`leftSite`), until the reviewer acts again;
  * - pins: placed on a click (the element under it, as an anchor) or a drag (a box, on the
  *   element that holds it), in comment mode or with Alt held, drawn where their anchors resolve now, following scroll, resizes and
  *   DOM changes; the selected one also outlines its area or highlights its quoted text; clicking
@@ -48,6 +49,7 @@ import {
   CAPTURE_STALE,
   isPreviewMode,
   PageMessageSchema,
+  SELECTED_TEXT_MAX,
   shellMessage,
 } from '@fling/shared/review-bridge'
 import { LIVE_CURSOR_INTERVAL_MS } from '@fling/shared/review-live'
@@ -67,7 +69,9 @@ import {
   locateQuote,
   nudge,
   offscreenPins,
+  refreshTarget,
   resolveAnchor,
+  undoTarget,
   type Viewport,
 } from './lib/review-shell'
 import { isTyping, SHORTCUT_KEYS } from './lib/review-shortcuts'
@@ -90,7 +94,15 @@ let pins: BridgePin[] = []
 let cursors: BridgeCursor[] = []
 let placing = false
 let lastGood = start
+// Loads undone since the reviewer last acted (a key, a press, a page's `navigate`): a page that
+// redirects off the site loads with no one acting, so the count grows until the shell stops.
 let undone = 0
+let stopped = false
+// Where the frame's page says it sends the frame (an off-site meta refresh), for `leftSite`.
+let leaving: string | null = null
+const acted = () => {
+  undone = 0
+}
 let pendingFocus: string | null = null
 let hovered: string | null = null
 const pinEls = new Map<string, HTMLButtonElement>()
@@ -335,7 +347,10 @@ function checkSelection(settle = 50) {
     const key = anchor ? `${anchor.selector}|${anchor.quote}|${anchor.docX},${anchor.docY}` : ''
     if (key === lastQuote) return
     lastQuote = key
-    if (anchor) post({ type: 'textSelected', anchor })
+    if (anchor) {
+      const text = win.getSelection()?.toString().slice(0, SELECTED_TEXT_MAX)
+      post({ type: 'textSelected', anchor, ...(text ? { text } : {}) })
+    }
   }, settle)
 }
 
@@ -350,7 +365,17 @@ function onKey(e: KeyboardEvent) {
   if (placing) {
     setPlacing(false)
     post({ type: 'pinCancelled' })
-  } else post({ type: 'escape' })
+    return
+  }
+  clearSelection()
+  post({ type: 'escape' })
+}
+
+/** Unselect the text selected in the page, which then counts as a new selection if made again. */
+function clearSelection() {
+  site()?.getSelection()?.removeAllRanges()
+  clearTimeout(selectionTimer)
+  lastQuote = ''
 }
 
 /** Hook into a freshly loaded page of the site. */
@@ -373,6 +398,8 @@ function attach(win: Window) {
   doc.addEventListener('click', onClick, true)
   doc.addEventListener('submit', onSubmit, true)
   doc.addEventListener('keydown', onKey)
+  doc.addEventListener('keydown', acted, true)
+  doc.addEventListener('pointerdown', acted, true)
   doc.addEventListener('pointerup', () => checkSelection())
   doc.addEventListener('keyup', () => checkSelection())
   doc.addEventListener('selectionchange', () => checkSelection(600))
@@ -392,15 +419,28 @@ function attach(win: Window) {
 }
 
 frame.addEventListener('load', () => {
+  if (stopped) return
   const win = site()
   if (!win) {
     // Another origin (or the shell itself) got into the frame: go back to the last page of the
-    // site, and to the home page if that keeps failing.
+    // site, then the home page, then stop: a page that redirects off the site would otherwise
+    // load and leave for ever, flickering between the two.
     undone++
-    frame.src = undone > 2 ? '/' : lastGood
+    const to = undoTarget(undone, lastGood)
+    if (to !== null) {
+      frame.src = to
+      return
+    }
+    stopped = true
+    frame.src = 'about:blank'
+    post({ type: 'leftSite', href: leaving })
     return
   }
-  undone = 0
+  const refresh = win.document
+    .querySelector('meta[http-equiv="refresh" i]')
+    ?.getAttribute('content')
+  const target = refreshTarget(refresh ?? null, win.location.href)
+  leaving = target && leavesSite(target, origin) ? target.slice(0, 2048) : null
   if (preview) {
     // A picture of the page, not a window onto it: no scrollbar.
     win.document.documentElement.style.scrollbarWidth = 'none'
@@ -961,7 +1001,8 @@ window.addEventListener('message', e => {
   const m = parsed.data
   switch (m.type) {
     case 'navigate': {
-      undone = 0
+      acted()
+      stopped = false
       const win = site()
       const to = framedPath(m.path, origin)
       if (win) win.location.assign(to)
@@ -970,6 +1011,9 @@ window.addEventListener('message', e => {
     }
     case 'reload':
       site()?.location.reload()
+      break
+    case 'clearSelection':
+      clearSelection()
       break
     case 'placing':
       setPlacing(m.on)

@@ -57,6 +57,9 @@ export const BridgeCursorSchema = z.object({
 export type BridgeCursor = z.infer<typeof BridgeCursorSchema>
 
 /** shell → page */
+/** The most selected text the shell sends with a selection, for copying it. */
+export const SELECTED_TEXT_MAX = 100_000
+
 export const ShellMessageSchema = z.discriminatedUnion('type', [
   z.object({ ...tag, type: z.literal('ready') }),
   /** the frame is on `path` (normalised, see normalizeCommentPath) with fragment `hash` ('' or '#…') */
@@ -68,14 +71,27 @@ export const ShellMessageSchema = z.discriminatedUnion('type', [
    * anchor, made as when it was placed. Sent once a drag ends, or once arrow keys pause.
    */
   z.object({ ...tag, type: z.literal('pinAdjusted'), id: z.string(), anchor: CommentAnchorSchema }),
-  /** the reviewer selected text in the page: an anchor on it, with its quote */
-  z.object({ ...tag, type: z.literal('textSelected'), anchor: CommentAnchorSchema }),
+  /**
+   * the reviewer selected text in the page: an anchor on it, with its quote, and the text as
+   * selected (the quote is trimmed and shortened; this is what copying it copies)
+   */
+  z.object({
+    ...tag,
+    type: z.literal('textSelected'),
+    anchor: CommentAnchorSchema,
+    text: z.string().max(SELECTED_TEXT_MAX).optional(),
+  }),
   z.object({ ...tag, type: z.literal('pinCancelled') }),
   z.object({ ...tag, type: z.literal('pinClicked'), id: z.string() }),
   /** this reviewer's pointer on the page; null when it left the frame */
   z.object({ ...tag, type: z.literal('cursor'), anchor: CommentAnchorSchema.nullable() }),
   /** a link or form to another origin, stopped: the frame stays on the site */
   z.object({ ...tag, type: z.literal('blocked'), href: z.string().max(2048) }),
+  /**
+   * the page kept sending the frame off the site as it loaded (a redirect), so the shell stopped
+   * loading it: where it was going when the page says (a meta refresh), else null
+   */
+  z.object({ ...tag, type: z.literal('leftSite'), href: z.string().max(2048).nullable() }),
   z.object({ ...tag, type: z.literal('escape') }),
   /** the pointer is over a pin (its thread's id), or left it (null): the panel marks the thread */
   z.object({ ...tag, type: z.literal('pinHovered'), id: z.string().nullable() }),
@@ -101,6 +117,8 @@ export const PageMessageSchema = z.discriminatedUnion('type', [
   /** load `path` (site-relative, may carry `?query` and `#hash`) in the frame */
   z.object({ ...tag, type: z.literal('navigate'), path: z.string().max(COMMENT_PATH_MAX * 2) }),
   z.object({ ...tag, type: z.literal('reload') }),
+  /** the new comment no longer holds the text selected in the page: unselect it */
+  z.object({ ...tag, type: z.literal('clearSelection') }),
   z.object({ ...tag, type: z.literal('placing'), on: z.boolean() }),
   /** the pins on the frame's current page */
   z.object({ ...tag, type: z.literal('pins'), pins: z.array(BridgePinSchema) }),

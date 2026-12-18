@@ -13,6 +13,8 @@ Up to 0.6.0, each release was the CLI's alone (tagged `cli-v<version>`).
 
 ## Unreleased
 
+## 0.27.1 (2026-12-18)
+
 - **Review mode stops on a page that redirects off the site.** The frame used to undo the redirect
   and load the page again for ever, flickering between the two sites. Now a meta refresh to another
   site is cancelled, so the page stays, and a message says where it goes, with **Open in new tab**;

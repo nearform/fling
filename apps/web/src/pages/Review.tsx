@@ -279,6 +279,8 @@ function ReviewSession({
     anchor: CommentAnchor
     at: FrameLocation
     from: 'placed' | 'selection'
+    /** the text as selected in the page, for copying it */
+    text?: string
   } | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   // The thread whose pin the pointer is over in the page.
@@ -582,7 +584,14 @@ function ReviewSession({
         if (!list.can.create || formsTab) break
         setTab('comments')
         setPin(p =>
-          p?.from === 'placed' ? p : { anchor: m.anchor, at: atRef.current, from: 'selection' }
+          p?.from === 'placed'
+            ? p
+            : {
+                anchor: m.anchor,
+                at: atRef.current,
+                from: 'selection',
+                ...(m.text ? { text: m.text } : {}),
+              }
         )
         // The panel opens on the composer, holding the quote and focused, ready to type. The
         // frame reports a selection only once it has settled, so on a phone this follows the
@@ -631,9 +640,21 @@ function ReviewSession({
           action: { label: 'Open in new tab', href: m.href },
         })
         break
+      case 'leftSite':
+        showToast(
+          m.href
+            ? `This page redirects off the site, to ${linkHost(m.href)}`
+            : 'This page keeps leaving the site, so it can’t be shown here',
+          'info',
+          10000,
+          m.href ? { action: { label: 'Open in new tab', href: m.href } } : undefined
+        )
+        break
       case 'escape':
+        // Esc in the page unselects its text (the shell did), and the new comment lets go of it.
         setSelectedId(null)
         setPlacing(false)
+        setPin(p => (p?.from === 'selection' ? null : p))
         break
     }
   }
@@ -677,6 +698,15 @@ function ReviewSession({
     if (ready) post({ type: 'placing', on: placing })
   }, [ready, placing, post])
   const hoverPin = useCallback((id: string | null) => post({ type: 'hoverPin', id }), [post])
+
+  // Text selected in the page stays selected while the new comment holds it: when the comment is
+  // posted, cancelled or pinned elsewhere, the page unselects it.
+  const heldSelection = useRef(false)
+  useEffect(() => {
+    const holds = pin?.from === 'selection'
+    if (heldSelection.current && !holds && ready) post({ type: 'clearSelection' })
+    heldSelection.current = holds
+  }, [pin, ready, post])
 
   // A pin belongs to the page it was placed on: moving on drops it.
   useEffect(() => {
@@ -1052,6 +1082,7 @@ function ReviewSession({
                   path={at.path}
                   canCreate={list.can.create}
                   pin={pin?.anchor ?? null}
+                  selectedText={pin?.text ?? pin?.anchor.quote}
                   placing={placing}
                   focusRequest={composeRequest}
                   onPlacing={setPlacing}

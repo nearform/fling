@@ -356,18 +356,6 @@ export function offscreenPins(
   return out
 }
 
-/**
- * Where the frame goes after a load the shell cannot keep (another origin, or the shell itself),
- * the `undone`th since the reviewer last did anything: back to the last page of the site, then
- * the home page; null once that has failed too, so a page that sends the frame away as it loads
- * (a meta refresh, a script setting `location`) is not loaded again and again.
- */
-export function undoTarget(undone: number, lastGood: string): string | null {
-  if (undone <= 2) return lastGood
-  if (undone === 3 && lastGood !== '/') return '/'
-  return null
-}
-
 /** Where a `<meta http-equiv="refresh">`'s `content` sends the page (absolute); null for a reload. */
 export function refreshTarget(content: string | null, base: string): string | null {
   const m = content?.match(/^\s*[\d.]*\s*(?:[;,]\s*(?:url\s*=\s*)?|url\s*=\s*)(['"]?)(.+?)\1\s*$/i)

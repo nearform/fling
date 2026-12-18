@@ -17,7 +17,6 @@ import {
   refreshTarget,
   resolveAnchor,
   type SelectorNode,
-  undoTarget,
 } from '../src/lib/review-shell'
 
 /** A tiny element tree: enough of the DOM for buildSelector. */
@@ -376,21 +375,6 @@ describe('adjusting a pin', () => {
       { selector: 'section', box: section }
     )
     expect(anchor).toMatchObject({ docX: 100, docY: 100, docW: 200, docH: 100, ew: 40, eh: 25 })
-  })
-})
-
-describe('undoTarget', () => {
-  it('goes back to the last page twice, then home, then stops', () => {
-    expect([1, 2, 3, 4].map(n => undoTarget(n, '/deck.html'))).toEqual([
-      '/deck.html',
-      '/deck.html',
-      '/',
-      null,
-    ])
-  })
-
-  it('stops after the third when the last page is the home page (a redirecting index.html)', () => {
-    expect([1, 2, 3].map(n => undoTarget(n, '/'))).toEqual(['/', '/', null])
   })
 })
 

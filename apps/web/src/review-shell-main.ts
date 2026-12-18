@@ -9,8 +9,10 @@
  * - it keeps the frame on the site: a link or form to another origin does nothing and is reported
  *   (`blocked`; the page offers to open it in a new tab, on the reviewer's own click), same-origin
  *   `_top`/`_parent` links stay in the frame, and a load it cannot read (another origin) or of the
- *   shell itself is undone; a page that keeps sending the frame away as it loads (a redirect off
- *   the site) is undone a few times, then left (`leftSite`), until the reviewer acts again;
+ *   shell itself is undone when the reviewer caused it; a page that sends the frame off the site by
+ *   itself (a redirect) is not loaded again, which would only redirect again: an off-site meta
+ *   refresh is cancelled as the page loads, so the page stays, and any other redirect leaves the
+ *   frame blank; either way the page hears where it was going (`leftSite`);
  * - pins: placed on a click (the element under it, as an anchor) or a drag (a box, on the
  *   element that holds it), in comment mode or with Alt held, drawn where their anchors resolve now, following scroll, resizes and
  *   DOM changes; the selected one also outlines its area or highlights its quoted text; clicking
@@ -71,7 +73,6 @@ import {
   offscreenPins,
   refreshTarget,
   resolveAnchor,
-  undoTarget,
   type Viewport,
 } from './lib/review-shell'
 import { isTyping, SHORTCUT_KEYS } from './lib/review-shortcuts'
@@ -94,14 +95,16 @@ let pins: BridgePin[] = []
 let cursors: BridgeCursor[] = []
 let placing = false
 let lastGood = start
-// Loads undone since the reviewer last acted (a key, a press, a page's `navigate`): a page that
-// redirects off the site loads with no one acting, so the count grows until the shell stops.
-let undone = 0
+// Whether the reviewer did anything (a key, a press, a page's `navigate`) since the frame's page
+// loaded: a load off the site without that is the page redirecting itself.
+let actedSinceLoad = false
+// The frame left the site by itself and was not loaded again, until the page's next `navigate`.
 let stopped = false
-// Where the frame's page says it sends the frame (an off-site meta refresh), for `leftSite`.
+// Where the frame's page sends it off the site (a meta refresh), and whether the page heard so.
 let leaving: string | null = null
+let toldLeaving = false
 const acted = () => {
-  undone = 0
+  actedSinceLoad = true
 }
 let pendingFocus: string | null = null
 let hovered: string | null = null
@@ -422,25 +425,26 @@ frame.addEventListener('load', () => {
   if (stopped) return
   const win = site()
   if (!win) {
-    // Another origin (or the shell itself) got into the frame: go back to the last page of the
-    // site, then the home page, then stop: a page that redirects off the site would otherwise
-    // load and leave for ever, flickering between the two.
-    undone++
-    const to = undoTarget(undone, lastGood)
-    if (to !== null) {
-      frame.src = to
+    // Another origin (or the shell itself) got into the frame. When the reviewer did that (a
+    // script behind a button), go back to the last page of the site. When nobody did, the page
+    // redirected itself, and loading it again would only redirect again, for ever: stop.
+    if (actedSinceLoad) {
+      actedSinceLoad = false
+      frame.src = lastGood
       return
     }
     stopped = true
     frame.src = 'about:blank'
-    post({ type: 'leftSite', href: leaving })
+    if (!toldLeaving) post({ type: 'leftSite', href: leaving })
     return
   }
-  const refresh = win.document
-    .querySelector('meta[http-equiv="refresh" i]')
-    ?.getAttribute('content')
-  const target = refreshTarget(refresh ?? null, win.location.href)
-  leaving = target && leavesSite(target, origin) ? target.slice(0, 2048) : null
+  actedSinceLoad = false
+  toldLeaving = false
+  leaving = cancelLeavingRefresh(win)
+  if (leaving) {
+    toldLeaving = true
+    post({ type: 'leftSite', href: leaving })
+  }
   if (preview) {
     // A picture of the page, not a window onto it: no scrollbar.
     win.document.documentElement.style.scrollbarWidth = 'none'
@@ -456,6 +460,21 @@ frame.addEventListener('load', () => {
     } catch {}
   }
 })
+
+/**
+ * Cancel the page's meta refresh when it would send the frame off the site, so the page stays in
+ * the frame; where it was going, else null. Stopping the window cancels a refresh not yet due.
+ */
+function cancelLeavingRefresh(win: Window): string | null {
+  for (const meta of win.document.querySelectorAll('meta[http-equiv="refresh" i]')) {
+    const target = refreshTarget(meta.getAttribute('content'), win.location.href)
+    if (target && leavesSite(target, origin)) {
+      win.stop()
+      return target.slice(0, 2048)
+    }
+  }
+  return null
+}
 
 // --- preview mode: a thumbnail ------------------------------------------------------------------
 

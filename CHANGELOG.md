@@ -14,8 +14,9 @@ Up to 0.6.0, each release was the CLI's alone (tagged `cli-v<version>`).
 ## Unreleased
 
 - **Review mode stops on a page that redirects off the site.** The frame used to undo the redirect
-  and load the page again for ever, flickering between the two sites; now it tries a few times, then
-  stops and says where the page goes, with **Open in new tab**.
+  and load the page again for ever, flickering between the two sites. Now a meta refresh to another
+  site is cancelled, so the page stays, and a message says where it goes, with **Open in new tab**;
+  a page whose script sends it away as it opens is not loaded again, and the frame is left blank.
 - **Copy and cancel selected text in review mode.** Selecting text in the page focuses the new
   comment; Ctrl+C (⌘C) there copies the selected text, and Esc unselects it in the page as it
   cancels the comment.

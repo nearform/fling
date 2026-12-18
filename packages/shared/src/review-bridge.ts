@@ -88,8 +88,8 @@ export const ShellMessageSchema = z.discriminatedUnion('type', [
   /** a link or form to another origin, stopped: the frame stays on the site */
   z.object({ ...tag, type: z.literal('blocked'), href: z.string().max(2048) }),
   /**
-   * the page kept sending the frame off the site as it loaded (a redirect), so the shell stopped
-   * loading it: where it was going when the page says (a meta refresh), else null
+   * the page sends the frame off the site by itself (a redirect), which the shell does not follow:
+   * where it goes when the page says (a meta refresh, cancelled), else null (the frame is blank)
    */
   z.object({ ...tag, type: z.literal('leftSite'), href: z.string().max(2048).nullable() }),
   z.object({ ...tag, type: z.literal('escape') }),

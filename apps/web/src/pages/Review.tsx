@@ -644,7 +644,7 @@ function ReviewSession({
         showToast(
           m.href
             ? `This page redirects off the site, to ${linkHost(m.href)}`
-            : 'This page keeps leaving the site, so it can’t be shown here',
+            : 'This page leaves the site as it opens, so it can’t be shown here',
           'info',
           10000,
           m.href ? { action: { label: 'Open in new tab', href: m.href } } : undefined

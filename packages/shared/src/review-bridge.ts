@@ -11,6 +11,15 @@
 // names; the page: the site URL's origin) and parses it with these schemas; anything else is
 // ignored. Messages carry `fling: 'review'` so other postMessage traffic is told apart.
 //
+// Suggested edits (the `suggestEdits` capability): the page says what the frame should do
+// (`suggestMode`: suggesting on or off, the suggestions shown or not, on which page and file of which
+// version, and the suggestions to lay over it; `suggestionsChanged` when only those change). The
+// shell reads the page's file itself, from its own origin, analyses the framed page against it with
+// @fling/doc's editor, lays the suggestions over it and, while suggesting, turns clicks into editing.
+// It reports which blocks take suggestions (`suggestAnalysis`) and each settled change: a suggestion
+// with the hash of the block as the file has it (`suggestCommit`), or a block put back as published
+// (`suggestRevert`). The page sends them to the API; the shell holds no suggestions of its own.
+//
 // In preview mode (`previewShellUrl`: the site page's live preview, thumbnails.ts) the shell frames
 // the home page and does nothing but load it, and, when the page asks (`capture`, naming the
 // site's current version), draw it as a thumbnail and send it back with the version it shows
@@ -20,6 +29,7 @@
 import { z } from 'zod'
 import { COMMENT_PATH_MAX, CommentAnchorSchema } from './comments.ts'
 import { REVIEW_SHELL } from './route-keys.ts'
+import { CreateSuggestionRequestSchema, SuggestionChainSchema } from './suggestions.ts'
 
 /** `captureFailed`'s reason when the sites host still serves another version than the one asked. */
 export const CAPTURE_STALE = 'stale'
@@ -55,6 +65,28 @@ export const BridgeCursorSchema = z.object({
   anchor: CommentAnchorSchema,
 })
 export type BridgeCursor = z.infer<typeof BridgeCursorSchema>
+
+/** The most a laid suggestion's new contents may weigh: the API's own limit. */
+export const BRIDGE_AFTER_MAX = 64 * 1024
+
+/** A suggestion as the shell lays it over the page: where, what, and who made it (for the mark). */
+export const BridgeSuggestionSchema = z.object({
+  chain: SuggestionChainSchema,
+  kind: z.enum(['inner', 'outer']),
+  table: z.boolean(),
+  after: z.string().max(BRIDGE_AFTER_MAX),
+  by: z.string().max(100),
+})
+export type BridgeSuggestion = z.infer<typeof BridgeSuggestionSchema>
+
+/** How many of the page's blocks were refused for one reason (@fling/doc's `REASONS`). */
+export const BridgeRefusalSchema = z.object({
+  reason: z.string().max(200),
+  count: z.number().int().min(1),
+})
+export type BridgeRefusal = z.infer<typeof BridgeRefusalSchema>
+
+const file = z.string().max(1024)
 
 /** shell → page */
 /** The most selected text the shell sends with a selection, for copying it. */
@@ -100,6 +132,34 @@ export const ShellMessageSchema = z.discriminatedUnion('type', [
    * site still gets the key (the shell doesn't prevent its default)
    */
   z.object({ ...tag, type: z.literal('shortcut'), key: z.string().max(16) }),
+  /**
+   * suggested edits: which of the page's blocks take suggestions (`editable`) and how many are
+   * refused, by reason; `problem` when the shell could not read the page's file
+   */
+  z.object({
+    ...tag,
+    type: z.literal('suggestAnalysis'),
+    file,
+    editable: z.number().int().min(0),
+    refused: z.array(BridgeRefusalSchema).max(10),
+    problem: z.string().max(300).optional(),
+  }),
+  /**
+   * a block's suggestion settled: the change to send (`file` as `suggestMode` named it, with the
+   * hash of the block as the file has it); the page adds the version
+   */
+  z.object({
+    ...tag,
+    type: z.literal('suggestCommit'),
+    ...CreateSuggestionRequestSchema.omit({ versionId: true }).shape,
+  }),
+  /** a block (its chain's key) is back as published: the reviewer's suggestion on it is dropped */
+  z.object({
+    ...tag,
+    type: z.literal('suggestRevert'),
+    file,
+    blockKey: z.string().max(4096),
+  }),
   /** preview mode: the thumbnail the page asked for, a PNG of the frame's viewport of `versionId` */
   z.object({
     ...tag,
@@ -127,6 +187,28 @@ export const PageMessageSchema = z.discriminatedUnion('type', [
   /** the pointer is over this pin's thread in the panel (null: over none): the shell marks the pin */
   z.object({ ...tag, type: z.literal('hoverPin'), id: z.string().nullable() }),
   z.object({ ...tag, type: z.literal('cursors'), cursors: z.array(BridgeCursorSchema) }),
+  /**
+   * suggested edits on the frame's page `path` (as `location` reported it): `on` makes its blocks
+   * editable, `show` lays `suggestions` over it; `file` is the version's file the page comes from
+   * (null: not an HTML file), `versionId` the version it is checked against. The shell applies it
+   * to every load of `path`, and undoes it on any other page.
+   */
+  z.object({
+    ...tag,
+    type: z.literal('suggestMode'),
+    on: z.boolean(),
+    show: z.boolean(),
+    path,
+    file: file.nullable(),
+    versionId: z.string().max(128).nullable(),
+    suggestions: z.array(BridgeSuggestionSchema).max(500),
+  }),
+  /** the suggestions to lay over the page changed (refetched): the block being typed in is left alone */
+  z.object({
+    ...tag,
+    type: z.literal('suggestionsChanged'),
+    suggestions: z.array(BridgeSuggestionSchema).max(500),
+  }),
   /**
    * preview mode: once the page has loaded and settled, draw it as a thumbnail (`captured`), only
    * if the sites host serves `versionId` (the site's current version, as the API says)

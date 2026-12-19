@@ -79,4 +79,93 @@ describe('review bridge', () => {
       }).success
     ).toBe(false)
   })
+
+  describe('suggested edits', () => {
+    const laid = {
+      chain: [
+        ['main', 1],
+        ['p', 2],
+      ] as [string, number][],
+      kind: 'inner' as const,
+      table: false,
+      after: 'We will <b>launch</b> it.',
+      by: 'Ana',
+    }
+    const beforeHash = 'a'.repeat(64)
+
+    it('round-trips the page telling the shell what to do, and the shell reporting back', () => {
+      const page = [
+        pageMessage({
+          type: 'suggestMode',
+          on: true,
+          show: true,
+          path: '/notes/',
+          file: 'notes/index.html',
+          versionId: 'v1',
+          suggestions: [laid],
+        }),
+        pageMessage({
+          type: 'suggestMode',
+          on: false,
+          show: false,
+          path: '/app',
+          file: null,
+          versionId: null,
+          suggestions: [],
+        }),
+        pageMessage({ type: 'suggestionsChanged', suggestions: [{ ...laid, table: true }] }),
+      ]
+      for (const m of page) expect(PageMessageSchema.parse(m)).toEqual(m)
+      const shell = [
+        shellMessage({
+          type: 'suggestCommit',
+          file: 'notes/index.html',
+          chain: laid.chain,
+          kind: 'outer',
+          table: false,
+          beforeHash,
+          after: '<ul><li>One</li></ul>',
+        }),
+        shellMessage({ type: 'suggestRevert', file: 'index.html', blockKey: 'main:1>p:2' }),
+        shellMessage({
+          type: 'suggestAnalysis',
+          file: 'index.html',
+          editable: 23,
+          refused: [{ reason: 'not in the file: built by script', count: 1 }],
+        }),
+        shellMessage({
+          type: 'suggestAnalysis',
+          file: 'index.html',
+          editable: 0,
+          refused: [],
+          problem: 'Could not read the page',
+        }),
+      ]
+      for (const m of shell) expect(ShellMessageSchema.parse(m)).toEqual(m)
+    })
+
+    it('refuses a commit the API would refuse: a bad hash, a chain from nowhere', () => {
+      const commit = {
+        fling: 'review',
+        type: 'suggestCommit',
+        file: 'index.html',
+        chain: laid.chain,
+        kind: 'inner',
+        table: false,
+        beforeHash,
+        after: 'x',
+      }
+      expect(ShellMessageSchema.safeParse(commit).success).toBe(true)
+      expect(ShellMessageSchema.safeParse({ ...commit, beforeHash: 'nothex' }).success).toBe(false)
+      expect(ShellMessageSchema.safeParse({ ...commit, chain: [] }).success).toBe(false)
+      expect(ShellMessageSchema.safeParse({ ...commit, kind: 'both' }).success).toBe(false)
+      expect(
+        PageMessageSchema.safeParse({
+          fling: 'review',
+          type: 'suggestionsChanged',
+          suggestions: [{ ...laid, chain: [['P', 1]] }],
+        }).success
+      ).toBe(false)
+    })
+  })
 })

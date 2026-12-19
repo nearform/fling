@@ -85,7 +85,8 @@ variable "github" {
   description = <<-EOT
     The repository whose deploy workflow ships Fling (the upstream repository, or your fork). Trust
     is on GitHub's numeric ids (gh api repos/<owner>/<repo> --jq '.owner.id, .id'), which survive a
-    rename. Only jobs in the named GitHub environment can deploy.
+    rename. Only jobs in the named GitHub environment, in a workflow dispatched from `branch`, can
+    deploy.
   EOT
   type = object({
     owner       = string
@@ -93,6 +94,7 @@ variable "github" {
     repo        = string
     repo_id     = string
     environment = optional(string, "gcp")
+    branch      = optional(string, "main")
   })
 }
 

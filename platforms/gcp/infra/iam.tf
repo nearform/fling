@@ -74,13 +74,17 @@ resource "google_iam_workload_identity_pool_provider" "github" {
     "attribute.repository_id"       = "assertion.repository_id"
     "attribute.repository_owner_id" = "assertion.repository_owner_id"
     "attribute.environment"         = "assertion.environment"
+    "attribute.ref"                 = "assertion.ref"
   }
 
-  # Numeric ids survive a rename; the environment's protection rules decide who may deploy.
+  # Numeric ids survive a rename. The deploy workflow is dispatched from the deploy branch only, so
+  # a job in the environment that runs a workflow file from any other branch gets no token, whatever
+  # the environment's own protection rules are.
   attribute_condition = join(" && ", [
     "assertion.repository_owner_id == '${var.github.owner_id}'",
     "assertion.repository_id == '${var.github.repo_id}'",
     "assertion.environment == '${var.github.environment}'",
+    "assertion.ref == 'refs/heads/${var.github.branch}'",
   ])
 
   oidc {

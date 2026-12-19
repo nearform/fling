@@ -94,7 +94,7 @@ release of the module (`?ref=infra-gcp-v<x.y.z>`), and fill in its values:
 | `bucket_prefix` | Keeps the bucket's name globally unique |
 | `hostname` | `$APP_HOST` |
 | `dns_zone` | A Cloud DNS managed zone in the project that holds the hostname: the module adds the records. `null`: add the `dns_records` output yourself |
-| `github` | The deploying repository's owner and name with their numeric ids (`gh api repos/<owner>/<repo> --jq '.owner.id, .id'`), and the GitHub environment (default `gcp`) |
+| `github` | The deploying repository's owner and name with their numeric ids (`gh api repos/<owner>/<repo> --jq '.owner.id, .id'`), the GitHub environment (default `gcp`) and the branch deploys are dispatched from (default `main`) |
 | `instance` | The instance's own values ([Instance configuration](../aws/DEPLOY.md#instance-configuration)); they become `INSTANCE` in the deploy output |
 | `environment` | Extra environment variables for the service (not secret) |
 | `service` | `cpu`, `memory`, `min_instances` (0 scales to zero), `max_instances` (1 by default), `concurrency`, `timeout_seconds` |
@@ -159,13 +159,20 @@ terraform output -json deploy | gh variable set GCP_DEPLOY_CONFIG -R <owner>/<re
 | `INSTANCE` | The instance's own values (from `instance`), built into the image as `instance.json` |
 
 Nothing in it is secret. Then create the GitHub environment the module trusts (`gcp` unless you
-named another in `github.environment`), with whatever protection rules you want on deploys:
+named another in `github.environment`), with deployments from `main` only, and add any other
+protection rules you want (reviewers, for instance):
 
 ```bash
-gh api -X PUT repos/<owner>/<repo>/environments/gcp
+gh api -X PUT repos/<owner>/<repo>/environments/gcp \
+  -F 'deployment_branch_policy[protected_branches]=false' \
+  -F 'deployment_branch_policy[custom_branch_policies]=true'
+gh api -X POST repos/<owner>/<repo>/environments/gcp/deployment-branch-policies \
+  -f name=main -f type=branch
 ```
 
-Only jobs in that environment, in that repository (by id), can become the deploy service account.
+Only jobs in that environment, in that repository (by id), in a workflow dispatched from `main`
+(`github.branch`), can become the deploy service account. The branch rule is required: without it,
+anyone who can push a branch could run their own workflow file in the environment.
 
 ## First deploy
 

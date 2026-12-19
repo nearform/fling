@@ -191,8 +191,17 @@ restart the app after changing one (`az containerapp revision restart`, or redep
    endpoint (an apex needs your DNS host's ALIAS or ANAME record) and, with mail, the sending
    domain's.
 4. **The GitHub environment**: in `$GITHUB_REPO`, create the environment `azure` (or the one in
-   `github.environment`); the deploy identity trusts only that environment's jobs. Add
-   reviewers or a branch rule if you want a deploy to need approval.
+   `github.environment`) with deployments from `main` only. The deploy identity trusts only that
+   environment's jobs, so the branch rule is what stops a workflow file pushed to another branch
+   from deploying. Add reviewers too if you want a deploy to need approval.
+
+   ```bash
+   gh api -X PUT repos/$GITHUB_REPO/environments/azure \
+     -F 'deployment_branch_policy[protected_branches]=false' \
+     -F 'deployment_branch_policy[custom_branch_policies]=true'
+   gh api -X POST repos/$GITHUB_REPO/environments/azure/deployment-branch-policies \
+     -f name=main -f type=branch
+   ```
 5. **The deploy config**:
 
    ```bash

@@ -63,3 +63,22 @@ describe('who can suggest edits', () => {
     expect(describeSuggest({ level: 'everyone' })).toMatch(/Everyone signed in/)
   })
 })
+
+import { fileForPath, pathForFile } from '../src/suggestions.ts'
+
+describe('fileForPath and pathForFile', () => {
+  it('maps pages to files as the sites router serves them', () => {
+    expect(fileForPath('/')).toBe('index.html')
+    expect(fileForPath('/notes/')).toBe('notes/index.html')
+    expect(fileForPath('/notes/page.html')).toBe('notes/page.html')
+    expect(fileForPath('/a%20b/')).toBe('a b/index.html')
+    expect(fileForPath('/notes')).toBeNull()
+    expect(fileForPath('/style.css')).toBeNull()
+    expect(fileForPath('/notes/?x=1#y')).toBe('notes/index.html')
+  })
+  it('maps files back to pages', () => {
+    expect(pathForFile('index.html')).toBe('/')
+    expect(pathForFile('notes/index.html')).toBe('/notes/')
+    expect(pathForFile('notes/page.html')).toBe('/notes/page.html')
+  })
+})

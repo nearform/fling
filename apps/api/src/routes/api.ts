@@ -6,6 +6,7 @@ import {
   ConnectionListSchema,
   CreateCommentRequestSchema,
   CreateGroupRequestSchema,
+  CreateSuggestionRequestSchema,
   DeleteSiteSecretResponseSchema,
   DeployResponseSchema,
   FinalizeResponseSchema,
@@ -24,6 +25,8 @@ import {
   OAuthRequestInfoSchema,
   PathDetailSchema,
   PathListSchema,
+  PublishSuggestionsRequestSchema,
+  PublishSuggestionsResponseSchema,
   PullResponseSchema,
   PutSiteSecretRequestSchema,
   PutSiteSecretResponseSchema,
@@ -58,6 +61,8 @@ import {
   SiteSchema,
   SiteSecretsResponseSchema,
   SiteWithAudienceSchema,
+  SuggestionListSchema,
+  SuggestionSchema,
   siteLabel,
   siteUrl,
   splitEmails,
@@ -71,6 +76,7 @@ import {
   UploadFinishRequestSchema,
   UploadFinishResponseSchema,
   VersionFilesSchema,
+  VersionSuggestionsSchema,
   WhySiteSchema,
 } from '@fling/shared'
 import { SiteMetricsSchema } from '@fling/shared/metrics'
@@ -97,6 +103,7 @@ import { pull, versionFiles } from '../pull.ts'
 import * as servers from '../servers/api.ts'
 import * as dataApi from '../servers/data-api.ts'
 import * as sites from '../sites.ts'
+import * as suggestions from '../suggestion-service.ts'
 import type { AppEnv } from '../types.ts'
 import { siteMetrics } from '../views.ts'
 import { adminRoutes } from './admin.ts'
@@ -337,6 +344,7 @@ apiRoutes.get('/sites/:name/pull', async c => {
   const pulled = await pull(c.get('deps'), c.get('user'), c.req.param('name'), {
     ...(versionId ? { versionId } : {}),
     ...(path !== undefined ? { path } : {}),
+    ...(c.req.query('suggestions') === '1' ? { suggestions: true } : {}),
   })
   c.header('Cache-Control', 'private, no-store')
   return c.json(PullResponseSchema.parse(pulled))
@@ -632,6 +640,66 @@ apiRoutes.delete('/sites/:name/comments/:id', async c => {
     c.req.param('id')
   )
   return c.body(null, 204)
+})
+
+// --- suggested edits (the `suggestEdits` capability; suggestion-service.ts) ---
+
+apiRoutes.get('/sites/:name/suggestions', async c => {
+  const path = pathParam(c.req.query('path'))
+  const list = await suggestions.listSuggestions(
+    c.get('deps'),
+    c.get('user'),
+    c.req.param('name'),
+    {
+      ...(path !== undefined ? { path } : {}),
+    }
+  )
+  c.header('Cache-Control', 'private, no-store')
+  return c.json(SuggestionListSchema.parse(list))
+})
+
+apiRoutes.post('/sites/:name/suggestions', async c => {
+  const input = await jsonBody(c, CreateSuggestionRequestSchema)
+  const made = await suggestions.createSuggestion(
+    c.get('deps'),
+    c.get('user'),
+    c.req.param('name'),
+    input
+  )
+  return c.json(SuggestionSchema.parse(made), 201)
+})
+
+apiRoutes.post('/sites/:name/suggestions/publish', async c => {
+  const req = await jsonBody(c, PublishSuggestionsRequestSchema)
+  const res = await suggestions.publishSuggestions(
+    c.get('deps'),
+    c.get('user'),
+    c.req.param('name'),
+    req,
+    principalOf(c)
+  )
+  return c.json(PublishSuggestionsResponseSchema.parse(res))
+})
+
+apiRoutes.delete('/sites/:name/suggestions/:id', async c => {
+  await suggestions.removeSuggestion(
+    c.get('deps'),
+    c.get('user'),
+    c.req.param('name'),
+    c.req.param('id')
+  )
+  return c.body(null, 204)
+})
+
+apiRoutes.get('/sites/:name/versions/:versionId/suggestions', async c => {
+  const credit = await suggestions.versionSuggestions(
+    c.get('deps'),
+    c.get('user'),
+    c.req.param('name'),
+    c.req.param('versionId'),
+    pathParam(c.req.query('path'))
+  )
+  return c.json(VersionSuggestionsSchema.parse(credit))
 })
 
 // --- site servers (the `servers` capability; servers/api.ts): secrets and logs ---

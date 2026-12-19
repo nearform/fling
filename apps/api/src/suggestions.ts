@@ -38,6 +38,8 @@ import { type Chain, isStale } from '@fling/doc/html'
 import {
   SuggestionChainSchema,
   type SuggestionCredit,
+  siteObjectKey,
+  type VersionSuggestionCounts,
   type VersionSuggestions,
   VersionSuggestionsSchema,
 } from '@fling/shared'
@@ -46,6 +48,8 @@ import type { Blobs } from './blobs/types.ts'
 import { suggestionsCreditKey } from './blobs/types.ts'
 import type { Config } from './config.ts'
 import type { DocLog, DocLogEntry } from './doc-log/types.ts'
+import { publishQuietly } from './live.ts'
+import type { Deps } from './types.ts'
 
 /** Suggested edits are on: an instance's review, so with comments (the `suggestEdits` capability). */
 export const suggestEditsOn = (config: Pick<Config, 'comments' | 'suggestions'>) =>
@@ -320,3 +324,103 @@ export async function writeVersionSuggestions(
   if (credit.took.length === 0 && credit.rejected.length === 0) return
   await blobs.putJson(suggestionsCreditKey(storageId, versionId), credit)
 }
+
+// --- taking suggestions in ---
+
+/**
+ * A version's files as text, by their path in the site (`prefix`: a Path's `<folder>/`), each read
+ * once: what `staleSuggestions` checks suggestions against. Null for a file the version doesn't
+ * have.
+ */
+export function versionSource(
+  blobs: Blobs,
+  storage: string,
+  versionId: string | null,
+  prefix = ''
+): (file: string) => Promise<string | null> {
+  const read = new Map<string, Promise<string | null>>()
+  return file => {
+    if (versionId === null || !file.startsWith(prefix)) return Promise.resolve(null)
+    let text = read.get(file)
+    if (!text) {
+      text = blobs
+        .get(siteObjectKey(storage, versionId, file.slice(prefix.length)))
+        .then(bytes => (bytes ? new TextDecoder().decode(bytes) : null))
+      read.set(file, text)
+    }
+    return text
+  }
+}
+
+/** What a new version of a target takes in (`planTakeIn`), recorded once it is live. */
+export interface TakeIn {
+  /** the suggestions asked for that are still open and fit the version it is published on */
+  took: Suggestion[]
+  /** rejected since the version before, for the credit */
+  rejected: Suggestion[]
+  /** the ids asked for that aren't taken in: no longer open, or their block changed */
+  skipped: string[]
+}
+
+/**
+ * What a publish to a target (`storage`, its pages under `prefix`) takes in: of `ids`, those still
+ * open whose block is as it was in `base`, the version the publish replaces; and what was rejected
+ * since then.
+ */
+export async function planTakeIn(
+  deps: Pick<Deps, 'docLog' | 'blobs'>,
+  storage: string,
+  prefix: string,
+  base: string | null,
+  ids: readonly string[]
+): Promise<TakeIn> {
+  const fold = await readSuggestions(deps.docLog, suggestionsDoc(storage))
+  const open = new Map(fold.open.map(s => [s.id, s]))
+  const asked = [...new Set(ids)]
+  const candidates = asked.flatMap(id => open.get(id) ?? [])
+  const stale = await staleSuggestions(candidates, versionSource(deps.blobs, storage, base, prefix))
+  const took = candidates.filter(s => !stale.has(s.id))
+  const taken = new Set(took.map(s => s.id))
+  return { took, rejected: fold.rejected, skipped: asked.filter(id => !taken.has(id)) }
+}
+
+/** A version's counts for the history line, or undefined when it has nothing to credit. */
+export function takeInCounts(plan: TakeIn): VersionSuggestionCounts | undefined {
+  if (plan.took.length === 0 && plan.rejected.length === 0) return undefined
+  return {
+    took: plan.took.length,
+    rejected: plan.rejected.length,
+    by: [...new Set(plan.took.map(s => s.by))],
+  }
+}
+
+/**
+ * Once `versionId` is live: its credit (`writeVersionSuggestions`), a `taken` entry that closes what
+ * it took in and starts the next version's rejected afresh, and the log compacted. The site's live
+ * room hears of it. Nothing when it has nothing to credit.
+ */
+export async function recordTakeIn(
+  deps: Deps,
+  site: { id: string },
+  storage: string,
+  versionId: string,
+  plan: TakeIn,
+  by: string
+) {
+  if (!takeInCounts(plan)) return
+  const at = deps.clock.now().toISOString()
+  await writeVersionSuggestions(deps.blobs, storage, versionId, {
+    took: plan.took.map(s => creditOf(s, by, at)),
+    rejected: plan.rejected.map(s => creditOf(s, by, at)),
+  })
+  const doc = suggestionsDoc(storage)
+  await appendSuggestions(deps.docLog, doc, by, at, [
+    { kind: 'taken', body: { ids: plan.took.map(s => s.id), versionId, by } },
+  ])
+  await compactSuggestions(deps.docLog, doc)
+  await suggestionsChanged(deps, site.id)
+}
+
+/** Tell the site's live room its suggestions changed, so open review pages refetch them. */
+export const suggestionsChanged = (deps: Deps, siteId: string) =>
+  publishQuietly(deps, siteId, { type: 'suggestions' })

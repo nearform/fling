@@ -16,6 +16,7 @@ import {
 } from './site-roles.ts'
 import { ServerConfigSchema, SiteDataIndexChangesSchema, SiteServerSchema } from './site-server.ts'
 import { SuggestInputSchema, SuggestSettingSchema } from './suggest.ts'
+import { SuggestionSchema, VersionSuggestionCountsSchema } from './suggestions.ts'
 import { EmailInputSchema } from './text.ts'
 import { ThumbnailSchema, ThumbnailStampSchema } from './thumbnails.ts'
 
@@ -114,6 +115,11 @@ export const VersionSchema = z.object({
   base: z.string().optional(),
   /** it has a site server (`servers` capability) */
   server: z.boolean().optional(),
+  /**
+   * the suggested edits it took in, and those rejected since the version before it
+   * (`suggestEdits` capability): the history line. GET …/versions/:id/suggestions has them
+   */
+  suggestions: VersionSuggestionCountsSchema.optional(),
   createdAt: z.string(),
 })
 export type Version = z.infer<typeof VersionSchema>
@@ -279,6 +285,14 @@ export const PullResponseSchema = z.object({
    * when it has no server. `fling.json` is a build input, never one of the `files`.
    */
   server: ServerConfigSchema.optional(),
+  /**
+   * with `?suggestions=1`, to whoever takes the target's suggestions in (`suggestEdits`): its open
+   * suggested edits that still fit the version pulled, to splice into the files
+   * (`applySuggestions` in @fling/doc) and send back as the deploy's `suggestions`, and the ids of
+   * those whose block changed since (left out)
+   */
+  suggestions: z.array(SuggestionSchema).optional(),
+  staleSuggestions: z.array(z.string()).optional(),
 })
 export type PullResponse = z.infer<typeof PullResponseSchema>
 
@@ -327,6 +341,10 @@ export type WhySite = z.infer<typeof WhySiteSchema>
  * `forms` (`forms` capability; forms.ts) is the new version's forms config, from `fling.forms.json`
  * (never itself a file of the site), or `null` for none. Omitted, a publish on a base keeps the
  * base's forms, and any other deploy has none. A Path's version keeps its own, beside it.
+ *
+ * `suggestions` (`suggestEdits` capability) are the ids of the suggested edits a pull spliced into
+ * the files: as the new version goes live, each one still open and still fitting the base is taken
+ * in (credited to the version, gone from the open list); the rest are reported back as skipped.
  */
 export const DeployRequestSchema = z
   .object({
@@ -342,6 +360,7 @@ export const DeployRequestSchema = z
     forms: FormsConfigSchema.nullable().optional(),
     server: ServerConfigSchema.optional(),
     confirmPublicServer: z.boolean().optional(),
+    suggestions: z.array(z.string().min(1).max(64)).max(500).optional(),
   })
   .superRefine((req, ctx) => {
     const issue = (message: string) => ctx.addIssue({ code: 'custom', message })
@@ -364,12 +383,15 @@ export const UploadSchema = z.object({
  * Something the publisher (often an agent) may want to act on, besides the result
  * (`paths` capability): `paths_index_missing`, the site has several Paths and its home page
  * doesn't list them (offer a Paths index: paths-templates.ts); `paths_block_hidden`, the site's
- * own files under these folders are hidden by its Paths of the same name (`folders`).
+ * own files under these folders are hidden by its Paths of the same name (`folders`);
+ * `suggestions_off` (`suggestEdits` capability), an html site nobody can suggest edits to: mention
+ * once, with `url`, that people could, and turn it on only when the user says who.
  */
 export const PublishHintSchema = z.object({
-  code: z.enum(['paths_index_missing', 'paths_block_hidden']),
+  code: z.enum(['paths_index_missing', 'paths_block_hidden', 'suggestions_off']),
   message: z.string(),
   folders: z.array(z.string()).optional(),
+  url: z.string().optional(),
 })
 export type PublishHint = z.infer<typeof PublishHintSchema>
 
@@ -409,6 +431,8 @@ export const FinalizeResponseSchema = z.object({
   hints: z.array(PublishHintSchema).optional(),
   /** how its site data's indexes changed to the ones its `fling.json` declares */
   indexes: SiteDataIndexChangesSchema.optional(),
+  /** the deploy's `suggestions`: taken in, and skipped (no longer open, or their block changed) */
+  suggestions: z.object({ took: z.array(z.string()), skipped: z.array(z.string()) }).optional(),
 })
 
 /**

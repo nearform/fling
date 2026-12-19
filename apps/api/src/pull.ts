@@ -25,6 +25,10 @@
  * for other versions. Its files are the Path's, named within it (`pullable`) and, in the API's
  * answer, by site path (`<path>/…`).
  *
+ * With `suggestions`, someone who takes the target's suggested edits in (`suggestion.take`) and
+ * pulls its current version also gets the open ones that still fit it, to splice into the files
+ * and name in the deploy that publishes them (suggestion-service.ts `suggestionsToPull`).
+ *
  * Listing a version's files (`versionFiles`) is reading its versions (`version.read`), for the
  * site's or a Path's, with no download.
  */
@@ -42,11 +46,12 @@ import { readForms } from './forms.ts'
 import { mapLimit } from './lib/concurrency.ts'
 import { notFound } from './lib/errors.ts'
 import { requireTarget } from './paths.ts'
-import { can } from './policy.ts'
+import { type Actor, can } from './policy.ts'
 import { configOf } from './servers/index.ts'
 import { detectGeneratedIndex, requireSiteAs, type StoredManifest } from './sites.ts'
 import type { SiteRecord, User } from './store/types.ts'
-import { targetOf } from './target.ts'
+import { suggestionsToPull } from './suggestion-service.ts'
+import { type Target, targetOf } from './target.ts'
 import type { Deps } from './types.ts'
 
 const PRESIGN_CONCURRENCY = 32
@@ -68,6 +73,9 @@ export async function pullable(
   opts: { versionId?: string; path?: string } = {}
 ): Promise<{
   site: SiteRecord
+  target: Target
+  /** the user resolved against the site */
+  actor: Actor
   storage: string
   versionId: string
   files: ManifestFile[]
@@ -97,6 +105,8 @@ export async function pullable(
   const builds = can(actor, 'version.read', target.policy)
   return {
     site,
+    target,
+    actor,
     storage: target.storage,
     versionId,
     files: manifest.files.filter(f => builds || !f.path.startsWith(FLING_PREFIX)).sort(byPath),
@@ -104,14 +114,27 @@ export async function pullable(
   }
 }
 
-/** GET /api/sites/:name/pull — the files to download, each with a signed URL, the forms and server config. */
+/**
+ * GET /api/sites/:name/pull — the files to download, each with a signed URL, the forms and server
+ * config; with `suggestions`, the target's suggested edits to take in, when the user takes them in
+ * and pulls the current version (suggestion-service.ts `suggestionsToPull`).
+ */
 export async function pull(
   deps: Deps,
   user: User,
   name: string,
-  opts: { versionId?: string; path?: string } = {}
+  opts: { versionId?: string; path?: string; suggestions?: boolean } = {}
 ): Promise<PullResponse> {
-  const { storage, versionId, files, server } = await pullable(deps, user, name, opts)
+  const { target, actor, storage, versionId, files, server } = await pullable(
+    deps,
+    user,
+    name,
+    opts
+  )
+  const suggested =
+    opts.suggestions && versionId === target.current
+      ? await suggestionsToPull(deps, actor, target)
+      : null
   const expiresAt = new Date(deps.clock.now().getTime() + PULL_URL_TTL_SECONDS * 1000)
   const forms = await readForms(deps, storage, versionId)
   const prefix = opts.path === undefined ? '' : `${opts.path}/`
@@ -131,6 +154,7 @@ export async function pull(
     expiresAt: expiresAt.toISOString(),
     ...(forms ? { forms } : {}),
     ...(server ? { server } : {}),
+    ...(suggested ? { suggestions: suggested.suggestions, staleSuggestions: suggested.stale } : {}),
   }
 }
 

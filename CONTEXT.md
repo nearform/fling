@@ -720,8 +720,27 @@ for its author with its text until they drop it. One whose block changed in the 
 **stale**, left out and kept for its author. Each version keeps its credit: the suggestions it
 took in and those rejected since the version before (`suggestionsCreditKey`,
 `sites/<storageId>/_suggestions/<versionId>.json`). A target's suggestions are a **DocLog** doc,
-`suggest/<siteId>` for the site's pages and `suggest/<siteId>/<folder>` for a Path's, folded into
-what is open, replaced and rejected (`foldSuggestions`).
+`suggest/<storage id>` (the site's id for its own pages, the Path record's id for a Path's, so a
+new Path at an old folder starts with none), folded into what is open, replaced and rejected
+(`foldSuggestions`), and dropped when the target is purged. A suggestion is **taken in** when a
+publish goes live with it: Publish accepted on the review page (`POST …/suggestions/publish`), or
+a deploy on a pulled base that names it (`DeployRequest.suggestions`, from `fling pull`, which
+splices the open suggestions into the files it writes); both splice with `applySuggestions` in
+`@fling/doc`, so every byte outside the suggested elements stays as the author wrote it.
+
+**Block** — the unit a suggestion changes: an element of a page's file that holds only text and
+inline elements (a paragraph, heading, list item, cell), a whole simple list, or a table once a
+row or column changes (`analyse` in `packages/doc/src/html/editor/analyse.ts`). It is named by its
+**chain**, the tag and position among same-tag siblings at each level from `<body>` (`Chain`,
+`chainKey` in `packages/doc/src/html/source.ts`), which means the same in the browser's DOM and in
+parse5's tree of the file. Only a block that is in the file with the same text takes suggestions;
+what a page's script built or changed stays read-only.
+
+**Suggest mode** — the review page's second mode beside Comment (`ModeSwitch`,
+`apps/web/src/components/review/`): the review shell makes the page's blocks contenteditable with
+`@fling/doc/html/editor` (`startSuggesting`), and each settled change is sent as a suggestion. Show
+suggestions lays open suggestions over the page in either mode, for people who can suggest; the
+live site never shows them.
 
 **DocLog** — the append-only log of a doc's entries (`seq`, `at`, `who`, `kind`, `body`), folded by
 its user into what the doc is now (`apps/api/src/doc-log/types.ts`). Appends racing on one doc all

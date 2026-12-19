@@ -34,6 +34,7 @@ Azure, DigitalOcean or self-hosted) with its own name, domains, sign-in and bran
 | `platforms/node` | The Node host (one server for the app and the sites), the Postgres `Table`, the SMTP mailer: shared by the Node-based platforms and runnable on its own. Its image (`Dockerfile`), Compose file and Helm chart (`deploy/`) are the self-host platform |
 | `platforms/s3` | `S3Blobs`, the `Blobs` adapter for any S3-compatible store (S3, Spaces, MinIO), shared by AWS and the Node host |
 | `packages/shared` | Contracts used by every app, including the sites' routing decision (`site-routing.ts`) |
+| `packages/doc` | The edit core, one copy: HTML suggestions' chains, file check, splice (parse5) and cleaning (`./html`, no DOM), and the browser editing module (`./html/editor`, tested in Vitest browser mode) |
 | `packages/conformance` | Suites every adapter must pass (Table, Blobs, RouteTable, Store, migrations) |
 | `packages/e2e` | The one scenario every platform passes on its local runtime (`pnpm e2e`) |
 | `edge` | The CloudFront Function, generated around `site-routing.ts` |

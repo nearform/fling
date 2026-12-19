@@ -46,6 +46,10 @@ FLING_TEST_COSMOS_ENDPOINT=http://localhost:8081 \
   pnpm --filter @fling/platform-azure test
 ```
 
+`@fling/doc`'s browser editing module is tested in headless Chromium (Vitest browser mode, through
+Playwright). Install the browser once with `pnpm --filter @fling/doc browsers`; CI installs it in
+the test job.
+
 The Postgres Table's suites also run on PGlite (Postgres in process) in every `pnpm gate`, so only
 the races on concurrent connections need the server.
 

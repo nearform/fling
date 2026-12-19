@@ -151,6 +151,10 @@ jobs:
           done
           docker logs firestore; docker logs gcs
           echo "::error::the Google Cloud emulators did not start"; exit 1
+      # Headless Chromium for @fling/doc's browser tests (Vitest browser mode): the editing module
+      # needs a real browser for contenteditable, selection and DOMPurify.
+      - name: Install Chromium for the browser tests
+        run: pnpm --filter @fling/doc exec playwright install --with-deps chromium
       - run: pnpm test
 
   e2e:

@@ -26,6 +26,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@fling/doc':
+        specifier: workspace:*
+        version: link:../../packages/doc
       '@fling/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -112,6 +115,9 @@ importers:
       '@fling/api':
         specifier: workspace:*
         version: link:../api
+      '@fling/doc':
+        specifier: workspace:*
+        version: link:../../packages/doc
       '@fling/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -130,6 +136,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@fling/doc':
+        specifier: workspace:*
+        version: link:../../packages/doc
       '@fling/shared':
         specifier: workspace:*
         version: link:../../packages/shared

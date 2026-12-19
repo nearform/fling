@@ -92,12 +92,40 @@ export function compareRows(a: PathRow, b: PathRow, sort: string): number {
 
 // --- Parsing -------------------------------------------------------------------------------------
 
-const OPENER = /<!--\s*fling:paths(?=\s|-->)([\s\S]*?)-->/g
 const CLOSER = /<!--\s*\/fling:paths\s*-->/g
 const EMPTY = /<!--\s*fling:empty\s*-->/
 const CONTROLS = /<!--\s*fling:paths-controls\s*-->/
 const LIST_OPENER = /<(?:ul|ol|dl|menu|table|thead|tbody|tfoot|tr)(?=[\s>])[^<>]*>\s*$/i
 const PLACEHOLDER = /\{\{\s*([A-Za-z_]\w*)\s*\}\}/g
+
+const isSpace = (c: string | undefined) => c !== undefined && /\s/.test(c)
+
+interface Opener {
+  index: number
+  /** just after its `-->` */
+  end: number
+  /** between `fling:paths` and `-->`: the options */
+  options: string
+}
+
+/**
+ * The first `<!-- fling:paths … -->` at or after `from` (`fling:paths` followed by a space or
+ * `-->`), or null. Forward searches only, and it stops at the first opener with no `-->` after it
+ * (no later one can have one either), so a page of unclosed openers reads in linear time.
+ */
+function nextOpener(html: string, from: number): Opener | null {
+  for (let at = html.indexOf('<!--', from); at >= 0; at = html.indexOf('<!--', at + 1)) {
+    let name = at + 4
+    while (isSpace(html[name])) name++
+    if (!html.startsWith('fling:paths', name)) continue
+    const after = name + 'fling:paths'.length
+    if (!isSpace(html[after]) && !html.startsWith('-->', after)) continue
+    const close = html.indexOf('-->', after)
+    if (close < 0) return null
+    return { index: at, end: close + 3, options: html.slice(after, close) }
+  }
+  return null
+}
 
 interface Block {
   kind: 'bare' | 'template'
@@ -111,19 +139,17 @@ interface Block {
 }
 
 function findBlock(html: string): Block | null {
-  OPENER.lastIndex = 0
-  const open = OPENER.exec(html)
+  const open = nextOpener(html, 0)
   if (!open) return null
-  const afterOpen = open.index + open[0].length
-  const options = open[1].trim().split(/\s+/).filter(Boolean)
-  OPENER.lastIndex = afterOpen
-  const next = OPENER.exec(html)
+  const afterOpen = open.end
+  const options = open.options.trim().split(/\s+/).filter(Boolean)
+  const next = nextOpener(html, afterOpen)
   CLOSER.lastIndex = afterOpen
   const close = CLOSER.exec(html)
+  CLOSER.lastIndex = 0
   const paired = close !== null && (next === null || close.index < next.index)
-  OPENER.lastIndex = paired && close ? close.index + close[0].length : afterOpen
-  const more = OPENER.exec(html) !== null
-  OPENER.lastIndex = 0
+  const more =
+    nextOpener(html, paired && close ? close.index + close[0].length : afterOpen) !== null
   if (!paired || !close) {
     return { kind: 'bare', start: open.index, end: afterOpen, options, item: '', empty: null, more }
   }
@@ -218,13 +244,26 @@ function values(p: PathListing): Record<string, string> {
 const rowHooks = (p: PathListing) =>
   ` data-fling-path data-folder="${esc(p.folder)}" data-title="${esc(p.title)}" data-updated="${esc(p.updated)}"`
 
-/** Adds the row hooks to the item's first element, or wraps a text-only item in a span. */
+/**
+ * Adds the row hooks to the item's first element (skipping comments), or wraps a text-only item
+ * in a span. One forward pass: a comment that never closes is skipped like any other text.
+ */
 function hookRow(item: string, p: PathListing): string {
-  const tags = /<!--[\s\S]*?-->|<([A-Za-z][\w:-]*)(?=[\s/>])/g
-  for (let m = tags.exec(item); m; m = tags.exec(item)) {
-    if (!m[1]) continue
-    const at = m.index + 1 + m[1].length
-    return item.slice(0, at) + rowHooks(p) + item.slice(at)
+  let commentsClose = true
+  for (let at = item.indexOf('<'); at >= 0; at = item.indexOf('<', at + 1)) {
+    if (item.startsWith('<!--', at) && commentsClose) {
+      const close = item.indexOf('-->', at + 4)
+      if (close >= 0) {
+        at = close + 2
+        continue
+      }
+      commentsClose = false
+    }
+    if (!/[A-Za-z]/.test(item[at + 1] ?? '')) continue
+    let end = at + 2
+    while (/[\w:-]/.test(item[end] ?? '')) end++
+    if (!/[\s/>]/.test(item[end] ?? '')) continue
+    return item.slice(0, end) + rowHooks(p) + item.slice(end)
   }
   return `<span${rowHooks(p)}>${item}</span>`
 }

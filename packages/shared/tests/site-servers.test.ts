@@ -312,6 +312,58 @@ describe('admission helpers', () => {
     expect(unbundledImports('x.import("y");reimport("z")', helper)).toEqual([])
   })
 
+  it('reads every import and export form, spaced or minified', () => {
+    const bundle = [
+      'import a from "a";',
+      "import * as b from 'b'",
+      'import {c, d as e} from "c"\n',
+      'import f, {g} from"f";',
+      'import  "side"\n',
+      'export * from "e1";',
+      "export {x as y} from 'e2';",
+      'export*from"e3";',
+      'export * as ns from "e4";',
+      '(import("dyn"));',
+      'require ( "req" );',
+      'foo.import("no");bar.require("no");',
+      // Not a keyword: straight after a quote.
+      'const s="import x from \'quoted\'"',
+    ].join('\n')
+    expect(unbundledImports(bundle, helper)).toEqual([
+      'a',
+      'b',
+      'c',
+      'f',
+      'side',
+      'e1',
+      'e2',
+      'e3',
+      'e4',
+      'dyn',
+      'req',
+    ])
+  })
+
+  it('reads a crafted bundle in linear time', () => {
+    const megabyte = (s: string) => s.repeat(Math.floor((1024 * 1024) / s.length))
+    for (const [bundle, found] of [
+      [`import${' '.repeat(100_000)}`, []],
+      [`export${' '.repeat(100_000)}`, []],
+      [`import${' '.repeat(100_000)}x`, []],
+      [megabyte('import '), []],
+      [megabyte('export '), []],
+      [megabyte('import x '), []],
+      [`${megabyte('import ')}from"pkg"`, ['pkg']],
+      [`${megabyte('export ')}from"pkg"`, ['pkg']],
+      [megabyte(' import('), []],
+      [megabyte(' require ('), []],
+    ] as const) {
+      const started = performance.now()
+      expect(unbundledImports(bundle, helper)).toEqual(found)
+      expect(performance.now() - started).toBeLessThan(500)
+    }
+  })
+
   it('lets file() read only published files of the version', () => {
     expect(serverFilePath('/data/rates.json')).toBe('data/rates.json')
     for (const bad of ['_fling/server.mjs', '.env', 'a/../b', 'a//b', '', '/']) {

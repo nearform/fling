@@ -44,11 +44,21 @@ const HTML = 'text/html; charset=utf-8'
 const isHtmlPath = (path: string) => /\.html?$/i.test(path)
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes)
 
-/** The `<title>` of an HTML page, its entities for `&<>"'` decoded; '' without one. */
+/**
+ * The `<title>` of an HTML page, its entities for `&<>"'` decoded; '' without one. Found with
+ * forward searches only (each from where the last stopped), so a crafted page reads in linear time.
+ */
 export function htmlTitle(html: string): string {
-  const m = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)
-  if (!m?.[1]) return ''
-  return m[1]
+  const open = /<title/gi
+  const close = /<\/title>/gi
+  if (!open.exec(html)) return ''
+  const start = html.indexOf('>', open.lastIndex) + 1
+  if (start === 0) return ''
+  close.lastIndex = start
+  const end = close.exec(html)
+  const text = end ? html.slice(start, end.index) : ''
+  if (!text) return ''
+  return text
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')

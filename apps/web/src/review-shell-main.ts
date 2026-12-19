@@ -28,6 +28,14 @@
  * - text the reviewer selects in the page, as an anchor with its quote (`textSelected`; the page
  *   decides whether it becomes the new comment's pin);
  * - this reviewer's pointer, as an anchor, and other reviewers' pointers, drawn like pins;
+ * - suggested edits (`suggestMode`, the `suggestEdits` capability): on the page the review page
+ *   names, it reads the page's file from its own origin, finds the blocks that take suggestions
+ *   (@fling/doc's editor, against the file, so nothing the page's script drew takes one), lays the
+ *   suggestions it is sent over them, and while suggesting makes a clicked block editable with the
+ *   editor's toolbar; each settled change goes to the page (`suggestCommit`, `suggestRevert`),
+ *   which sends it to the API. Links don't navigate and selections pin nothing while suggesting;
+ *   pointers still go to the room. Another page, or the mode turned off, puts the page back as
+ *   published (lib/suggest-frame.ts);
  * - a view, once for each load of the frame whose page carries the view beacon (`countsView`): the
  *   page's own beacon does not post in a frame of its own site, so the shell posts SITE_SEEN_PATH
  *   for it, the same request from the same host, through the same routing decision and access
@@ -44,12 +52,24 @@
  * that origin. It holds no data: everything it draws, the page sends. Opened on its own (not in a
  * frame) it goes to the page it was asked to frame.
  */
+import {
+  type Analysis,
+  analyse,
+  EDITABLE,
+  type Laid,
+  overlay as laySuggestions,
+  settle,
+  startSuggesting,
+  unmarkSuggested,
+} from '@fling/doc/html/editor'
 import { normalizeCommentPath } from '@fling/shared/comments'
 import {
   type BridgeCursor,
   type BridgePin,
+  type BridgeSuggestion,
   CAPTURE_STALE,
   isPreviewMode,
+  type PageMessage,
   PageMessageSchema,
   SELECTED_TEXT_MAX,
   shellMessage,
@@ -76,6 +96,7 @@ import {
   type Viewport,
 } from './lib/review-shell'
 import { isTyping, SHORTCUT_KEYS } from './lib/review-shortcuts'
+import { commitFor, layChanges, layKey, refusalCounts } from './lib/suggest-frame'
 import './review-shell.css'
 
 const origin = window.location.origin
@@ -243,6 +264,10 @@ function selectionAnchor(win: Window) {
 
 // --- location and confinement ---------------------------------------------------------------
 
+/** The frame's page as the review page names pages (normalizeCommentPath). */
+const pagePath = (win: Window) =>
+  normalizeCommentPath(`${win.location.pathname}${win.location.search}`) ?? '/'
+
 function report() {
   const win = site()
   if (!win) return
@@ -250,7 +275,7 @@ function report() {
   lastGood = `${loc.pathname}${loc.search}${loc.hash}`
   post({
     type: 'location',
-    path: normalizeCommentPath(`${loc.pathname}${loc.search}`) ?? '/',
+    path: pagePath(win),
     hash: loc.hash.slice(0, 1024),
     title: win.document.title.slice(0, 300),
   })
@@ -263,6 +288,8 @@ function onClick(e: MouseEvent) {
     e.stopPropagation()
     return
   }
+  // While suggesting, a click on a link places the caret (the editor stops it), off-site or not.
+  if (suggesting()) return
   const target = e.target as Element | null
   const link = target?.closest?.('a[href], area[href]')
   if (!link || e.defaultPrevented) return
@@ -345,7 +372,7 @@ function checkSelection(settle = 50) {
   clearTimeout(selectionTimer)
   selectionTimer = setTimeout(() => {
     const win = site()
-    if (!win || placing) return
+    if (!win || placing || suggesting()) return
     const anchor = selectionAnchor(win)
     const key = anchor ? `${anchor.selector}|${anchor.quote}|${anchor.docX},${anchor.docY}` : ''
     if (key === lastQuote) return
@@ -370,6 +397,8 @@ function onKey(e: KeyboardEvent) {
     post({ type: 'pinCancelled' })
     return
   }
+  // Esc in a block being suggested on ends that block (the editor's), nothing more.
+  if (suggesting() && isTyping(e.target)) return
   clearSelection()
   post({ type: 'escape' })
 }
@@ -454,6 +483,7 @@ frame.addEventListener('load', () => {
   }
   attach(win)
   report()
+  void applySuggest()
   if (countsView(preview, win.document.scripts)) {
     try {
       navigator.sendBeacon(SITE_SEEN_PATH)
@@ -474,6 +504,166 @@ function cancelLeavingRefresh(win: Window): string | null {
     }
   }
   return null
+}
+
+// --- suggested edits ----------------------------------------------------------------------------
+
+/**
+ * What the review page last asked for, and what the shell has on the frame's page: the file it
+ * read, the analysis of the page against it, the suggestions laid over it (by block), the
+ * editor's stop while suggesting, and the block being typed in, which nothing laid replaces.
+ */
+let suggestMode: Extract<PageMessage, { type: 'suggestMode' }> | null = null
+let suggestState: {
+  win: Window
+  file: string
+  source: string
+  analysis: Analysis
+  laid: Map<string, BridgeSuggestion>
+  stop: (() => void) | null
+  active: string | null
+} | null = null
+/** Bumped by every start and end: a file still being read for an older one is dropped. */
+let suggestRun = 0
+
+const suggesting = () => suggestState?.stop != null
+
+/** The page's file as its own origin serves it, the bytes the analysis compares the page with. */
+async function readSource(win: Window): Promise<string> {
+  const res = await fetch(`${win.location.pathname}${win.location.search}`, {
+    cache: 'no-store',
+    credentials: 'same-origin',
+  })
+  if (!res.ok) throw new Error(`status ${res.status}`)
+  return res.text()
+}
+
+/** Bring the frame's page in line with `suggestMode`: start, stop, and lay what it holds. */
+async function applySuggest() {
+  const win = site()
+  const mode = suggestMode
+  if (!win || !mode?.file || !(mode.on || mode.show) || pagePath(win) !== mode.path) {
+    endSuggest()
+    return
+  }
+  const file = mode.file
+  if (!suggestState || suggestState.win !== win || suggestState.file !== file) {
+    endSuggest()
+    const run = ++suggestRun
+    let source: string
+    try {
+      source = await readSource(win)
+    } catch {
+      if (run === suggestRun) {
+        post({
+          type: 'suggestAnalysis',
+          file,
+          editable: 0,
+          refused: [],
+          problem: 'Could not read this page’s file, so nothing on it takes suggestions.',
+        })
+      }
+      return
+    }
+    if (run !== suggestRun || site() !== win) return
+    const analysis = analyse(win.document, source)
+    suggestState = { win, file, source, analysis, laid: new Map(), stop: null, active: null }
+    post({
+      type: 'suggestAnalysis',
+      file,
+      editable: analysis.editable.size,
+      refused: refusalCounts(analysis.refused),
+    })
+  }
+  const st = suggestState
+  const now = suggestMode
+  if (!now) return
+  if (now.on && !st.stop) st.stop = startEditing(st)
+  if (!now.on && st.stop) {
+    st.stop()
+    st.stop = null
+    st.active = null
+  }
+  relay(st)
+}
+
+function startEditing(st: NonNullable<typeof suggestState>) {
+  return startSuggesting(st.win.document, st.analysis, {
+    onCommit(block, html) {
+      if (suggestState !== st) return
+      if (html === null) {
+        st.laid.delete(block.key)
+        post({ type: 'suggestRevert', file: st.file, blockKey: block.key })
+        return
+      }
+      void commitFor(st.source, st.file, block, html).then(body => {
+        if (body) post({ type: 'suggestCommit', ...body })
+      })
+    },
+    onActivate(block) {
+      st.active = block?.key ?? null
+      // What arrived while the block was being typed in is laid once it is left.
+      if (!block && suggestState === st) relay(st)
+    },
+  })
+}
+
+/** Whether a laid suggestion's block holds, or is held by, the block being typed in. */
+const nearActive = (st: NonNullable<typeof suggestState>, key: string) =>
+  st.active !== null &&
+  (key === st.active || key.startsWith(`${st.active}>`) || st.active.startsWith(`${key}>`))
+
+/** Lay what the page last sent (nothing, while Show suggestions is off), leaving the active block. */
+function relay(st: NonNullable<typeof suggestState>) {
+  const next = suggestMode?.show ? suggestMode.suggestions : []
+  const { restore, lay } = layChanges(st.laid, next)
+  for (const key of restore) {
+    if (nearActive(st, key)) continue
+    putBack(st, key)
+    st.laid.delete(key)
+  }
+  const laying = lay.filter(s => !nearActive(st, layKey(s)))
+  laySuggestions(st.analysis, laying as Laid[])
+  for (const s of laying) st.laid.set(layKey(s), s)
+  if (st.stop) for (const b of st.analysis.editable.values()) b.el.setAttribute(EDITABLE, '')
+}
+
+/** Put a block (or a table) back as published, taking its suggestion's mark off. */
+function putBack(st: NonNullable<typeof suggestState>, key: string) {
+  const t = st.laid.get(key)?.table ? st.analysis.tables.get(key) : undefined
+  if (t) {
+    t.el.innerHTML = t.publishedInner
+    unmarkSuggested(t.el)
+    settle(st.analysis, t)
+    return
+  }
+  const b = st.analysis.editable.get(key)
+  if (!b) return
+  if (b.kind === 'outer') {
+    const tpl = st.win.document.createElement('template')
+    tpl.innerHTML = b.publishedOuter
+    const n = tpl.content.firstElementChild as HTMLElement | null
+    if (n) {
+      b.el.replaceWith(n)
+      b.el = n
+      b.kind = 'inner'
+    }
+  } else b.el.innerHTML = b.publishedInner
+  unmarkSuggested(b.el)
+}
+
+/** Stop suggesting and put the page back as published, when it is still in the frame. */
+function endSuggest() {
+  suggestRun++
+  const st = suggestState
+  suggestState = null
+  if (!st) return
+  try {
+    st.stop?.()
+    if (site() === st.win) for (const key of st.laid.keys()) putBack(st, key)
+  } catch {
+    // The page went with its window: there is nothing left to put back.
+  }
 }
 
 // --- preview mode: a thumbnail ------------------------------------------------------------------
@@ -1061,6 +1251,16 @@ window.addEventListener('message', e => {
       break
     case 'capture':
       if (preview) void capture(m.versionId)
+      break
+    case 'suggestMode':
+      if (preview) break
+      suggestMode = m
+      void applySuggest()
+      break
+    case 'suggestionsChanged':
+      if (!suggestMode) break
+      suggestMode = { ...suggestMode, suggestions: m.suggestions }
+      if (suggestState) relay(suggestState)
       break
   }
 })

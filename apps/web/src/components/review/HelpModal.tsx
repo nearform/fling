@@ -17,9 +17,20 @@ import { Modal } from '../Modal'
 /** The Guide's page on review mode. */
 export const REVIEW_GUIDE = '/guide/feedback/comments#in-the-web-app'
 
-export function HelpModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function HelpModal({
+  open,
+  onClose,
+  suggest = false,
+}: {
+  open: boolean
+  onClose: () => void
+  /** the instance has suggested edits: list Suggest mode and its keys */
+  suggest?: boolean
+}) {
   const apple = isApple(typeof navigator === 'undefined' ? '' : navigator.platform)
   const keys = (s: Shortcut) => keyLabels(s, apple)
+  const shortcuts = SHORTCUTS.filter(s => suggest || !s.suggest)
+  const groups = SHORTCUT_GROUPS.filter(g => shortcuts.some(s => s.group === g))
   return (
     <Modal open={open} onClose={onClose} title="Review mode" className="max-w-xl">
       <div className="review-help">
@@ -27,11 +38,19 @@ export function HelpModal({ open, onClose }: { open: boolean; onClose: () => voi
           <h4 id="review-help-how">How review mode works</h4>
           <ul>
             <li>
-              Press <strong>Comment</strong> (or <kbd>C</kbd>), then click a spot, drag a box or
+              Press <strong>Add comment</strong> (or <kbd>C</kbd>), then click a spot, drag a box or
               select text in the page. Without comment mode, hold <kbd>{apple ? '⌥' : 'Alt'}</kbd>{' '}
               and click or drag, or just select text. Drag your box or pin to move it, or a corner
               to resize it.
             </li>
+            {suggest && (
+              <li>
+                Where the site's owners let you, switch to <strong>Suggest</strong> (or <kbd>S</kbd>
+                ) and click a highlighted block to change its text, a list or a table in place.
+                Nothing reaches the site until its owners take your suggestions in.{' '}
+                <strong>Show suggestions</strong> shows everyone's on the page in either mode.
+              </li>
+            )}
             <li>
               Each comment pinned to the page gets a numbered pin, and its thread the same number.
               Click a pin to open its thread, or a thread to find its pin.
@@ -65,23 +84,25 @@ export function HelpModal({ open, onClose }: { open: boolean; onClose: () => voi
             </li>
           </ul>
         </section>
-        {SHORTCUT_GROUPS.map(group => (
+        {groups.map(group => (
           <section key={group} aria-labelledby={`review-help-${group}`}>
             <h4 id={`review-help-${group}`}>{group}</h4>
             <dl>
-              {SHORTCUTS.filter(s => s.group === group).map(s => (
-                <div key={s.label}>
-                  <dt>
-                    {keys(s).map((k, i) => (
-                      <span key={k}>
-                        {i > 0 && ' + '}
-                        <kbd>{k}</kbd>
-                      </span>
-                    ))}
-                  </dt>
-                  <dd>{s.label}</dd>
-                </div>
-              ))}
+              {shortcuts
+                .filter(s => s.group === group)
+                .map(s => (
+                  <div key={s.label}>
+                    <dt>
+                      {keys(s).map((k, i) => (
+                        <span key={k}>
+                          {i > 0 && ' + '}
+                          <kbd>{k}</kbd>
+                        </span>
+                      ))}
+                    </dt>
+                    <dd>{s.label}</dd>
+                  </div>
+                ))}
             </dl>
           </section>
         ))}

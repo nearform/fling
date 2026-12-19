@@ -15,11 +15,12 @@ export type ShortcutAction =
   | 'close'
   | 'help'
   | 'comment'
+  | 'suggest'
   | 'togglePins'
   | 'reply'
   | 'resolve'
 
-export type ShortcutGroup = 'Navigate' | 'Comment' | 'Threads'
+export type ShortcutGroup = 'Navigate' | 'Comment' | 'Suggest' | 'Threads'
 
 export interface Shortcut {
   /** the page's action, matched on `key`; absent for one only listed in the help */
@@ -29,9 +30,16 @@ export interface Shortcut {
   keys: readonly string[]
   label: string
   group: ShortcutGroup
+  /** listed only where the instance has suggested edits (`suggestEdits` capability) */
+  suggest?: true
 }
 
-export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = ['Navigate', 'Comment', 'Threads']
+export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
+  'Navigate',
+  'Comment',
+  'Suggest',
+  'Threads',
+]
 
 export const SHORTCUTS: readonly Shortcut[] = [
   { action: 'next', key: 'j', keys: ['J'], label: 'Next thread', group: 'Navigate' },
@@ -48,7 +56,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     action: 'comment',
     key: 'c',
     keys: ['C'],
-    label: 'Comment mode: click, drag or select text in the page',
+    label: 'Add a comment: click, drag or select text in the page (from Suggest, back to Comment)',
     group: 'Comment',
   },
   { keys: ['Alt', 'Click'], label: 'Pin a comment without comment mode', group: 'Comment' },
@@ -61,6 +69,23 @@ export const SHORTCUTS: readonly Shortcut[] = [
   },
   { keys: ['Enter'], label: 'Post the comment or reply, or save an edit', group: 'Comment' },
   { keys: ['Shift', 'Enter'], label: 'Start a new line', group: 'Comment' },
+  {
+    action: 'suggest',
+    key: 's',
+    keys: ['S'],
+    label: 'Suggest: change text, lists and tables in place',
+    group: 'Suggest',
+    suggest: true,
+  },
+  {
+    keys: ['Enter'],
+    label: 'Finish the block (in a list, a new item)',
+    group: 'Suggest',
+    suggest: true,
+  },
+  { keys: ['Tab'], label: 'Next cell (in the last, a new row)', group: 'Suggest', suggest: true },
+  { keys: ['Mod', 'K'], label: 'Add a link', group: 'Suggest', suggest: true },
+  { keys: ['Esc'], label: 'Finish the block', group: 'Suggest', suggest: true },
   {
     action: 'reply',
     key: 'r',

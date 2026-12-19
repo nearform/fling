@@ -10,6 +10,10 @@
       "types": "./src/html/index.ts",
       "default": "./src/html/index.ts"
     },
+    "./html/source": {
+      "types": "./src/html/source.ts",
+      "default": "./src/html/source.ts"
+    },
     "./html/editor": {
       "types": "./src/html/editor/index.ts",
       "default": "./src/html/editor/index.ts"

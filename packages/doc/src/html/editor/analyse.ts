@@ -16,7 +16,7 @@
  *
  * The page is another realm, so nothing here uses instanceof on its nodes.
  */
-import { INLINE } from '../clean.ts'
+import { INLINE } from '../clean-rules.ts'
 import { type Chain, chainKey, type Kind, range } from '../source.ts'
 import { clean, cleanList, cleanTable } from './clean-browser.ts'
 import { serialise } from './markers.ts'

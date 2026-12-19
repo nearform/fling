@@ -11,7 +11,7 @@
  * The page is another realm, so nothing here uses instanceof on its nodes. The editor's marks
  * (markers.ts) never reach a suggestion.
  */
-import { isSafeUrl } from '../clean.ts'
+import { isSafeUrl } from '../clean-rules.ts'
 import { type Analysis, type Block, CELLS, suggestionFor } from './analyse.ts'
 import { clean } from './clean-browser.ts'
 import { isList, type ListTag, listFrom, takesLists } from './lists.ts'

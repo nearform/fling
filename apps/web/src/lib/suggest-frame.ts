@@ -4,7 +4,7 @@
  * set, what a settled block's change becomes on the bridge (with the hash of the block as the file
  * has it, which is how the API tells a stale suggestion), and the refusals counted by reason.
  */
-import { blockInFile, type Chain, chainKey, hash, type Kind } from '@fling/doc/html'
+import { blockInFile, type Chain, chainKey, hash, type Kind } from '@fling/doc/html/source'
 import type { BridgeRefusal, BridgeSuggestion, ShellMessage } from '@fling/shared/review-bridge'
 import { sha256Hex } from './sha256'
 

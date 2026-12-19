@@ -4,7 +4,7 @@
  * frame.
  */
 import DOMPurify, { type Config } from 'dompurify'
-import { ALLOWED_ATTR, PLAIN_ATTR, SAFE_URL, type Shape, tagsFor } from '../clean.ts'
+import { ALLOWED_ATTR, PLAIN_ATTR, SAFE_URL, type Shape, tagsFor } from '../clean-rules.ts'
 
 const config = (shape: Shape): Config => ({
   ALLOWED_TAGS: tagsFor(shape),

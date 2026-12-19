@@ -5,7 +5,7 @@ order: 35
 summary: The documents and files a site's server keeps, and how its owners see, export and clear them.
 requires: [siteData]
 sources: [apps/api/src/servers/data-api.ts, apps/api/src/policy.ts, apps/api/src/sites.ts, apps/cli/src/commands/data.ts, apps/cli/src/site-data.ts, apps/web/src/components/site/SiteData.tsx, apps/web/src/components/site/SiteDataBrowser.tsx, apps/web/src/lib/site-data.ts, packages/shared/src/site-data.ts, packages/shared/src/site-data-archive.ts, packages/shared/src/mcp/handlers.ts]
-verified: 3a78aac
+verified: a9fee33
 ---
 
 A site's server can keep **documents** in collections (its `db` helper) and **files** such as

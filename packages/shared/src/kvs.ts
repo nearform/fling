@@ -57,7 +57,9 @@ export const sitePrefix = (siteId: string) => `sites/${siteId}/`
 /**
  * How the API writes route values. `json` is what every release's edge reads; `compact` is about
  * a third of the size (CloudFront KeyValueStore holds 5 MB in all) and stores a share link as a
- * pointer to its site's value (`>` and the site's label). The edge reads both
+ * pointer to its site's value (`>`, the site's label, `|` and the site's id: the pointer is
+ * followed only to the site it was written for, never to a later site that takes the name). The
+ * edge reads both
  * (site-routing.ts `parseRoute`); an admin chooses which the API writes (route-format.ts).
  */
 export const ROUTE_FORMATS = ['json', 'compact'] as const
@@ -79,9 +81,17 @@ export function encodePathValue(value: KvsPathValue, format: RouteFormat): strin
   return compact([value.id, value.v, (value.m ? 'm' : '') + (value.c ? 'c' : '')])
 }
 
-/** A share link's value: its site's, or in `compact` a pointer to the site's key. */
-export function encodeShareValue(label: string, siteValue: string, format: RouteFormat): string {
-  return format === 'json' ? siteValue : `>${label}`
+/**
+ * A share link's value: its site's, or in `compact` a pointer to the site's key that names the
+ * site's id, so the edge serves it only while that key holds the same site.
+ */
+export function encodeShareValue(
+  label: string,
+  siteId: string,
+  siteValue: string,
+  format: RouteFormat
+): string {
+  return format === 'json' ? siteValue : `>${label}|${siteId}`
 }
 
 /** `~` and the fields joined by `|`, the empty trailing ones left out. */

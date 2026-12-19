@@ -4,7 +4,7 @@ part: publish
 order: 70
 summary: Take a site offline and keep it, or delete it and free its name.
 sources: [apps/api/src/sites.ts, apps/api/src/publication.ts, apps/cli/src/commands/sites.ts, apps/web/src/components/site/SiteDangerZone.tsx, apps/web/src/pages/Sites.tsx, apps/web/src/lib/site-tabs.ts, packages/shared/src/deletion.ts, apps/api/src/deletion.ts, apps/api/src/target.ts]
-verified: 04c5651
+verified: 3a78aac
 ---
 
 When a site has done its job, you can take it away in two ways.
@@ -84,6 +84,9 @@ Open the site from **Sites** and choose its **Settings** tab, with the **Danger 
   restore it. If someone has taken the name since, it comes back under
   another.<!-- /requires --> If the delete was for good and you still have the files, publish them
   again under the same name, if nobody has taken it since.
+- **A delete stopped part way.** Until it finishes, the site takes no changes: publishing to it,
+  sharing it or changing its settings says there is no site of that name. Delete it again to
+  finish.
 <!-- requires: archivePolicy -->
 - **A site you still need was archived for nobody using it.** Unarchive it, then keep it: see
   [Sites nobody uses](/guide/publish/sites-nobody-uses).

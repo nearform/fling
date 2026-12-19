@@ -99,6 +99,21 @@ function asBoss(method: string, path: string, body?: unknown) {
 const route = async (name: string) =>
   JSON.parse((await env.routeTable.get(siteKvsKey(name))) ?? 'null')
 
+const shareKeys = () => [...env.routeTable.data.keys()].filter(k => k.startsWith('share:'))
+
+/** Run `action` once, the first time `target[method]` is called, before the call itself. */
+function during<T extends object>(target: T, method: keyof T, action: () => Promise<unknown>) {
+  const original = (target[method] as (...args: unknown[]) => Promise<unknown>).bind(target)
+  let fired = false
+  ;(target as Record<keyof T, unknown>)[method] = async (...args: unknown[]) => {
+    if (!fired) {
+      fired = true
+      await action()
+    }
+    return original(...args)
+  }
+}
+
 const recovery = async (storageId: string) =>
   env.blobs.getJson<Record<string, unknown>>(deletedKey(storageId))
 
@@ -223,6 +238,54 @@ describe('a soft delete (the default)', () => {
     expect(records).toHaveLength(1)
     expect(records[0]?.deletedAt).toBe(first?.deletedAt)
     expect((await restore(site.id)).status).toBe(200)
+  })
+
+  it('a share link made while the site is being deleted is refused, and no share key is left', async () => {
+    await liveSite()
+    expect((await api(env, alice.key, 'POST', '/api/sites/deck/share')).status).toBe(200)
+    // While the delete writes its recovery file, the owner makes a new share link.
+    let rotated: Response | undefined
+    during(env.blobs, 'putJson', async () => {
+      rotated = await api(env, alice.key, 'POST', '/api/sites/deck/share')
+    })
+    expect((await api(env, alice.key, 'DELETE', '/api/sites/deck')).status).toBe(204)
+    expect(rotated?.status).toBe(404)
+    expect(shareKeys()).toEqual([])
+    expect(await route('deck')).toBeNull()
+  })
+
+  it('a share link made just before the delete marks the site loses its key with the site', async () => {
+    await liveSite()
+    expect((await api(env, alice.key, 'POST', '/api/sites/deck/share')).status).toBe(200)
+    // The delete read the site with the first link; the new one lands before its first save.
+    let rotated: Response | undefined
+    during(env.store, 'putSite', async () => {
+      rotated = await api(env, alice.key, 'POST', '/api/sites/deck/share')
+    })
+    expect((await api(env, alice.key, 'DELETE', '/api/sites/deck')).status).toBe(204)
+    expect(rotated?.status).toBe(200)
+    expect(shareKeys()).toEqual([])
+    expect(await route('deck')).toBeNull()
+    expect(await env.store.findSite('deck')).toBeNull()
+  })
+
+  it('a site being deleted refuses every change, and its delete finishes when asked again', async () => {
+    const site = await liveSite()
+    expect((await api(env, alice.key, 'POST', '/api/sites/deck/share')).status).toBe(200)
+    const spy = vi.spyOn(env.store, 'deleteSite').mockRejectedValueOnce(new Error('table down'))
+    expect((await api(env, alice.key, 'DELETE', '/api/sites/deck')).status).toBe(500)
+    spy.mockRestore()
+    expect(await route('deck')).toBeNull()
+    expect(shareKeys()).toEqual([])
+    expect((await api(env, alice.key, 'POST', '/api/sites/deck/share')).status).toBe(404)
+    expect((await api(env, alice.key, 'POST', '/api/sites/deck/unarchive')).status).toBe(404)
+    expect(shareKeys()).toEqual([])
+    expect(await route('deck')).toBeNull()
+    expect((await api(env, alice.key, 'DELETE', '/api/sites/deck')).status).toBe(204)
+    // The site comes back as an ordinary one, not being deleted.
+    expect((await restore(site.id)).status).toBe(200)
+    expect((await env.store.findSite('deck'))?.deleting).toBeUndefined()
+    expect((await route('deck')).id).toBe(site.id)
   })
 
   it('a refused restore of a record whose files are gone says so', async () => {

@@ -5,7 +5,7 @@ order: 20
 summary: A secret link that opens a private site to anyone who has it, without signing in.
 requires: [shareLinks]
 sources: [apps/api/src/sites.ts, apps/api/src/route-sync.ts, apps/api/src/policy.ts, packages/shared/src/hosts.ts, apps/cli/src/commands/sites.ts, apps/web/src/components/site/SiteAccess.tsx, packages/shared/src/mcp-tools.ts, packages/shared/src/mcp/**]
-verified: 04c5651
+verified: 3a78aac
 ---
 
 A share link opens a private site to anyone who has the link, without signing in. Use one for a
@@ -58,6 +58,8 @@ Refresh and revoke ask you to confirm first.
 ## Good to know
 
 - A site has one share link at a time.
+- A share link opens only its own site. Once the site is deleted, the link opens nothing, even if
+  another site later takes its name.
 - Someone with a share link can open the site, but can't comment on it or download its files. The
   review page needs sign-in.
 - A public site doesn't need a link: anyone can already open it.

@@ -192,7 +192,8 @@ Each element uses the same headings:
     copy of its site's value.
   - `compact`: `~<id>|<v>|<flags>|<i>|<t>`, a letter in `flags` for each flag that is set, the
     empty trailing fields left out; about a third of the size. A share link holds a pointer to
-    its site's key (`>` and the site's label), which costs the sites host one lookup more.
+    its site's key (`>`, the site's label, `|` and the site's id), which costs the sites host one
+    lookup more; the pointer is followed only while that key holds the same site.
 
   An admin chooses the format the API writes (Admin → Routes, `apps/api/src/route-format.ts`,
   stored at `ROUTES/FORMAT`). Every route write from then on takes it, and maintenance rewrites
@@ -204,10 +205,13 @@ Each element uses the same headings:
     (`apps/api/src/types.ts`), which the remote MCP polls. The e2e scenario polls a changed
     route for up to `propagationMs`.
   - The sites host gives `routeSiteRequest` the lookups it needs: routes, the cookie key,
-    revocations and HMAC-SHA256. It then maps the decision:
+    revocations and HMAC-SHA256, and the request's `fling_site` and `fling_pass` read by
+    `soleCookie`'s rule (none when the request carries a name twice). It then maps the decision:
     - a rewrite to `/sites/<id>/<v><path>` in object storage, or to one of Fling's own pages;
     - a synthetic response (redirects, 403/405/503, `Set-Cookie` for site passes);
-    - an invoke of the site server with the viewer and site headers.
+    - an invoke of the site server with the viewer and site headers. Of the server's
+      `Set-Cookie`s, only those `serverSetCookies` (`packages/shared/src/site-cookie.ts`) keeps
+      reach the browser: none of Fling's names, none with a `Domain`.
 
     It adds the decision's `headers` wherever its runtime allows. A host that serves the sites
     itself does this through the core's sites host (`handleSiteRequest`,

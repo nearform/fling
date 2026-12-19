@@ -1,8 +1,8 @@
 /**
  * The route table as a projection of the store, for a target (target.ts): a live site's
  * `site:<label>` (and `share:<token>`), and a live Path's `path:<siteId>/<folder>` (kvs.ts). Each
- * key is present while its target is live (not archived, with a current version) and gone
- * otherwise. Written once after each save of a site (`writeSite`, sites.ts) or a Path (`putPath`,
+ * key is present while its target is live (not archived, with a current version, its site not
+ * being deleted) and gone otherwise. Written once after each save of a site (`writeSite`, sites.ts) or a Path (`putPath`,
  * paths.ts), and for every target of a site by the sweeps that rewrite them (`syncSiteRoutes`:
  * the route format's rewrite, view counting's rollout, a restore).
  *
@@ -69,7 +69,7 @@ export async function syncRoutes(deps: Deps, target: Target, opts: RouteSync = {
   const { routeTable } = deps
   if (path) {
     const key = pathKvsKey(site.id, path.folder)
-    if (opts.gone || path.archived || !path.currentVersionId) {
+    if (opts.gone || site.deleting || path.archived || !path.currentVersionId) {
       await routeTable.delete(key)
       return
     }
@@ -87,7 +87,7 @@ export async function syncRoutes(deps: Deps, target: Target, opts: RouteSync = {
   if (opts.oldShareToken && opts.oldShareToken !== site.shareToken) {
     await routeTable.delete(shareKvsKey(opts.oldShareToken))
   }
-  if (opts.gone || site.archived || !site.currentVersionId) {
+  if (opts.gone || site.deleting || site.archived || !site.currentVersionId) {
     await routeTable.delete(siteKvsKey(label))
     if (site.shareToken) await routeTable.delete(shareKvsKey(site.shareToken))
     return
@@ -117,7 +117,10 @@ export async function syncRoutes(deps: Deps, target: Target, opts: RouteSync = {
   const encoded = encodeSiteValue(value, format)
   await routeTable.put(siteKvsKey(label), encoded)
   if (site.shareToken) {
-    await routeTable.put(shareKvsKey(site.shareToken), encodeShareValue(label, encoded, format))
+    await routeTable.put(
+      shareKvsKey(site.shareToken),
+      encodeShareValue(label, site.id, encoded, format)
+    )
   }
 }
 

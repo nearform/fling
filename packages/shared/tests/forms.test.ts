@@ -4,6 +4,8 @@ import { CreateCommentRequestSchema, RESPONSE_DATA_MAX_BYTES } from '../src/comm
 import {
   checkFormSchema,
   checkFormsConfig,
+  FORM_PATTERN_MAX,
+  FORM_PATTERN_TEXT_MAX,
   FORMS_MAX,
   type FormsConfig,
   FormsConfigSchema,
@@ -130,6 +132,71 @@ describe('checkFormSchema', () => {
       checkFormSchema({ type: 'object', properties: { a: { const: { $ref: 'https://x.test' } } } })
     ).toEqual([])
   })
+
+  it('accepts simple patterns and refuses ones that can backtrack or are too long', () => {
+    const withPattern = (pattern: string) =>
+      checkFormSchema({ type: 'object', properties: { a: { type: 'string', pattern } } })
+    expect(withPattern('^[A-Z]{3}-\\d{4}$')).toEqual([])
+    expect(withPattern('^\\p{L}+$')).toEqual([])
+    expect(withPattern('^(a+)+$').join()).toMatch(/pattern .* could take too long/)
+    expect(withPattern('(x+x+)+y').join()).toMatch(/could take too long/)
+    // Repeats that can share characters cost the text's length to the power of their number.
+    expect(withPattern('^[A-Z]+-\\d+$')).toEqual([])
+    expect(withPattern('\\d+x')).toEqual([])
+    expect(withPattern('\\d+\\d+\\d+x').join()).toMatch(/could take too long/)
+    expect(withPattern('^[^@]+@[^@]+\\.[a-z]{2,}$').join()).toMatch(/could take too long/)
+    expect(withPattern('^\\p{L}{1,3}[a-z]{2}$')).toEqual([])
+    expect(withPattern(`^${'a'.repeat(FORM_PATTERN_MAX)}$`).join()).toMatch(/at most/)
+    expect(
+      checkFormSchema({
+        type: 'object',
+        patternProperties: { '^(\\w+\\s?)*$': { type: 'string' } },
+      }).join()
+    ).toMatch(/patternProperties .* could take too long/)
+    // A property named `pattern` is a schema, not a regular expression.
+    expect(
+      checkFormSchema({ type: 'object', properties: { pattern: { type: 'string' } } })
+    ).toEqual([])
+  })
+
+  it('refuses $ref fan-out, $ref cycles and deep nesting', () => {
+    const defs: Record<string, unknown> = { l30: { type: 'string' } }
+    for (let i = 0; i < 30; i++) {
+      defs[`l${i}`] = { allOf: [{ $ref: `#/$defs/l${i + 1}` }, { $ref: `#/$defs/l${i + 1}` }] }
+    }
+    const fanOut = checkFormSchema({
+      type: 'object',
+      properties: { a: { $ref: '#/$defs/l0' } },
+      $defs: defs,
+    })
+    expect(fanOut.join()).toMatch(/expands to more than/)
+    const cycle = checkFormSchema({
+      type: 'object',
+      properties: { a: { $ref: '#/$defs/a' } },
+      $defs: { a: { properties: { b: { allOf: [{ $ref: '#/$defs/a' }, { $ref: '#' }] } } } },
+    })
+    expect(cycle.join()).toMatch(/refers back to itself/)
+    let deep: Record<string, unknown> = { type: 'string' }
+    for (let i = 0; i < 200; i++) deep = { properties: { a: deep } }
+    expect(checkFormSchema({ type: 'object', properties: { a: deep } }).join()).toMatch(
+      /nested more than/
+    )
+  })
+
+  it('weighs a schema before walking it', () => {
+    // Many anchor refs, far over the size limit: refused on size, without resolving each one.
+    const refs = Array.from({ length: 300_000 }, () => ({ $ref: '#a' }))
+    const started = Date.now()
+    const problems = checkFormSchema({ type: 'object', $anchor: 'a', allOf: refs })
+    expect(Date.now() - started).toBeLessThan(2000)
+    expect(problems).toEqual([expect.stringMatching(/at most 64 KB/)])
+    const check = checkFormsConfig({
+      title: 'T',
+      forms: [{ ...decision, schema: { type: 'object', $anchor: 'a', allOf: refs } }],
+    })
+    expect(check.ok).toBe(false)
+    expect(check.errors).toEqual([expect.stringMatching(/at most 64 KB/)])
+  })
 })
 
 describe('validateResponse', () => {
@@ -151,6 +218,43 @@ describe('validateResponse', () => {
     expect(validateResponse(form, {})).toEqual({
       ok: false,
       errors: [{ field: 'verdict', message: 'is required' }],
+    })
+  })
+
+  it('limits the length of text a form with patterns checks', () => {
+    const patterned = {
+      schema: {
+        type: 'object',
+        properties: { id: { type: 'string', pattern: '\\d+x' }, notes: { type: 'string' } },
+      },
+    }
+    expect(validateResponse(patterned, { id: '12x', notes: 'fine' })).toEqual({ ok: true })
+    const started = Date.now()
+    const long = validateResponse(patterned, { id: '1'.repeat(16_000) })
+    expect(Date.now() - started).toBeLessThan(500)
+    expect(long).toEqual({
+      ok: false,
+      errors: [{ field: 'id', message: expect.stringMatching(/at most 2048 characters/) }],
+    })
+    // Keys, for patternProperties.
+    expect(validateResponse(patterned, { ['k'.repeat(FORM_PATTERN_TEXT_MAX + 1)]: 1 }).ok).toBe(
+      false
+    )
+    // A form without patterns keeps the whole response limit.
+    expect(validateResponse(decision, { verdict: 'pass', notes: 'x'.repeat(10_000) })).toEqual({
+      ok: true,
+    })
+  })
+
+  it('refuses, without running it, a schema checkFormSchema refuses', () => {
+    // A config stored before its pattern was refused at deploy.
+    const stored = { schema: { type: 'object', properties: { a: { pattern: '^(a+)+$' } } } }
+    const started = Date.now()
+    const result = validateResponse(stored, { a: `${'a'.repeat(40)}!` })
+    expect(Date.now() - started).toBeLessThan(1000)
+    expect(result).toEqual({
+      ok: false,
+      errors: [{ field: '', message: expect.stringMatching(/^The form's schema can't be used/) }],
     })
   })
 
@@ -185,6 +289,33 @@ describe('formsForPath', () => {
     expect(ids('/secret.html')).toEqual(['decision', 'all'])
     expect(ids('/docs/index.html')).toEqual(['decision', 'docs', 'all'])
     expect(ids('/docs/a/b.html')).toEqual(['decision', 'all'])
+  })
+
+  it('matches `?`, `**/` over no folders and literal characters', () => {
+    const match = (glob: string, path: string) =>
+      formsForPath(config([{ ...decision, paths: [glob] }]), path).length === 1
+    expect(match('a?.html', '/ab.html')).toBe(true)
+    expect(match('a?.html', '/a/.html')).toBe(false)
+    expect(match('docs/**/x.html', '/docs/x.html')).toBe(true)
+    expect(match('docs/**/x.html', '/docs/a/b/x.html')).toBe(true)
+    expect(match('docs/**', '/docs/a/b/x.html')).toBe(true)
+    expect(match('*.html', '/docs/x.html')).toBe(false)
+    expect(match('*', '/docs/')).toBe(true)
+    expect(match('a+(b).html', '/a+(b).html')).toBe(true)
+    expect(match('a+(b).html', '/aa(b)xhtml')).toBe(false)
+    expect(match('***.html', '/a/b.html')).toBe(true)
+  })
+
+  it('matches in linear time, however many wildcards a glob has', () => {
+    const glob = `${'*a'.repeat(99)}*z`
+    const path = `/${'a'.repeat(1000)}`
+    const started = Date.now()
+    expect(formsForPath(config([{ ...decision, paths: [glob] }]), path)).toEqual([])
+    const check = checkFormsConfig({ title: 'T', forms: [{ ...decision, paths: [glob] }] }, [
+      `${'a'.repeat(1000)}.html`,
+    ])
+    expect(check.summary?.forms[0]?.pages).toEqual([])
+    expect(Date.now() - started).toBeLessThan(1000)
   })
 
   it('normalises the path and has nothing without a config', () => {

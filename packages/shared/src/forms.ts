@@ -12,8 +12,15 @@
 //   them, `?` one character; one starting with `!` excludes. No `paths`: every page.
 // - `visibility: "own"`: reviewers see only their own responses; owners and admins see all.
 // - The root schema is `type: "object"`; `$ref`s are local only (no remote schemas are fetched).
+//
+// A schema runs on the API with every response, so its cost is bounded when it is deployed
+// (`checkFormSchema`): its size and nesting, its `$ref` expansion (no cycles), and each `pattern`
+// and `patternProperties` regular expression (short, and no nested repeats, by safe-regex2). A
+// stored schema that fails those checks takes no responses (`validateResponse`). Globs are matched
+// in time linear in the path (`globMatches`), never as regular expressions.
 
 import { Validator } from '@cfworker/json-schema'
+import safeRegex from 'safe-regex2'
 import { z } from 'zod'
 import { COMMENT_MAX_CHARS, FormIdSchema, jsonBytes, normalizeCommentPath } from './comments.ts'
 import { JSON_SCHEMA_2020_12, METASCHEMA_2020_12 } from './json-schema-meta.ts'
@@ -29,6 +36,26 @@ export const FORMS_CONFIG_MAX_BYTES = 64 * 1024
 /** Globs one form may list, and characters in one. */
 export const FORM_PATHS_MAX = 50
 export const FORM_GLOB_MAX = 200
+/** Characters in one `pattern` (or `patternProperties` key) of a form's schema. */
+export const FORM_PATTERN_MAX = 200
+/**
+ * How costly one pattern may be: its open-ended repeats (`*`, `+`, `{2,}`), plus one when it is
+ * not anchored with `^` (it is tried from every position). A backtracking match can cost the text's
+ * length to this power, so 2 keeps a 2048-character text to a few million steps.
+ */
+export const FORM_PATTERN_DEGREE_MAX = 2
+/**
+ * Characters in each string (and object key) of a response to a form whose schema has a pattern:
+ * with FORM_PATTERN_DEGREE_MAX, each pattern then costs at most about 2048² / 2 steps per string,
+ * where the 16 KB response limit alone would allow a single string 64 times that.
+ */
+export const FORM_PATTERN_TEXT_MAX = 2048
+/** How deep a forms config's JSON may nest (a form's schema, a little less). */
+export const FORMS_CONFIG_DEPTH_MAX = 64
+/** Schema nodes a form's schema may expand to with its `$ref`s followed (its evaluation cost). */
+export const FORM_SCHEMA_EXPANSION_MAX = 5000
+/** `$ref`s one chain may follow before reaching a schema without one. */
+export const FORM_REF_DEPTH_MAX = 32
 /** The forms config's file name, at the root of a deployed folder. */
 export const FORMS_FILE = 'fling.forms.json'
 
@@ -59,51 +86,67 @@ const GlobSchema = z
     if (problem) ctx.addIssue({ code: 'custom', message: `"${glob}" ${problem}` })
   })
 
-export const FormDefinitionSchema = z
-  .object({
-    id: FormIdSchema,
-    title: z.string().trim().min(1).max(FORM_TITLE_MAX),
-    kind: FormKindSchema.default('page'),
-    paths: z.array(GlobSchema).max(FORM_PATHS_MAX).optional(),
-    visibility: FormVisibilitySchema.default('everyone'),
-    schema: z.record(z.string(), z.unknown()),
-    uiSchema: z.record(z.string(), z.unknown()).optional(),
-  })
-  .superRefine((form, ctx) => {
-    for (const problem of checkFormSchema(form.schema)) {
-      ctx.addIssue({ code: 'custom', message: problem, path: ['schema'] })
-    }
-  })
+const formShape = {
+  id: FormIdSchema,
+  title: z.string().trim().min(1).max(FORM_TITLE_MAX),
+  kind: FormKindSchema.default('page'),
+  paths: z.array(GlobSchema).max(FORM_PATHS_MAX).optional(),
+  visibility: FormVisibilitySchema.default('everyone'),
+  schema: z.record(z.string(), z.unknown()),
+  uiSchema: z.record(z.string(), z.unknown()).optional(),
+}
+
+/** A form as a deploy sends it: its schema passes `checkFormSchema`. */
+export const FormDefinitionSchema = z.object(formShape).superRefine((form, ctx) => {
+  for (const problem of checkFormSchema(form.schema)) {
+    ctx.addIssue({ code: 'custom', message: problem, path: ['schema'] })
+  }
+})
 export type FormDefinition = z.infer<typeof FormDefinitionSchema>
 
-/** The forms config: `fling.forms.json`, `DeployRequest.forms`. */
-export const FormsConfigSchema = z
-  .object({
-    title: z.string().trim().min(1).max(FORMS_TITLE_MAX),
-    forms: z.array(FormDefinitionSchema).min(1).max(FORMS_MAX),
-  })
-  .superRefine((config, ctx) => {
-    const seen = new Set<string>()
-    config.forms.forEach((form, i) => {
-      if (seen.has(form.id)) {
-        ctx.addIssue({
-          code: 'custom',
-          message: `"${form.id}" is used twice`,
-          path: ['forms', i, 'id'],
-        })
-      }
-      seen.add(form.id)
-    })
-    if (jsonBytes(config) > FORMS_CONFIG_MAX_BYTES) {
+const formsConfigShape = {
+  title: z.string().trim().min(1).max(FORMS_TITLE_MAX),
+  forms: z.array(FormDefinitionSchema).min(1).max(FORMS_MAX),
+}
+
+const FormsConfigObjectSchema = z.object(formsConfigShape).superRefine((config, ctx) => {
+  const seen = new Set<string>()
+  config.forms.forEach((form, i) => {
+    if (seen.has(form.id)) {
       ctx.addIssue({
         code: 'custom',
-        message: `A forms config may be at most ${FORMS_CONFIG_MAX_BYTES / 1024} KB`,
+        message: `"${form.id}" is used twice`,
+        path: ['forms', i, 'id'],
       })
     }
+    seen.add(form.id)
   })
+})
+
+/**
+ * The forms config: `fling.forms.json`, `DeployRequest.forms`. Its size and nesting are checked
+ * before anything else, so no schema is walked in a config over the limits.
+ */
+export const FormsConfigSchema = z
+  .unknown()
+  .superRefine((config, ctx) => {
+    const problem = weightProblem(config, FORMS_CONFIG_DEPTH_MAX, 'A forms config')
+    if (problem) ctx.addIssue({ code: 'custom', message: problem })
+  })
+  .pipe(FormsConfigObjectSchema)
 export type FormsConfig = z.infer<typeof FormsConfigSchema>
 /** A forms config as written, before defaults (`kind`, `visibility`) are filled in. */
-export type FormsConfigInput = z.input<typeof FormsConfigSchema>
+export type FormsConfigInput = z.input<typeof FormsConfigObjectSchema>
+
+/**
+ * A forms config as stored with a version, read back: the same shape, without checking the
+ * schemas again (one stored before a check existed still reads; `validateResponse` refuses it).
+ */
+const StoredFormDefinitionSchema = z.object(formShape)
+const StoredFormsConfigSchema = z.object({
+  ...formsConfigShape,
+  forms: z.array(StoredFormDefinitionSchema).min(1).max(FORMS_MAX),
+})
 
 // --- schemas -------------------------------------------------------------------------------------
 
@@ -127,25 +170,176 @@ function walkSchema(
   }
 }
 
+/** Whether JSON nests deeper than `max` levels; stops looking at `max`, so it never recurses deeper. */
+function nestsDeeperThan(node: unknown, max: number): boolean {
+  if (node === null || typeof node !== 'object') return false
+  if (max === 0) return true
+  for (const value of Object.values(node)) if (nestsDeeperThan(value, max - 1)) return true
+  return false
+}
+
+/** Why JSON is too deep or too heavy to look into (`what`: how to name it), or null. */
+function weightProblem(value: unknown, maxDepth: number, what: string): string | null {
+  if (nestsDeeperThan(value, maxDepth)) return `${what} is nested more than ${maxDepth} levels deep`
+  if (jsonBytes(value) > FORMS_CONFIG_MAX_BYTES) {
+    return `${what} may be at most ${FORMS_CONFIG_MAX_BYTES / 1024} KB`
+  }
+  return null
+}
+
+/** Each `$anchor` in a schema and the subschema it names (the first, when one is used twice). */
+function schemaAnchors(root: JsonObject): Map<string, JsonObject> {
+  const anchors = new Map<string, JsonObject>()
+  const visit = (node: unknown) => {
+    if (Array.isArray(node)) return node.forEach(visit)
+    if (node === null || typeof node !== 'object') return
+    const anchor = (node as JsonObject).$anchor
+    if (typeof anchor === 'string' && !anchors.has(anchor)) anchors.set(anchor, node as JsonObject)
+    for (const [key, value] of Object.entries(node)) if (!DATA_KEYWORDS.has(key)) visit(value)
+  }
+  visit(root)
+  return anchors
+}
+
 /** The subschema a local `$ref` (`#`, `#/json/pointer` or `#anchor`) points at, if any. */
-function resolveLocalRef(root: JsonObject, ref: string): unknown {
+function resolveLocalRef(
+  root: JsonObject,
+  anchors: ReadonlyMap<string, JsonObject>,
+  ref: string
+): unknown {
   const fragment = ref.slice(1)
   if (fragment === '') return root
-  if (!fragment.startsWith('/')) {
-    let found: unknown
-    walkSchema(root, '#', (key, value, at) => {
-      if (key === '$anchor' && value === fragment && found === undefined) found = at
-    })
-    return found
-  }
+  if (!fragment.startsWith('/')) return anchors.get(fragment)
   let node: unknown = root
   for (const raw of fragment.slice(1).split('/')) {
-    const part = decodeURIComponent(raw).replace(/~1/g, '/').replace(/~0/g, '~')
+    let part: string
+    try {
+      part = decodeURIComponent(raw).replace(/~1/g, '/').replace(/~0/g, '~')
+    } catch {
+      return undefined
+    }
     if (node === null || typeof node !== 'object') return undefined
-    node = (node as Record<string, unknown>)[part]
+    node = Object.hasOwn(node, part) ? (node as Record<string, unknown>)[part] : undefined
     if (node === undefined) return undefined
   }
   return node
+}
+
+/**
+ * A pattern's cost as a power of the text's length (see FORM_PATTERN_DEGREE_MAX): its open-ended
+ * repeats, and one more unless it starts with `^` and has no `|`. Read from the source without
+ * parsing it fully: escapes and character classes are skipped, and a `{n,m}` range wider than 8
+ * counts as open-ended.
+ */
+function patternDegree(pattern: string): number {
+  let repeats = 0
+  let alternates = false
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i]
+    if (ch === '\\') {
+      i++
+      // \p{…}, \u{…}, \k<…>: their braces are not a repeat.
+      if ('pPu'.includes(pattern[i] ?? '') && pattern[i + 1] === '{') {
+        i = pattern.indexOf('}', i) === -1 ? pattern.length : pattern.indexOf('}', i)
+      } else if (pattern[i] === 'k' && pattern[i + 1] === '<') {
+        i = pattern.indexOf('>', i) === -1 ? pattern.length : pattern.indexOf('>', i)
+      }
+    } else if (ch === '[') {
+      for (i++; i < pattern.length && pattern[i] !== ']'; i++) if (pattern[i] === '\\') i++
+    } else if (ch === '*' || ch === '+') repeats++
+    else if (ch === '|') alternates = true
+    else if (ch === '{') {
+      const range = /^\{(\d+)(,(\d*))?\}/.exec(pattern.slice(i))
+      if (range?.[2] !== undefined) {
+        const [, low, , high] = range
+        if (!high || Number(high) - Number(low) > 8) repeats++
+      }
+    }
+  }
+  return repeats + (pattern.startsWith('^') && !alternates ? 0 : 1)
+}
+
+/** Why a `pattern` (or `patternProperties` key) is refused, or null when it will do. */
+function patternProblem(pattern: string): string | null {
+  if (pattern.length > FORM_PATTERN_MAX) return `may be at most ${FORM_PATTERN_MAX} characters`
+  if (!safeRegex(pattern) || patternDegree(pattern) > FORM_PATTERN_DEGREE_MAX) {
+    return (
+      'could take too long to check (nested or too many open-ended repeats): anchor it with `^`, ' +
+      'use fewer `*` and `+`, or use a `format` such as "email"'
+    )
+  }
+  return null
+}
+
+/** Whether a schema has a `pattern` or `patternProperties` anywhere. */
+function hasPatterns(schema: JsonObject): boolean {
+  let found = false
+  walkSchema(schema, '#', (key, value) => {
+    if (key === 'pattern' && typeof value === 'string') found = true
+    if (key === 'patternProperties' && value !== null && typeof value === 'object') found = true
+  })
+  return found
+}
+
+/** The first string or key in data longer than `max` characters, as a field (`a/0`), or null. */
+function longText(data: unknown, max: number, at: string[] = []): string | null {
+  if (typeof data === 'string') return data.length > max ? at.join('/') : null
+  if (data === null || typeof data !== 'object') return null
+  for (const [key, value] of Object.entries(data)) {
+    if (!Array.isArray(data) && key.length > max) return [...at, `${key.slice(0, 20)}…`].join('/')
+    const found = longText(value, max, [...at, key])
+    if (found !== null) return found
+  }
+  return null
+}
+
+/** `"…"` for a message, cut short. */
+const quoted = (text: string) => JSON.stringify(text.length > 60 ? `${text.slice(0, 59)}…` : text)
+
+class ExpansionLimit extends Error {}
+
+/**
+ * Why following a schema's `$ref`s would cost too much, or null: a `$ref` that leads back to a
+ * schema containing it (the validator would follow it as long as the data nests, or forever), a
+ * chain of more than FORM_REF_DEPTH_MAX `$ref`s, or more than FORM_SCHEMA_EXPANSION_MAX schema
+ * nodes with every `$ref` replaced by what it points at (`allOf` of two `$ref`s to a schema that
+ * does the same, level after level, doubles each time).
+ */
+function expansionProblem(root: JsonObject, anchors: ReadonlyMap<string, JsonObject>) {
+  const sizes = new Map<object, number>()
+  const open = new Set<object>()
+  const size = (node: unknown, refs: number): number => {
+    if (node === null || typeof node !== 'object') return 0
+    const known = sizes.get(node)
+    if (known !== undefined) return known
+    if (open.has(node)) throw new ExpansionLimit('cycle')
+    open.add(node)
+    let total = Array.isArray(node) ? 0 : 1
+    for (const [key, value] of Object.entries(node)) {
+      if (DATA_KEYWORDS.has(key) && !Array.isArray(node)) continue
+      total += size(value, refs)
+      if (key === '$ref' && typeof value === 'string' && value.startsWith('#')) {
+        if (refs >= FORM_REF_DEPTH_MAX) throw new ExpansionLimit('depth')
+        total += size(resolveLocalRef(root, anchors, value), refs + 1)
+      }
+      if (total > FORM_SCHEMA_EXPANSION_MAX) throw new ExpansionLimit('size')
+    }
+    open.delete(node)
+    sizes.set(node, total)
+    return total
+  }
+  try {
+    size(root, 0)
+    return null
+  } catch (err) {
+    if (!(err instanceof ExpansionLimit)) throw err
+    if (err.message === 'cycle') {
+      return 'A $ref refers back to itself (to a schema that contains it); recursive schemas are not supported'
+    }
+    if (err.message === 'depth')
+      return `$refs may lead through at most ${FORM_REF_DEPTH_MAX} others`
+    return `The schema expands to more than ${FORM_SCHEMA_EXPANSION_MAX} subschemas through its $refs; use fewer of them`
+  }
 }
 
 const metaValidator = new Validator(METASCHEMA_2020_12 as unknown as JsonObject, '2020-12', false)
@@ -154,12 +348,16 @@ const metaValidator = new Validator(METASCHEMA_2020_12 as unknown as JsonObject,
  * What is wrong with a form's schema (none: it will do): it must be a draft 2020-12 schema (checked
  * against the metaschema) whose root is `type: "object"`, whose `$ref`s are local and resolve, and
  * which uses no keyword the validator lacks (`$dynamicRef`, `$recursiveRef`) or a nested `$id`.
+ * What it costs to run is bounded: it is weighed and its depth checked before anything else, its
+ * `$ref`s may not cycle or expand too far, and each regular expression must be short and safe.
  */
 export function checkFormSchema(schema: unknown): string[] {
   if (schema === null || typeof schema !== 'object' || Array.isArray(schema)) {
     return ['The schema must be a JSON object']
   }
   const root = schema as JsonObject
+  const weight = weightProblem(root, FORMS_CONFIG_DEPTH_MAX - 4, 'The schema')
+  if (weight) return [weight]
   const problems: string[] = []
   if (root.$schema !== undefined && root.$schema !== JSON_SCHEMA_2020_12) {
     problems.push(`Only draft 2020-12 schemas are supported ("$schema": "${JSON_SCHEMA_2020_12}")`)
@@ -171,11 +369,15 @@ export function checkFormSchema(schema: unknown): string[] {
       problems.push(`Not a valid JSON Schema: ${e.field ? `${e.field} ` : ''}${e.message}`)
     }
   }
+  const anchors = schemaAnchors(root)
+  let refsResolve = true
   walkSchema(root, '#', (key, value, at) => {
     if (key === '$ref' && typeof value === 'string') {
       if (!value.startsWith('#')) {
+        refsResolve = false
         problems.push(`${at}: $ref "${value}" is remote; only local refs ("#/$defs/…") are allowed`)
-      } else if (resolveLocalRef(root, value) === undefined) {
+      } else if (resolveLocalRef(root, anchors, value) === undefined) {
+        refsResolve = false
         problems.push(`${at}: $ref "${value}" points at nothing`)
       }
     }
@@ -185,7 +387,21 @@ export function checkFormSchema(schema: unknown): string[] {
     if (key === '$id' && at !== '#' && typeof value === 'string') {
       problems.push(`${at}: $id is only allowed at the root`)
     }
+    if (key === 'pattern' && typeof value === 'string') {
+      const problem = patternProblem(value)
+      if (problem) problems.push(`${at}: pattern ${quoted(value)} ${problem}`)
+    }
+    if (key === 'patternProperties' && value !== null && typeof value === 'object') {
+      for (const pattern of Object.keys(value)) {
+        const problem = patternProblem(pattern)
+        if (problem) problems.push(`${at}: patternProperties ${quoted(pattern)} ${problem}`)
+      }
+    }
   })
+  if (refsResolve) {
+    const expansion = expansionProblem(root, anchors)
+    if (expansion) problems.push(expansion)
+  }
   return problems
 }
 
@@ -286,17 +502,43 @@ export type ResponseCheck = { ok: true } | { ok: false; errors: FieldError[] }
 
 /**
  * Whether `data` fits the form's schema (draft 2020-12, every error, no remote `$ref`s), and if
- * not, what is wrong with each field.
+ * not, what is wrong with each field. A schema `checkFormSchema` refuses (one stored before it
+ * did) is never run: every response to it is refused until a deploy sends a schema that passes.
+ * When the schema has a pattern, each string and key in `data` may be at most
+ * FORM_PATTERN_TEXT_MAX characters, which bounds what its patterns cost.
  */
 export function validateResponse(
   form: Pick<FormDefinition, 'schema'>,
   data: unknown
 ): ResponseCheck {
+  const unusable = checkFormSchema(form.schema)[0]
+  const tooLong = unusable
+    ? null
+    : hasPatterns(form.schema)
+      ? longText(data, FORM_PATTERN_TEXT_MAX)
+      : null
+  if (tooLong !== null) {
+    return {
+      ok: false,
+      errors: [
+        {
+          field: tooLong,
+          message: `may be at most ${FORM_PATTERN_TEXT_MAX} characters (this form checks its answers against patterns)`,
+        },
+      ],
+    }
+  }
+  if (unusable) {
+    return {
+      ok: false,
+      errors: [{ field: '', message: `The form's schema can't be used: ${unusable}` }],
+    }
+  }
   let result: { valid: boolean; errors: OutputUnit[] }
   try {
     result = new Validator(form.schema as JsonObject, '2020-12', false).validate(data)
   } catch (err) {
-    // An unresolvable $ref: checkFormSchema refuses those, so only a schema it never saw gets here.
+    // checkFormSchema refuses what makes the validator throw (an unresolvable $ref); kept as a guard.
     return {
       ok: false,
       errors: [
@@ -318,14 +560,23 @@ export function validateResponse(
 
 // --- paths ---------------------------------------------------------------------------------------
 
-const globCache = new Map<string, RegExp>()
+// One step of a glob: a character, `?`, `*` (within a segment), `**`, or `**/` (folders, or none).
+type GlobStep =
+  | { kind: 'char'; code: number }
+  | { kind: 'one' }
+  | { kind: 'segment' }
+  | { kind: 'any' }
+  | { kind: 'folders' }
 
-/** A glob (without its `!`) as a regular expression over a site-relative path with no leading slash. */
-function globRegExp(glob: string): RegExp {
+const SLASH = 47
+const globCache = new Map<string, GlobStep[]>()
+
+/** A glob (without its `!`) as steps over a site-relative path with no leading slash. */
+function globSteps(glob: string): GlobStep[] {
   const cached = globCache.get(glob)
   if (cached) return cached
   const g = glob.replace(/^\/+/, '')
-  let re = ''
+  const steps: GlobStep[] = []
   for (let i = 0; i < g.length; i++) {
     const ch = g[i] as string
     if (ch === '*') {
@@ -333,15 +584,62 @@ function globRegExp(glob: string): RegExp {
         i++
         if (g[i + 1] === '/') {
           i++
-          re += '(?:.*/)?'
-        } else re += '.*'
-      } else re += '[^/]*'
-    } else if (ch === '?') re += '[^/]'
-    else re += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+          steps.push({ kind: 'folders' })
+        } else steps.push({ kind: 'any' })
+      } else steps.push({ kind: 'segment' })
+    } else if (ch === '?') steps.push({ kind: 'one' })
+    else steps.push({ kind: 'char', code: g.charCodeAt(i) })
   }
-  const out = new RegExp(`^${re}$`)
-  globCache.set(glob, out)
-  return out
+  if (globCache.size > 1000) globCache.clear()
+  globCache.set(glob, steps)
+  return steps
+}
+
+// Whether glob steps match all of `text`, by running them as a set of states (step i reached)
+// over the text once: time is the text's length times the steps, whatever the glob, with no
+// backtracking. A wildcard step may be skipped (`**/` as a whole is optional) or repeat over the
+// character in hand (`*` never over `/`); `**/` moves on only past a `/`.
+function stepsMatch(steps: readonly GlobStep[], text: string): boolean {
+  const n = steps.length
+  let current = new Uint8Array(n + 1)
+  let next = new Uint8Array(n + 1)
+  const close = (states: Uint8Array) => {
+    for (let i = 0; i < n; i++) {
+      const kind = (steps[i] as GlobStep).kind
+      if (states[i] && (kind === 'segment' || kind === 'any' || kind === 'folders')) {
+        states[i + 1] = 1
+      }
+    }
+  }
+  current[0] = 1
+  close(current)
+  for (let at = 0; at < text.length; at++) {
+    const code = text.charCodeAt(at)
+    next.fill(0)
+    let alive = false
+    const reach = (state: number) => {
+      next[state] = 1
+      alive = true
+    }
+    for (let i = 0; i < n; i++) {
+      if (!current[i]) continue
+      const step = steps[i] as GlobStep
+      if (step.kind === 'char') {
+        if (step.code === code) reach(i + 1)
+      } else if (step.kind === 'one') {
+        if (code !== SLASH) reach(i + 1)
+      } else if (step.kind === 'segment') {
+        if (code !== SLASH) reach(i)
+      } else {
+        reach(i)
+        if (step.kind === 'folders' && code === SLASH) reach(i + 1)
+      }
+    }
+    if (!alive) return false
+    close(next)
+    ;[current, next] = [next, current]
+  }
+  return current[n] === 1
 }
 
 /**
@@ -350,10 +648,10 @@ function globRegExp(glob: string): RegExp {
  */
 function globMatches(glob: string, path: string): boolean {
   const rel = path.replace(/^\/+/, '')
-  const re = globRegExp(glob)
+  const steps = globSteps(glob)
   const names =
     rel === '' || rel.endsWith('/') ? [rel, rel.replace(/\/$/, ''), `${rel}index.html`] : [rel]
-  return names.some(n => re.test(n))
+  return names.some(n => stepsMatch(steps, n))
 }
 
 /** Whether a form applies to a page (a review path, as normalizeCommentPath writes it). */
@@ -518,9 +816,9 @@ export function responseSummary(
  */
 export const FormsResponseSchema = z.object({
   versionId: z.string().nullable(),
-  config: FormsConfigSchema.nullable(),
+  config: StoredFormsConfigSchema.nullable(),
   path: z.string().optional(),
-  forms: z.array(FormDefinitionSchema),
+  forms: z.array(StoredFormDefinitionSchema),
 })
 export type FormsResponse = z.infer<typeof FormsResponseSchema>
 
@@ -563,7 +861,7 @@ export const ResponsesExportSchema = z.object({
   site: z.object({ name: z.string(), currentVersionId: z.string().nullable() }),
   /** the config's title, null when the live version has no forms */
   title: z.string().nullable(),
-  forms: z.array(FormDefinitionSchema),
+  forms: z.array(StoredFormDefinitionSchema),
   responses: z.array(ResponseRowSchema),
   progress: z.array(FormProgressSchema),
 })

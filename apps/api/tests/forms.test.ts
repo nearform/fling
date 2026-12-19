@@ -119,6 +119,47 @@ describe('the forms config', () => {
     expect(await env.store.findSite('bad')).toBeNull()
   })
 
+  it('is refused when a pattern could take too long to check', async () => {
+    const env = setup()
+    const alice = await createUser(env, 'alice@example.test')
+    const slow = {
+      title: 'T',
+      forms: [
+        {
+          id: 'a',
+          title: 'A',
+          schema: { type: 'object', properties: { x: { type: 'string', pattern: '^(a+)+$' } } },
+        },
+      ],
+    }
+    const res = await deploy(env, alice.key, 'slow', pages, { forms: slow })
+    expect(res.status).toBe(400)
+    expect(JSON.stringify(res.body)).toMatch(/could take too long/)
+  })
+
+  it('stored with a schema since refused, still reads but takes no responses', async () => {
+    const { env, bob, v1 } = await world()
+    const site = await env.store.findSite('evals')
+    const stored = structuredClone(FORMS)
+    const properties = stored.forms[0]?.schema.properties as Record<string, unknown>
+    properties.notes = { type: 'string', pattern: '^(a+)+$' }
+    await env.blobs.putJson(formsKey(site?.id as string, v1), stored)
+    const read = await api(env, bob.key, 'GET', '/api/sites/evals/forms?path=/interview-1.html')
+    expect(read.status).toBe(200)
+    expect((await json(read)).forms.map((f: { id: string }) => f.id)).toEqual(['decision', 'issue'])
+    const started = Date.now()
+    const res = await respond(env, bob.key, {
+      path: '/interview-1.html',
+      response: { formId: 'decision', data: { verdict: 'pass', notes: `${'a'.repeat(40)}!` } },
+    })
+    expect(Date.now() - started).toBeLessThan(2000)
+    expect(res.status).toBe(400)
+    const error = (await json(res)).error
+    expect(error.code).toBe('invalid_response')
+    expect(error.message).toMatch(/schema can't be used/)
+    expect((await responses(env, bob.key)).status).toBe(200)
+  })
+
   it('is kept by a publish on a base, replaced when sent, and removed with null', async () => {
     const { env, alice, v1 } = await world()
     const site = await env.store.findSite('evals')

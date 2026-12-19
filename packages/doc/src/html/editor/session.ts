@@ -17,6 +17,7 @@ import { clean } from './clean-browser.ts'
 import { isList, type ListTag, listFrom, takesLists } from './lists.ts'
 import { EDITABLE, REFUSED, tip, untip } from './markers.ts'
 import { ensureFrameStyle, unmarkSuggested } from './overlay.ts'
+import { PRESENCE_TAG } from './presence.ts'
 import { cellsOf, changeTable, escalate, settle, TABLE_OPS, type TableOp } from './tables.ts'
 import { type Command, createToolbar } from './toolbar.ts'
 
@@ -263,7 +264,8 @@ export function startSuggesting(
 
   const onClick = (e: MouseEvent) => {
     const target = e.target as Element
-    if (target === toolbar.host) return
+    // the toolbar's, and the presence layer's (the lock prompt answering confirmEnter)
+    if (target === toolbar.host || target.localName === PRESENCE_TAG) return
     // links don't navigate while suggesting: a click places the caret
     if (target.closest?.('a')) e.preventDefault()
     const block = blockFor(target.closest?.(`[${EDITABLE}]`))

@@ -26,6 +26,16 @@ export {
   overlay,
   unmarkSuggested,
 } from './overlay.ts'
+export {
+  type Caret,
+  caretIn,
+  createPresence,
+  type PeerAt,
+  PRESENCE_TAG,
+  type Presence,
+  rangeIn,
+  safeColour,
+} from './presence.ts'
 export { SUGGESTING, type SuggestOptions, startSuggesting } from './session.ts'
 export {
   blankCell,

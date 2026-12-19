@@ -31,6 +31,7 @@ import { FileTable } from '@fling/api/table/file'
 import { MemoryTable } from '@fling/api/table/memory'
 import {
   blobsConformance,
+  docLogConformance,
   EXPECTED_FAILURE,
   type LiveHubClient,
   liveHubConformance,
@@ -75,7 +76,11 @@ storeConformance('Records on FileTable', () => new Records(fileTable()))
 
 siteDataConformance('MemoryTable', () => new MemoryTable())
 
+docLogConformance('MemoryTable', () => new MemoryTable())
+
 siteDataConformance('FileTable', fileTable)
+
+docLogConformance('FileTable', fileTable)
 
 migrationsConformance('MemoryTable', async () => new MemoryTable())
 

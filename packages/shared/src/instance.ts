@@ -203,6 +203,12 @@ export const CORE_CAPABILITIES = {
 export const CONFIGURED_CAPABILITIES = [
   'comments',
   'forms',
+  /**
+   * owners let people suggest edits to an html site's pages on the review page (suggest.ts:
+   * `suggest` on PATCH /api/sites/:name), and take them in with a publish (`SUGGESTIONS`, on with
+   * comments)
+   */
+  'suggestEdits',
   'live',
   'notifications',
   'email',

@@ -10,6 +10,7 @@ import type { BlobServiceClient } from '@azure/storage-blob'
 import { HostUploads } from '@fling/api/blobs/host-uploads'
 import type { Config } from '@fling/api/config'
 import { buildDeps } from '@fling/api/deps'
+import { TableDocLog } from '@fling/api/doc-log/table'
 import { TableRouteTable } from '@fling/api/route-table/table'
 import { Records } from '@fling/api/store/records'
 import type { Deps } from '@fling/api/types'
@@ -75,6 +76,7 @@ export function buildAzureDeps(config: Config, clients: AzureClients): AzureDeps
     throw new Error('MAIL_DRIVER=acs needs ACS_ENDPOINT')
   const deps = buildDeps(config, {
     store,
+    docLog: new TableDocLog(table),
     blobs,
     routeTable: new CachedRouteTable(new TableRouteTable(table)),
     ...(live ? { live } : {}),

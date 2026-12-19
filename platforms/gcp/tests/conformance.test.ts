@@ -10,6 +10,7 @@ import { TableRouteTable } from '@fling/api/route-table/table'
 import { Records } from '@fling/api/store/records'
 import {
   blobsConformance,
+  docLogConformance,
   migrationsConformance,
   routeTableConformance,
   siteDataConformance,
@@ -39,6 +40,7 @@ describe.runIf(FIRESTORE_EMULATOR_HOST)('Firestore emulator', () => {
   tableConformance('FirestoreTable', table)
   storeConformance('Records on FirestoreTable', () => new Records(table()))
   siteDataConformance('FirestoreTable', table)
+  docLogConformance('FirestoreTable', table)
   // Migrations scan the whole table: a fresh collection per test.
   migrationsConformance('FirestoreTable', async () => {
     const fresh = firestoreCollection()

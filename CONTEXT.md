@@ -702,6 +702,34 @@ frame sends it (and a restricted site's pass is set within the frame), and nothi
 `COMMENTS=false` turns comments off (the `comments` capability). Publish results (CLI, both MCP
 servers) lead with the review page as the link to share for feedback (`reviewUrl`).
 
+**Who can suggest edits** — the second question in a site's Access section, under who can open it:
+Nobody (`off`, the default), Specific people and teams (`people`: addresses and groups, groups
+stored by id) or Everyone who can open it (`everyone`) (`SiteRecord.suggest`, absent is `off`;
+`applySuggest` in `apps/api/src/sites.ts`; contract in `packages/shared/src/suggest.ts`). Owners
+and publishers are always included unless it is Nobody; suggesting needs sign-in, and guests never
+suggest. A Path has no setting of its own: its pages take the site's. Owners set it
+(`PATCH { suggest }`, `site.suggestions`); `site.suggest` in policy.ts asks it. Instances turn
+suggested edits off with `SUGGESTIONS=false`; the `suggestEdits` capability is it and comments.
+
+**Suggestion** — a suggested edit to one block (a paragraph, heading, list, table or cell) of a
+page of an html site: its file, the block's place and key, a hash of the block as it is in the
+file, the new contents and who made it (`apps/api/src/suggestions.ts`). Never live: it reaches the
+site only when the site's owners or publishers take it in with a publish (`suggestion.take`), or
+reject it. The latest suggestion to a block wins; someone else's earlier one is **replaced**, kept
+for its author with its text until they drop it. One whose block changed in the file since is
+**stale**, left out and kept for its author. Each version keeps its credit: the suggestions it
+took in and those rejected since the version before (`suggestionsCreditKey`,
+`sites/<storageId>/_suggestions/<versionId>.json`). A target's suggestions are a **DocLog** doc,
+`suggest/<siteId>` for the site's pages and `suggest/<siteId>/<folder>` for a Path's, folded into
+what is open, replaced and rejected (`foldSuggestions`).
+
+**DocLog** — the append-only log of a doc's entries (`seq`, `at`, `who`, `kind`, `body`), folded by
+its user into what the doc is now (`apps/api/src/doc-log/types.ts`). Appends racing on one doc all
+land, in `seq` order with no gaps a reader could skip; compaction folds the log into a snapshot of
+the entries that still matter. Its one adapter is written once over the Table (`TableDocLog`,
+`apps/api/src/doc-log/table.ts`: `DOCLOG#<doc>`, entries `E#<seq>`, snapshot parts and its head)
+for every platform, held to the port by `docLogConformance` in `packages/conformance`.
+
 **Mention** — `@<email>` in a comment's text (`mentionsIn`, `packages/shared/src/comments.ts`; at
 most `MENTIONS_MAX` a comment): it emails that person (`comment.mention`, and not also
 `comment.created` or `comment.reply`) if they can see the site and its comments as its access

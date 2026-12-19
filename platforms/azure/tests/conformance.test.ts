@@ -8,6 +8,7 @@ import { TableRouteTable } from '@fling/api/route-table/table'
 import { Records } from '@fling/api/store/records'
 import {
   blobsConformance,
+  docLogConformance,
   migrationsConformance,
   routeTableConformance,
   siteDataConformance,
@@ -30,6 +31,7 @@ describe.runIf(COSMOS_ENDPOINT)('Cosmos DB emulator', () => {
   tableConformance('CosmosTable', () => shared)
   storeConformance('Records on CosmosTable', () => new Records(shared))
   siteDataConformance('CosmosTable', () => shared)
+  docLogConformance('CosmosTable', () => shared)
   routeTableConformance('TableRouteTable on CosmosTable', () => new TableRouteTable(shared))
   // Migrations scan the whole table: a fresh container per test.
   migrationsConformance('CosmosTable', async () => new CosmosTable(await cosmosContainer()))

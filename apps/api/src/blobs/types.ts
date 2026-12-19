@@ -152,6 +152,15 @@ export const formsKey = (siteId: string, versionId: string) =>
   `sites/${siteId}/_forms/${versionId}.json`
 
 /**
+ * The suggested edits a version took in and those rejected since the version before
+ * (suggestions.ts), beside its manifest: under the prefix of the version's storage id (the site's,
+ * or a Path's) and outside every version, so the edge never serves it and it lasts as long as the
+ * version's other files.
+ */
+export const suggestionsCreditKey = (storageId: string, versionId: string) =>
+  `sites/${storageId}/_suggestions/${versionId}.json`
+
+/**
  * A site's thumbnail (a PNG of its home page; `SiteRecord.thumbnail`): under the site prefix, so
  * deleting the site deletes it, and outside every version, so the edge never serves it.
  */

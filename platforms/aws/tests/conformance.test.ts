@@ -8,6 +8,7 @@
 import type { DynamoDBClient } from '@aws-sdk/client-dynamodb'
 import { Records } from '@fling/api/store/records'
 import {
+  docLogConformance,
   migrationsConformance,
   siteDataConformance,
   storeConformance,
@@ -28,6 +29,7 @@ describe.runIf(DYNAMODB_ENDPOINT)('DynamoDB Local', () => {
     () => new Records(new DynamoTable(db.table, db.client))
   )
   siteDataConformance('DynamoTable', () => new DynamoTable(db.table, db.client))
+  docLogConformance('DynamoTable', () => new DynamoTable(db.table, db.client))
   // Migrations scan the whole table: a fresh one per test.
   migrationsConformance('DynamoTable', async () => {
     const fresh = await dynamoTable()

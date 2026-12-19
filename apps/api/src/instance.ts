@@ -15,6 +15,7 @@ import {
 import rootPackage from '../../../package.json'
 import { signInProviders } from './auth/oidc.ts'
 import { slackOn } from './slack/config.ts'
+import { suggestEditsOn } from './suggestions.ts'
 
 /** The release this server runs: `release` in the metadata and the `Fling-Release` header. */
 export const RELEASE: string | undefined = rootPackage.version || undefined
@@ -81,6 +82,8 @@ export function instanceMetadata(config: Config, ways: InstanceWays = {}): Insta
       comments: config.comments,
       // A site's forms and their responses (forms.ts in @fling/shared): responses are comments.
       forms: config.comments,
+      // Suggested edits on html sites (SUGGESTIONS): part of review, so on with comments only.
+      suggestEdits: suggestEditsOn(config),
       // Review mode's rooms: live rooms, for a site's comments.
       live: config.comments && config.live,
       ...notificationCapabilities(config),

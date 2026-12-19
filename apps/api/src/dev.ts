@@ -43,6 +43,7 @@ import { createApp } from './app.ts'
 import { FsBlobs } from './blobs/fs.ts'
 import { type Config, loadBaseConfig, secretsFromEnv } from './config.ts'
 import { buildDeps } from './deps.ts'
+import { TableDocLog } from './doc-log/table.ts'
 import { contentTypeFor } from './lib/mime.ts'
 import { MemoryLiveHub } from './live-memory.ts'
 import { acceptLiveSockets } from './live-ws.ts'
@@ -138,6 +139,7 @@ deps = buildDeps(config, {
   apiBaseUrl: `http://localhost:${API_PORT}`,
   routeTable,
   store,
+  docLog: new TableDocLog(table),
   blobs,
   serverLogs,
   ...(config.servers.publish.kind === 'off' ? {} : { servers }),

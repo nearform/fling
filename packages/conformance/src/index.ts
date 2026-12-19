@@ -4,6 +4,7 @@
  * `tableConformance('DynamoTable', () => new DynamoTable(table, client))`.
  */
 export { type BlobsHarness, blobsConformance } from './blobs.ts'
+export { docLogConformance } from './doc-log.ts'
 export {
   type Heard,
   type LiveHubClient,

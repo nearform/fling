@@ -97,6 +97,13 @@ export function checkDeployConfig(config) {
   if (['1', 'true', 'yes', 'on'].includes(invites) && !config.MAIL) {
     throw new Error('CF_DEPLOY_CONFIG.INSTANCE.INVITES needs MAIL: invitations are sent by email')
   }
+  // Suggested edits are a switch, on unless turned off: anything else is a typo, refused here.
+  if (instance.SUGGESTIONS !== undefined) {
+    const v = String(instance.SUGGESTIONS).trim().toLowerCase()
+    if (!['', '1', 'true', 'yes', 'on', '0', 'false', 'no', 'off'].includes(v)) {
+      throw new Error('CF_DEPLOY_CONFIG.INSTANCE.SUGGESTIONS must be on or off')
+    }
+  }
   // The most live Paths one site may have: the Worker refuses to start on anything else.
   if (String(instance.PATHS_PER_SITE_MAX ?? '').trim() !== '') {
     const max = Number(instance.PATHS_PER_SITE_MAX)

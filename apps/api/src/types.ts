@@ -2,6 +2,7 @@ import type { IdentityProvider } from './auth/identity.ts'
 import type { SessionClaims } from './auth/session.ts'
 import type { Blobs } from './blobs/types.ts'
 import type { Config } from './config.ts'
+import type { DocLog } from './doc-log/types.ts'
 import type { LiveHub } from './live.ts'
 import type { Mailer } from './mail/types.ts'
 import type { RouteTable } from './route-table/types.ts'
@@ -20,6 +21,11 @@ export interface Deps {
   store: Store
   blobs: Blobs
   routeTable: RouteTable
+  /**
+   * The docs' logs (doc-log/types.ts): where a site's suggested edits are kept. Every platform's is
+   * the one Table adapter (`TableDocLog`) over its Table.
+   */
+  docLog: DocLog
   clock: Clock
   /**
    * The instance's sign-in providers (generic OIDC, from config), in the order the login page

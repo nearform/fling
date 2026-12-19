@@ -39,6 +39,8 @@
     "./table": "./src/table/types.ts",
     "./table/memory": "./src/table/memory.ts",
     "./table/file": "./src/table/file.ts",
+    "./doc-log": "./src/doc-log/types.ts",
+    "./doc-log/table": "./src/doc-log/table.ts",
     "./migrations": "./src/migrations/index.ts",
     "./servers": "./src/servers/index.ts",
     "./servers/types": "./src/servers/types.ts",

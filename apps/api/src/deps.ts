@@ -1,8 +1,8 @@
 /**
- * Build deps from config. The core only knows the dev/test adapters (Records on a memory table,
- * fs blobs, memory route table, no live hub, memory and file mailers, memory server logs); a
- * platform entry (e.g. platforms/aws) passes its own adapters for the
- * drivers config selects. A cloud driver with no adapter supplied is an error, never a silent
+ * Build deps from config. The core only knows the dev/test adapters (Records and the docs' logs on
+ * a memory table, fs blobs, memory route table, no live hub, memory and file mailers, memory server
+ * logs); a platform entry (e.g. platforms/aws) passes its own adapters for the drivers config
+ * selects. A cloud driver with no adapter supplied is an error, never a silent
  * fall back to memory.
  */
 import { join } from 'node:path'
@@ -11,6 +11,8 @@ import { identityProvidersFor } from './auth/oidc.ts'
 import { FsBlobs } from './blobs/fs.ts'
 import type { Blobs } from './blobs/types.ts'
 import type { Config } from './config.ts'
+import { TableDocLog } from './doc-log/table.ts'
+import type { DocLog } from './doc-log/types.ts'
 import { devClock } from './lib/dev-clock.ts'
 import { type LiveHub, noLiveHub } from './live.ts'
 import { FileMailer } from './mail/file.ts'
@@ -35,6 +37,8 @@ export interface Adapters {
   store?: Store
   blobs?: Blobs
   routeTable?: RouteTable
+  /** the docs' logs: `TableDocLog` over the platform's Table */
+  docLog?: DocLog
   /** The sign-in providers; default: those config names. */
   identities?: IdentityProvider[]
   /** the live rooms' hub; without one (or with live rooms off) publishing does nothing */
@@ -59,9 +63,11 @@ export function buildDeps(
   config: Config,
   opts: Adapters & { fsRoot?: string; apiBaseUrl?: string } = {}
 ): Deps {
-  const store: Store =
-    opts.store ??
-    (config.storeDriver === 'memory' ? new Records(new MemoryTable()) : missing(config.storeDriver))
+  // The memory store driver keeps Records and the docs' logs in one memory table.
+  const memory = config.storeDriver === 'memory' ? new MemoryTable() : undefined
+  const store: Store = opts.store ?? (memory ? new Records(memory) : missing(config.storeDriver))
+  const docLog: DocLog =
+    opts.docLog ?? (memory ? new TableDocLog(memory) : missing(`${config.storeDriver} doc log`))
   const blobs: Blobs =
     opts.blobs ??
     (config.storageDriver === 'fs'
@@ -96,6 +102,7 @@ export function buildDeps(
     store,
     blobs,
     routeTable,
+    docLog,
     identities,
     live,
     ...(mailer ? { mailer } : {}),

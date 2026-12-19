@@ -43,8 +43,12 @@
  * grace has passed, then forgets it. A backfill racing a write can leave an entry that no longer
  * fits its document: a list by index drops any entry whose document is gone or whose values no
  * longer give the entry's key, and deletes it afterwards. A list on fields with no index reads the
- * whole collection, up to `scanMax` documents (SCAN_MAX), and past that fails with 400
- * `declare_index`.
+ * whole collection, up to `scanMax` documents (SCAN_MAX) and `scanMaxBytes` of them
+ * (SCAN_MAX_BYTES), and past that fails with 400 `declare_index`.
+ *
+ * Reads: a list reads the table a batch at a time (READ_BATCH), and a page ends early, with a
+ * cursor, once its documents reach `readMaxBytes` (READ_MAX_BYTES), so one call holds a few
+ * megabytes at most however large its documents are.
  *
  * Change pings (`onChange`): after a write commits, the caller hears each document's id and
  * operation with the values its first indexed fields had before and after (what a watch names,
@@ -103,9 +107,15 @@ export const INDEX_FIELDS_MAX = SITE_DATA_INDEX_FIELDS_MAX
 export const INDEX_VALUE_MAX_BYTES = 400
 /** The most documents a list with no index reads. */
 export const SCAN_MAX = 1000
+/** The most bytes of documents a list with no index reads. */
+export const SCAN_MAX_BYTES = 16 * 1024 * 1024
 /** A list's page size when none is asked for, and the largest one. */
 export const LIST_DEFAULT_LIMIT = 100
 export const LIST_MAX_LIMIT = 1000
+/** A page stops, with a cursor, once its documents reach this many bytes. */
+export const READ_MAX_BYTES = 4 * 1024 * 1024
+/** How many items a list asks the table for at once, so it holds little more than its page. */
+const READ_BATCH = 100
 /** The longest `expiresIn`, in seconds (ten years). */
 export const EXPIRES_IN_MAX = 10 * 365 * 24 * 3600
 
@@ -218,6 +228,10 @@ export interface SiteDataOptions {
   indexGraceMs?: number
   /** the most documents a list with no index reads (SCAN_MAX) */
   scanMax?: number
+  /** the most bytes of documents a list with no index reads (SCAN_MAX_BYTES) */
+  scanMaxBytes?: number
+  /** the bytes of documents after which a page ends (READ_MAX_BYTES) */
+  readMaxBytes?: number
   /**
    * Told that the maintenance tick has work for the site from `at`: an index's grace ends
    * (`index`), or a document expires (`expiry`). Never fails a write: errors are the caller's.
@@ -590,6 +604,8 @@ export class SiteData {
   private readonly now: () => Date
   private readonly graceMs: number
   private readonly scanMax: number
+  private readonly scanMaxBytes: number
+  private readonly readMaxBytes: number
 
   constructor(
     private readonly table: Table,
@@ -601,6 +617,8 @@ export class SiteData {
     this.now = opts.now ?? (() => new Date())
     this.graceMs = opts.indexGraceMs ?? INDEX_GRACE_MS
     this.scanMax = opts.scanMax ?? SCAN_MAX
+    this.scanMaxBytes = opts.scanMaxBytes ?? SCAN_MAX_BYTES
+    this.readMaxBytes = opts.readMaxBytes ?? READ_MAX_BYTES
   }
 
   private get usagePk() {
@@ -873,12 +891,27 @@ export class SiteData {
       .map(([field, c]) => [field, normalise(field, c)] as const)
 
     if (where.length === 0 && !opts.filter) {
-      const page = await this.table.query(this.docPk(collection), {
-        limit,
-        cursor: opts.cursor,
-        reverse,
-      })
-      return { items: (page.items as DocItem[]).map(toDocument), cursor: page.cursor }
+      const items: SiteDocument[] = []
+      let bytes = 0
+      let next = opts.cursor
+      for (;;) {
+        const page = await this.table.query(this.docPk(collection), {
+          limit: Math.min(limit - items.length, READ_BATCH),
+          cursor: next,
+          reverse,
+        })
+        const batch = page.items as DocItem[]
+        for (const [n, item] of batch.entries()) {
+          items.push(toDocument(item))
+          bytes += item.size
+          if (items.length >= limit || bytes >= this.readMaxBytes) {
+            const more = n < batch.length - 1 || page.cursor !== undefined
+            return more ? { items, cursor: encodeCursor(item.sk) } : { items }
+          }
+        }
+        if (!page.cursor || batch.length === 0) return { items }
+        next = page.cursor
+      }
     }
 
     const matches = (doc: SiteDocument) =>
@@ -904,7 +937,7 @@ export class SiteData {
     return this.readAll(collection, matches, limit, reverse, opts.cursor, () => {
       const what = fields.length ? fields.join(', ') : 'the fields you filter by'
       return badRequest(
-        `${collection} has more than ${this.scanMax} documents, so a list by ${what} needs an index: declare one in fling.json ("indexes": { "${collection}": [${fields.map(f => JSON.stringify(f)).join(', ') || '"<field>"'}] })`,
+        `${collection} has more than ${this.scanMax} documents or ${this.scanMaxBytes / 1024 / 1024} MB of them, so a list by ${what} needs an index: declare one in fling.json ("indexes": { "${collection}": [${fields.map(f => JSON.stringify(f)).join(', ') || '"<field>"'}] })`,
         'declare_index'
       )
     })
@@ -954,37 +987,50 @@ export class SiteData {
       }
     }
     const pk = this.entryPk(collection, chosen.name)
-    const page = await this.table.query(pk, {
-      skPrefix,
-      limit,
-      reverse,
-      cursor: cursor ?? (start === undefined ? undefined : encodeCursor(start)),
-    })
-    const entries: EntryItem[] = []
-    let ended = !page.cursor
-    for (const e of page.items as EntryItem[]) {
-      if (stop?.(e.sk)) {
-        ended = true
-        break
-      }
-      entries.push(e)
-    }
-    const docs = (await this.table.getMany(
-      entries.map(e => ({ pk: this.docPk(collection), sk: e.id }))
-    )) as (DocItem | null)[]
     const items: SiteDocument[] = []
     const stale: EntryItem[] = []
-    entries.forEach((e, i) => {
-      const doc = docs[i]
-      if (!doc || entrySk(chosen.info.fields, doc.d, doc.sk, false) !== e.sk) stale.push(e)
-      else {
-        const item = toDocument(doc)
-        if (matches(item)) items.push(item)
+    let next = cursor ?? (start === undefined ? undefined : encodeCursor(start))
+    let read = 0
+    let bytes = 0
+    let resume: string | undefined
+    pages: for (;;) {
+      const page = await this.table.query(pk, {
+        skPrefix,
+        limit: Math.min(limit - read, READ_BATCH),
+        reverse,
+        cursor: next,
+      })
+      const entries: EntryItem[] = []
+      let ended = !page.cursor
+      for (const e of page.items as EntryItem[]) {
+        if (stop?.(e.sk)) {
+          ended = true
+          break
+        }
+        entries.push(e)
       }
-    })
+      const docs = (await this.table.getMany(
+        entries.map(e => ({ pk: this.docPk(collection), sk: e.id }))
+      )) as (DocItem | null)[]
+      for (const [n, e] of entries.entries()) {
+        const doc = docs[n]
+        read++
+        if (!doc || entrySk(chosen.info.fields, doc.d, doc.sk, false) !== e.sk) stale.push(e)
+        else {
+          bytes += doc.size
+          const item = toDocument(doc)
+          if (matches(item)) items.push(item)
+        }
+        if (read >= limit || bytes >= this.readMaxBytes) {
+          if (n < entries.length - 1 || !ended) resume = encodeCursor(e.sk)
+          break pages
+        }
+      }
+      if (ended || entries.length === 0) break
+      next = page.cursor
+    }
     if (stale.length) void this.deleteStale(pk, stale)
-    const lastEntry = entries[entries.length - 1]
-    return ended || !lastEntry ? { items } : { items, cursor: encodeCursor(lastEntry.sk) }
+    return resume ? { items, cursor: resume } : { items }
   }
 
   /**
@@ -997,7 +1043,8 @@ export class SiteData {
 
   /**
    * A list with no index (or one still building): the whole collection, if it has at most
-   * `scanMax` documents, and otherwise the error `tooMany` makes.
+   * `scanMax` documents and `scanMaxBytes` of them, and otherwise the error `tooMany` makes. It is
+   * read a batch at a time, keeping only the page's documents.
    */
   private async readAll(
     collection: string,
@@ -1007,19 +1054,39 @@ export class SiteData {
     cursor: string | undefined,
     tooMany: () => ApiError
   ): Promise<ListPage> {
-    const page = await this.table.query(this.docPk(collection), {
-      limit: this.scanMax + 1,
-      reverse,
-    })
-    if (page.items.length > this.scanMax) throw tooMany()
     const after = cursor === undefined ? undefined : decodeCursor(cursor)
-    const all = (page.items as DocItem[])
-      .filter(i => after === undefined || (reverse ? -1 : 1) * compareSk(i.sk, after) > 0)
-      .map(toDocument)
-      .filter(matches)
-    const items = all.slice(0, limit)
+    const items: SiteDocument[] = []
+    let count = 0
+    let total = 0
+    let bytes = 0
+    let full = false
+    let next: string | undefined
+    do {
+      const page = await this.table.query(this.docPk(collection), {
+        limit: READ_BATCH,
+        cursor: next,
+        reverse,
+      })
+      for (const item of page.items as DocItem[]) {
+        count++
+        total += item.size
+        if (count > this.scanMax || total > this.scanMaxBytes) throw tooMany()
+        // Past a full page, only counting on, to the cap.
+        if (full) continue
+        if (after !== undefined && (reverse ? -1 : 1) * compareSk(item.sk, after) <= 0) continue
+        const doc = toDocument(item)
+        if (!matches(doc)) continue
+        if (items.length >= limit || bytes >= this.readMaxBytes) {
+          full = true
+          continue
+        }
+        items.push(doc)
+        bytes += item.size
+      }
+      next = page.items.length ? page.cursor : undefined
+    } while (next)
     const last = items[items.length - 1]
-    return all.length > limit && last ? { items, cursor: encodeCursor(last.id) } : { items }
+    return full && last ? { items, cursor: encodeCursor(last.id) } : { items }
   }
 
   /**

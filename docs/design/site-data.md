@@ -38,7 +38,7 @@ tracker needed a database elsewhere, a secret, open egress, and data that leaves
 | B | **Only the server reads and writes.** No rules language: the server knows the viewer and decides. A browser gets one link for one upload or one download | Pages reach data only through `/api/*`; a watch carries pings, never documents (§7) |
 | C | **Data belongs to the site, not to a version.** Rollback changes code, not data; pull and publish never carry it | Keys use the site's id; versions never hold data (§8) |
 | D | **Off on AWS with egress `none`.** The servers' VPC has no route to Fling | No `Deps.serverData` there, so `siteData` and `siteFiles` are false (§6) |
-| E | **A capped scan for fields with no index.** Up to 1,000 documents, then 400 `declare_index` naming the field | `SCAN_MAX` |
+| E | **A capped scan for fields with no index.** Up to 1,000 documents and 16 MB, then 400 `declare_index` naming the field | `SCAN_MAX`, `SCAN_MAX_BYTES` |
 | F | **Quotas** of 100 MB of data, 1 GB of files and 25 MB per file per site, raised by admins | `SITE_DATA_BYTES`, `SITE_FILES_BYTES`, `SITE_FILE_BYTES`; `SiteServerState.dataBytes`, `filesBytes`, `fileBytes` |
 | G | **Owners and admins read a site's data**; publishers who aren't owners don't | `data.read` and `data.write` in `policy.ts` (§9) |
 | H | **Realtime in v1, where the instance has live rooms** | Change pings over `LiveHub.ping` (§7); `siteRealtime` |
@@ -134,8 +134,11 @@ A list is built on what the Table answers cheaply everywhere, a query of one pk 
    marker), so ranges and `order: 'desc'` work on every backend. An entry names its document's
    `_rev`; a list drops an entry whose document is gone or no longer gives the entry's key, and
    deletes it afterwards.
-3. **Anything else** reads the whole collection, up to 1,000 documents, and past that fails with
-   400 `declare_index`, naming the field and the `fling.json` line to add.
+3. **Anything else** reads the whole collection, up to 1,000 documents and 16 MB of them, and past
+   that fails with 400 `declare_index`, naming the field and the `fling.json` line to add.
+
+Each reads the table 100 items at a time, and a page ends early, with a cursor, once its documents
+reach 4 MB (`READ_MAX_BYTES`), so one list holds a few megabytes at most.
 
 `fling.json` declares at most 10 indexes on a collection and indexes on at most 50 collections;
 fields are 1 to 64 characters, not starting with `_`, with no `#` or `,`; an entry's encoded values
@@ -192,7 +195,7 @@ known (`Deps.serverData`):
 | Platform | Way in | How the site is known |
 |---|---|---|
 | Cloudflare | The Fling Worker's `SiteData` entrypoint, handed to the isolate as `env.FLING_DATA` (`servers/entrypoints.ts`). Needs no network, so it works with `globalOutbound: null` | The entrypoint's props, set by the Worker; the isolate can't change them |
-| AWS, egress `open` | HTTPS to `/api/_site-data/<op>` on the app origin (`FLING_DATA_URL`) | `FLING_DATA_TOKEN`: the site's id and an HMAC of it under `SITE_DATA_KEY`, given to the server with its environment |
+| AWS, egress `open` | HTTPS to `/api/_site-data/<op>` on the app origin (`FLING_DATA_URL`) | `FLING_DATA_TOKEN`: the site's id, its token generation and an HMAC of both under `SITE_DATA_KEY`, given to the server with its environment |
 | AWS, egress `none` | None: the VPC has no route out (decision D) | — |
 | Local runtimes (`pnpm dev`, `fling dev`) | HTTP to the local API, or to `fling dev`'s own `/_fling/` routes | The same token, under the dev key |
 | Google Cloud, Azure, DigitalOcean, self-host | None: site servers are off | — |
@@ -200,7 +203,12 @@ known (`Deps.serverData`):
 `siteData` and `siteFiles` are on where servers are and the platform gave a way in
 (`serverDataOn`): Cloudflare with servers on, and the HTTP way only with `SITE_DATA_KEY` set (at
 least 32 characters). Rotating the key makes servers' tokens stale until each is published again or
-its secrets change. The binding is `FLING_DATA`, under the `FLING_*` names already reserved on every platform.
+its secrets change. A site's token generation (`SiteServerState.dataGen`) moves on each time a
+server version goes live and each time its owners or publishers change (someone leaving a group
+that holds one of those roles included), and the live server is given the new token at once
+(`reconfigureLive`): whoever read a token while they could see the server's code or logs can't use
+it once they can't. A site whose server went live before generations has generation 0, whose token
+is the HMAC of the site's id alone, until its first such change. The binding is `FLING_DATA`, under the `FLING_*` names already reserved on every platform.
 
 An interface endpoint into the AWS VPC, invoking an internal site-data function, would keep the
 logic in the core for about $7 a month per availability zone; gateway endpoints for DynamoDB and S3
@@ -307,8 +315,8 @@ has live rooms: `LIVE` on, `LIVE_URL` set and comments on, with a hub.
 | A file the server writes itself | `SERVER_BODY_BYTES` (10 MB) | 413 `too_large` |
 | Document | 64 KB | 413 `too_large` |
 | Batch | 25 items, index entries included | 400 `batch_too_large` |
-| List page | 100 by default, at most 1,000 (100 through the owner API) | 400 `invalid_limit` |
-| Scan without an index | 1,000 documents | 400 `declare_index` |
+| List page | 100 by default, at most 1,000 (100 through the owner API); ends early at 4 MB of documents | 400 `invalid_limit` |
+| Scan without an index | 1,000 documents, 16 MB | 400 `declare_index` |
 | Index | 1 to 3 fields; 10 per collection; 50 collections | the deploy is refused |
 | Retries on one document | 30 | 429 `busy` |
 | Data calls | 50 per server request, over a one-second window per process (`SERVER_RPS` × 50) | 429 `too_many_calls` |

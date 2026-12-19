@@ -1750,17 +1750,17 @@ export function storeConformance(name: string, factory: () => Store | Promise<St
         )
       })
 
-      it('appendUploadPart counts parts, creating the file when absent', async () => {
+      it('appendUploadPart counts parts and their bytes, creating the file when absent', async () => {
         const store = await factory()
         const u = upload()
         await store.putUpload(u)
-        expect(await store.appendUploadPart(fileRec(u.id, 'big.bin', 'base64'))).toBe(1)
-        expect(await store.appendUploadPart(fileRec(u.id, 'big.bin', 'base64'))).toBe(2)
-        await store.putUploadFile({ ...fileRec(u.id, 'x.html'), parts: 1 })
-        expect(await store.appendUploadPart(fileRec(u.id, 'x.html'))).toBe(2)
+        expect(await store.appendUploadPart(fileRec(u.id, 'big.bin', 'base64'), 100)).toBe(1)
+        expect(await store.appendUploadPart(fileRec(u.id, 'big.bin', 'base64'), 20)).toBe(2)
+        await store.putUploadFile({ ...fileRec(u.id, 'x.html'), parts: 1, bytes: 5 })
+        expect(await store.appendUploadPart(fileRec(u.id, 'x.html'), 7)).toBe(2)
         expect(await store.listUploadFiles(u.id)).toEqual([
-          { ...fileRec(u.id, 'big.bin', 'base64'), parts: 2 },
-          { ...fileRec(u.id, 'x.html'), parts: 2 },
+          { ...fileRec(u.id, 'big.bin', 'base64'), parts: 2, bytes: 120 },
+          { ...fileRec(u.id, 'x.html'), parts: 2, bytes: 12 },
         ])
       })
 
@@ -1769,8 +1769,10 @@ export function storeConformance(name: string, factory: () => Store | Promise<St
         const u = upload()
         await store.putUpload(u)
         await store.appendUploadPart(fileRec(u.id, 'f', 'utf8'))
-        expect(await store.appendUploadPart(fileRec(u.id, 'f', 'base64'))).toBeNull()
-        expect(await store.listUploadFiles(u.id)).toEqual([{ ...fileRec(u.id, 'f'), parts: 1 }])
+        expect(await store.appendUploadPart(fileRec(u.id, 'f', 'base64'), 9)).toBeNull()
+        expect(await store.listUploadFiles(u.id)).toEqual([
+          { ...fileRec(u.id, 'f'), parts: 1, bytes: 0 },
+        ])
       })
 
       it('race: concurrent appends to one file get distinct part numbers', async () => {
@@ -1778,10 +1780,12 @@ export function storeConformance(name: string, factory: () => Store | Promise<St
         const u = upload()
         await store.putUpload(u)
         const parts = await Promise.all(
-          Array.from({ length: 8 }, () => store.appendUploadPart(fileRec(u.id, 'p.bin', 'base64')))
+          Array.from({ length: 8 }, () =>
+            store.appendUploadPart(fileRec(u.id, 'p.bin', 'base64'), 10)
+          )
         )
         expect([...parts].sort((a, b) => (a ?? 0) - (b ?? 0))).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
-        expect((await store.listUploadFiles(u.id))[0]?.parts).toBe(8)
+        expect((await store.listUploadFiles(u.id))[0]).toMatchObject({ parts: 8, bytes: 80 })
       })
     })
 

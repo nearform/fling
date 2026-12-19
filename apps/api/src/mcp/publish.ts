@@ -43,6 +43,7 @@ import {
   isSitePath,
   isValidSitePath,
   MAX_DEPLOY_BYTES,
+  MAX_FILE_BYTES,
   MAX_PATH_FOLDER_LENGTH,
   MAX_STORED_PATH_LENGTH,
   MCP_UPLOAD_MAX_FILES,
@@ -353,6 +354,20 @@ const pathHash = (path: string) => createHash('sha256').update(path).digest('hex
 const partKey = (uploadId: string, path: string, part: number) =>
   `${uploadPrefix(uploadId)}${pathHash(path)}/${part}`
 
+/**
+ * The most that may be staged for `bytes` of site: their base64, with room for the line breaks
+ * base64 may carry. Each part is counted as it is sent, so an upload is refused before it stages
+ * more than its deploy could use, and fling_upload_finish adds up the parts before reading them.
+ */
+export const stagedMax = (bytes: number) => Math.ceil((Math.ceil(bytes / 3) * 4 * 21) / 20)
+/** Parts per chunked upload, across its files. */
+export const MCP_UPLOAD_MAX_PARTS = 5000
+
+const tooMuchStaged = (path: string) =>
+  tooLarge(`"${path}" is larger than ${MAX_FILE_BYTES / 1024 / 1024} MB, the limit per file`)
+const tooMuchUploaded = () =>
+  tooLarge(`The site is larger than ${MAX_DEPLOY_BYTES / 1024 / 1024} MB`)
+
 export async function beginUpload(
   deps: Deps,
   user: User,
@@ -557,9 +572,26 @@ export async function uploadFile(
   // Validate base64 per chunk (cheap) so mistakes surface on the call that made them.
   if (input.encoding === 'base64') decodeContent(input.content, 'base64', path)
   const file = { uploadId: upload.id, path, encoding: input.encoding, expiresAt: upload.expiresAt }
+  const content = new Uint8Array(Buffer.from(input.content, 'utf8'))
+  // What the upload holds once this part is in: a fresh start replaces the file's parts.
+  const existing = await deps.store.listUploadFiles(upload.id)
+  const same = existing.find(f => f.path === path)
+  const kept = input.append ? same : undefined
+  const others = existing.filter(f => f !== same)
+  const sum = (files: typeof existing, field: 'parts' | 'bytes') =>
+    files.reduce((n, f) => n + (f[field] ?? 0), 0)
+  if (!same && existing.length >= MCP_UPLOAD_MAX_FILES) {
+    throw tooLarge(`Too many files in one upload (max ${MCP_UPLOAD_MAX_FILES})`)
+  }
+  if (sum(others, 'parts') + (kept?.parts ?? 0) + 1 > MCP_UPLOAD_MAX_PARTS) {
+    throw tooLarge(`Too many parts in one upload (max ${MCP_UPLOAD_MAX_PARTS}): send larger parts`)
+  }
+  const fileBytes = (kept?.bytes ?? 0) + content.byteLength
+  if (fileBytes > stagedMax(MAX_FILE_BYTES)) throw tooMuchStaged(path)
+  if (sum(others, 'bytes') + fileBytes > stagedMax(MAX_DEPLOY_BYTES)) throw tooMuchUploaded()
   let part: number
   if (input.append) {
-    const parts = await deps.store.appendUploadPart(file)
+    const parts = await deps.store.appendUploadPart(file, content.byteLength)
     if (parts === null) {
       throw badRequest(
         `"${path}" was started with a different encoding; append with the same encoding`,
@@ -568,17 +600,10 @@ export async function uploadFile(
     }
     part = parts - 1
   } else {
-    const existing = await deps.store.listUploadFiles(upload.id)
-    if (existing.length >= MCP_UPLOAD_MAX_FILES && !existing.some(f => f.path === path)) {
-      throw tooLarge(`Too many files in one upload (max ${MCP_UPLOAD_MAX_FILES})`)
-    }
-    await deps.store.putUploadFile({ ...file, parts: 1 })
+    await deps.store.putUploadFile({ ...file, parts: 1, bytes: content.byteLength })
     part = 0
   }
-  await deps.blobs.put(
-    partKey(upload.id, path, part),
-    new Uint8Array(Buffer.from(input.content, 'utf8'))
-  )
+  await deps.blobs.put(partKey(upload.id, path, part), content)
   return { uploadId: upload.id, path, part }
 }
 
@@ -603,11 +628,22 @@ export async function finishUpload(
       'no_files'
     )
   }
+  // The parts' sizes as counted when they were sent, then as read: past either limit, stop.
+  if (
+    records.reduce((n, r) => n + r.parts, 0) > MCP_UPLOAD_MAX_PARTS ||
+    records.reduce((n, r) => n + (r.bytes ?? 0), 0) > stagedMax(MAX_DEPLOY_BYTES)
+  ) {
+    throw tooMuchUploaded()
+  }
+  const big = records.find(r => (r.bytes ?? 0) > stagedMax(MAX_FILE_BYTES))
+  if (big) throw tooMuchStaged(big.path)
   let total = 0
+  let staged = 0
   const files =
     archive?.files ??
     (await mapLimit(records, 8, async rec => {
-      const chunks: string[] = []
+      const chunks: Uint8Array[] = []
+      let fileBytes = 0
       for (let part = 0; part < rec.parts; part++) {
         const bytes = await deps.blobs.get(partKey(upload.id, rec.path, part))
         if (!bytes) {
@@ -617,13 +653,16 @@ export async function finishUpload(
             `Part ${part + 1} of "${rec.path}" is missing; send the file again`
           )
         }
-        chunks.push(Buffer.from(bytes).toString('utf8'))
+        fileBytes += bytes.byteLength
+        staged += bytes.byteLength
+        if (fileBytes > stagedMax(MAX_FILE_BYTES)) throw tooMuchStaged(rec.path)
+        if (staged > stagedMax(MAX_DEPLOY_BYTES)) throw tooMuchUploaded()
+        chunks.push(bytes)
       }
-      const decoded = decodeContent(chunks.join(''), rec.encoding, rec.path)
+      const joined = Buffer.concat(chunks).toString('utf8')
+      const decoded = decodeContent(joined, rec.encoding, rec.path)
       total += decoded.byteLength
-      if (total > MAX_DEPLOY_BYTES) {
-        throw tooLarge(`The site is larger than ${MAX_DEPLOY_BYTES / 1024 / 1024} MB`)
-      }
+      if (total > MAX_DEPLOY_BYTES) throw tooMuchUploaded()
       return { path: rec.path, bytes: decoded }
     }))
   const outcome = await publishFiles(deps, user, upload.name, files, {

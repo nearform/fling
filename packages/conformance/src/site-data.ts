@@ -305,6 +305,48 @@ export function siteDataConformance(name: string, factory: () => Table | Promise
       ])
     })
 
+    it('a page stops early, with a cursor, once its documents reach the read budget', async () => {
+      // Six documents of about 1 KB; a page holds at most about 2.5 KB of them.
+      const data = await site({ readMaxBytes: 2500 })
+      const notes = data.collection('notes')
+      const pad = 'x'.repeat(1000)
+      for (let i = 0; i < 6; i++) await notes.put(`d${i}`, { i, tag: 'a', pad })
+      await indexed(data, 'notes', ['tag'])
+      const byId = await data.list('notes', { limit: 10 })
+      expect(ids(byId.items)).toEqual(['d0', 'd1', 'd2'])
+      expect(byId.cursor).toBeDefined()
+      expect(ids(await all(data, 'notes', {}, 10))).toEqual(['d0', 'd1', 'd2', 'd3', 'd4', 'd5'])
+      const byIndex = await data.list('notes', { where: { tag: 'a' }, limit: 10 })
+      expect(byIndex.items).toHaveLength(3)
+      expect(byIndex.cursor).toBeDefined()
+      expect(ids(await all(data, 'notes', { where: { tag: 'a' }, order: 'desc' }, 10))).toEqual([
+        'd5',
+        'd4',
+        'd3',
+        'd2',
+        'd1',
+        'd0',
+      ])
+      const scanned = await data.list('notes', { where: { i: { gte: 1 } }, limit: 10 })
+      expect(ids(scanned.items)).toEqual(['d1', 'd2', 'd3'])
+      expect(ids(await all(data, 'notes', { where: { i: { gte: 1 } } }, 10))).toEqual([
+        'd1',
+        'd2',
+        'd3',
+        'd4',
+        'd5',
+      ])
+    })
+
+    it('a list with no index fails once the collection is larger than the scan may read', async () => {
+      const data = await site({ scanMaxBytes: 4000 })
+      const pad = 'x'.repeat(1000)
+      for (let i = 0; i < 3; i++) await data.collection('notes').put(`d${i}`, { i, pad })
+      expect(ids((await data.list('notes', { where: { i: 1 } })).items)).toEqual(['d1'])
+      for (let i = 3; i < 6; i++) await data.collection('notes').put(`d${i}`, { i, pad })
+      expect(await code(data.list('notes', { where: { i: 1 } }))).toBe('declare_index')
+    })
+
     it('a batch writes all or nothing, within the limit', async () => {
       const data = await site()
       await indexed(data, 'votes', ['poll'])

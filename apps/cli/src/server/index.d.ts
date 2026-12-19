@@ -74,7 +74,7 @@ export type FieldCondition =
     }
 
 export interface ListOptions {
-  /** by the index on these fields; with none, by reading the collection (up to 1,000 documents) */
+  /** by the index on these fields; with none, by reading the collection (up to 1,000 documents, 16 MB) */
   where?: Record<string, FieldCondition>
   /** by the index's values (or ids), then by id; default `asc` */
   order?: 'asc' | 'desc'
@@ -84,7 +84,7 @@ export interface ListOptions {
 
 export interface ListPage {
   items: SiteDocument[]
-  /** set when more may follow: pass it back for the next page */
+  /** set when more may follow: pass it back for the next page (a page ends early at 4 MB) */
   cursor?: string
 }
 

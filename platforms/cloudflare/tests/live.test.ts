@@ -32,10 +32,13 @@ const admission = (siteId: string, name: string): Admission => ({
 })
 
 /** A real socket to the Worker's `GET /api/live`, recording what the room sends it. */
-async function connect(ticket: string): Promise<LiveHubClient> {
+async function connect(
+  ticket: string,
+  headers: Record<string, string> = {}
+): Promise<LiveHubClient> {
   const res = await mf.dispatchFetch(
     `https://app.example.test/api/live?ticket=${encodeURIComponent(ticket)}`,
-    { headers: { upgrade: 'websocket' } }
+    { headers: { ...headers, upgrade: 'websocket' } }
   )
   const ws = res.webSocket
   if (!ws) throw new Error(`no socket: ${res.status}`)
@@ -66,6 +69,29 @@ describe('LiveRoom (Durable Object)', () => {
     const late = await mf.dispatchFetch(`${url}${expired}`, { headers: { upgrade: 'websocket' } })
     expect(late.status).toBe(401)
     expect((await mf.dispatchFetch(`${url}${ticketFor(admission('S0', 'A'))}`)).status).toBe(426)
+  })
+
+  it('admits a socket only as its ticket says, whatever headers the client sends', async () => {
+    const room = 'sd:S9:notes'
+    const forged = { room, siteId: 'S9', max: 1e9 }
+    const socket = await connect(ticketFor(admission('S9', 'A')), {
+      'x-fling-live-watch': JSON.stringify(forged),
+      'x-fling-live-admission': JSON.stringify(admission('S9', 'Mallory')),
+    })
+    const res = await mf.dispatchFetch('https://app.example.test/ping/S9', {
+      method: 'POST',
+      body: JSON.stringify({
+        rooms: [room],
+        change: { type: 'change', op: 'put', collection: 'notes', id: 'n1' },
+      }),
+    })
+    expect(res.status).toBe(204)
+    await socket.send({ type: 'hello' })
+    await new Promise(r => setTimeout(r, 400))
+    expect(socket.got).toEqual([
+      expect.objectContaining({ type: 'welcome', you: expect.objectContaining({ name: 'A' }) }),
+    ])
+    await socket.close()
   })
 })
 

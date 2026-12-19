@@ -41,7 +41,8 @@
  *   lists them by CLI and MCP, rejects one, pulls the rest spliced in byte for byte and deploys,
  *   and the version credits them to the member; a suggestion on a block the owner changes is
  *   stale and left out of the next pull; Publish accepted takes one in on its base, the live
- *   room hearing each change) → site servers (where on: the workshop-quote example, bundled by the
+ *   room passing on the member's editing and caret and hearing each change) → site servers
+ *   (where on: the workshop-quote example, bundled by the
  *   CLI, waits for its site secret and goes live once `fling secrets set --from` sets it; its
  *   /api/* gives a member their viewer, validates, refuses a cross-origin write, keeps its bundle
  *   and build inputs unserved, sends anonymous visitors to sign in and, restricted, answers an
@@ -3827,10 +3828,31 @@ async function suggestStep(ctx: {
   // Publish accepted: the review page's route, on the version reviewed; the live room hears it.
   src = await sources(v3)
   const room = ctx.live ? await liveClient(appOrigin, name, opts.session) : null
+  const peer = ctx.live ? await liveClient(appOrigin, name, member) : null
   try {
-    if (room) {
+    if (room && peer) {
       room.send({ type: 'hello' })
       await room.next('welcome')
+      peer.send({ type: 'hello' })
+      const welcome = await peer.next('welcome')
+      check(
+        welcome.you.suggest === true,
+        `suggest: the member's live ticket: ${JSON.stringify(welcome)}`
+      )
+      // Suggesting with others: the room passes on the block the member is in and their caret.
+      const block = chainKey(p1)
+      peer.send({ type: 'editing', path: '/', file: 'index.html', block })
+      peer.send({ type: 'caret', caret: { block, start: 2, end: 5 } })
+      const editing = await room.next('editing')
+      const caret = await room.next('caret')
+      check(
+        editing.from === welcome.you.id &&
+          editing.block === block &&
+          caret.from === welcome.you.id &&
+          'start' in caret.caret &&
+          caret.caret.start === 2,
+        `suggest: the member's editing and caret at the owner: ${JSON.stringify({ editing, caret })}`
+      )
     }
     const reviewed = await suggest(
       await request('index.html', src.index, p1, 'inner', `Published from review ${nonce}`, v3)
@@ -3863,9 +3885,10 @@ async function suggestStep(ctx: {
     )
   } finally {
     room?.close()
+    peer?.close()
   }
   step(
-    `Publish accepted takes a suggestion in on its base; the site serves it only then${ctx.live ? '; the live room hears each change' : ''}`
+    `Publish accepted takes a suggestion in on its base; the site serves it only then${ctx.live ? "; the live room passes on the member's editing and caret, and hears each change" : ''}`
   )
 }
 

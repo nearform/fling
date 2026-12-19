@@ -168,4 +168,48 @@ describe('review bridge', () => {
       ).toBe(false)
     })
   })
+
+  describe('suggesting with others', () => {
+    it('round-trips where the reviewer is suggesting, and the others who are', () => {
+      const shell = [
+        shellMessage({
+          type: 'suggestPresence',
+          file: 'index.html',
+          block: 'main:1>p:2',
+          caret: { block: 'main:1>p:2', at: 4 },
+        }),
+        shellMessage({ type: 'suggestPresence', file: 'index.html', block: null, caret: null }),
+      ]
+      for (const m of shell) expect(ShellMessageSchema.parse(m)).toEqual(m)
+      const page = pageMessage({
+        type: 'peersSuggesting',
+        peers: [
+          {
+            id: 'p1',
+            name: 'Ben',
+            colour: 'hsl(190 75% 45%)',
+            file: 'index.html',
+            block: 'main:1>p:2',
+            caret: { block: 'main:1>p:2', start: 3, end: 9 },
+          },
+          {
+            id: 'p2',
+            name: 'Ana',
+            colour: 'red',
+            file: 'notes/index.html',
+            block: 'h1:1',
+            caret: null,
+          },
+        ],
+      })
+      expect(PageMessageSchema.parse(page)).toEqual(page)
+    })
+
+    it('refuses a caret that is no caret', () => {
+      const presence = { fling: 'review', type: 'suggestPresence', file: 'index.html', block: 'b' }
+      for (const caret of [{ block: 'b', at: -1 }, { block: 'b', start: 5, end: 2 }, { at: 1 }]) {
+        expect(ShellMessageSchema.safeParse({ ...presence, caret }).success).toBe(false)
+      }
+    })
+  })
 })

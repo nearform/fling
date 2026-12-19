@@ -36,6 +36,11 @@
  *   which sends it to the API. Links don't navigate and selections pin nothing while suggesting;
  *   pointers still go to the room. Another page, or the mode turned off, puts the page back as
  *   published (lib/suggest-frame.ts);
+ * - suggesting with others (`peersSuggesting`, from the live room): on that page it draws the
+ *   others suggesting in its blocks (@fling/doc's presence: an outline and name in their colour,
+ *   their caret or selection), says which block the reviewer is in and where their caret is
+ *   (`suggestPresence`, throttled), and before the reviewer enters a block someone else is in,
+ *   asks (the advisory lock: Cancel, or Suggest anyway);
  * - a view, once for each load of the frame whose page carries the view beacon (`countsView`): the
  *   page's own beacon does not post in a frame of its own site, so the shell posts SITE_SEEN_PATH
  *   for it, the same request from the same host, through the same routing decision and access
@@ -55,9 +60,13 @@
 import {
   type Analysis,
   analyse,
+  type Block,
+  caretIn,
+  createPresence,
   EDITABLE,
   type Laid,
   overlay as laySuggestions,
+  type Presence,
   settle,
   startSuggesting,
   unmarkSuggested,
@@ -65,6 +74,7 @@ import {
 import { normalizeCommentPath } from '@fling/shared/comments'
 import {
   type BridgeCursor,
+  type BridgePeerSuggesting,
   type BridgePin,
   type BridgeSuggestion,
   CAPTURE_STALE,
@@ -74,7 +84,7 @@ import {
   SELECTED_TEXT_MAX,
   shellMessage,
 } from '@fling/shared/review-bridge'
-import { LIVE_CURSOR_INTERVAL_MS } from '@fling/shared/review-live'
+import { LIVE_CARET_INTERVAL_MS, LIVE_CURSOR_INTERVAL_MS } from '@fling/shared/review-live'
 import { SITE_SEEN_PATH } from '@fling/shared/route-keys'
 import { notFoundAppOrigin } from './lib/app-origin'
 import { frameAt, type Loaded, loadAtVersion, servedVersion } from './lib/preview-version'
@@ -96,7 +106,14 @@ import {
   type Viewport,
 } from './lib/review-shell'
 import { isTyping, SHORTCUT_KEYS } from './lib/review-shortcuts'
-import { commitFor, layChanges, layKey, refusalCounts } from './lib/suggest-frame'
+import {
+  commitFor,
+  layChanges,
+  layKey,
+  peerIn,
+  refusalCounts,
+  relatedKeys,
+} from './lib/suggest-frame'
 import './review-shell.css'
 
 const origin = window.location.origin
@@ -522,7 +539,13 @@ let suggestState: {
   laid: Map<string, BridgeSuggestion>
   stop: (() => void) | null
   active: string | null
+  /** the block being typed in, for the caret sent to the room */
+  activeBlock: Block | null
+  /** others suggesting, drawn on the page */
+  presence: Presence
 } | null = null
+/** The others suggesting now, on any page (`peersSuggesting`). */
+let peersSuggesting: BridgePeerSuggesting[] = []
 /** Bumped by every start and end: a file still being read for an older one is dropped. */
 let suggestRun = 0
 
@@ -567,7 +590,17 @@ async function applySuggest() {
     }
     if (run !== suggestRun || site() !== win) return
     const analysis = analyse(win.document, source)
-    suggestState = { win, file, source, analysis, laid: new Map(), stop: null, active: null }
+    suggestState = {
+      win,
+      file,
+      source,
+      analysis,
+      laid: new Map(),
+      stop: null,
+      active: null,
+      activeBlock: null,
+      presence: createPresence(win.document),
+    }
     post({
       type: 'suggestAnalysis',
       file,
@@ -587,8 +620,55 @@ async function applySuggest() {
   relay(st)
 }
 
+/** The element of a block (or a table) by its key, on the page now. */
+const elementOf = (st: NonNullable<typeof suggestState>, key: string) =>
+  st.analysis.editable.get(key)?.el ?? st.analysis.tables.get(key)?.el ?? null
+
+/** Draw the others suggesting in this page's blocks. */
+function drawPeers(st: NonNullable<typeof suggestState>) {
+  st.presence.draw(
+    peersSuggesting.flatMap(p => {
+      const el = p.file === st.file ? elementOf(st, p.block) : null
+      if (!el) return []
+      const caret = p.caret?.block === p.block ? p.caret : null
+      return [{ id: p.id, name: p.name, colour: p.colour, el, caret }]
+    })
+  )
+}
+
+// This reviewer's caret in the block they are typing in, at most every LIVE_CARET_INTERVAL_MS.
+let caretSent = 0
+let caretTimer: ReturnType<typeof setTimeout> | undefined
+
+function presenceNow(st: NonNullable<typeof suggestState>) {
+  const b = st.activeBlock
+  const at = b ? caretIn(b.el, st.win.document.getSelection()) : null
+  post({
+    type: 'suggestPresence',
+    file: st.file,
+    block: b?.key ?? null,
+    caret: b && at ? { block: b.key, ...at } : null,
+  })
+}
+
+function sendCaret() {
+  caretTimer = undefined
+  caretSent = Date.now()
+  const st = suggestState
+  if (st?.activeBlock) presenceNow(st)
+}
+
+function onSuggestSelection() {
+  if (!suggestState?.activeBlock || caretTimer) return
+  const wait = LIVE_CARET_INTERVAL_MS - (Date.now() - caretSent)
+  if (wait <= 0) sendCaret()
+  else caretTimer = setTimeout(sendCaret, wait)
+}
+
 function startEditing(st: NonNullable<typeof suggestState>) {
-  return startSuggesting(st.win.document, st.analysis, {
+  const doc = st.win.document
+  doc.addEventListener('selectionchange', onSuggestSelection)
+  const stop = startSuggesting(doc, st.analysis, {
     onCommit(block, html) {
       if (suggestState !== st) return
       if (html === null) {
@@ -602,16 +682,29 @@ function startEditing(st: NonNullable<typeof suggestState>) {
     },
     onActivate(block) {
       st.active = block?.key ?? null
+      st.activeBlock = block
+      clearTimeout(caretTimer)
+      caretTimer = undefined
+      caretSent = Date.now()
+      presenceNow(st)
       // What arrived while the block was being typed in is laid once it is left.
       if (!block && suggestState === st) relay(st)
     },
+    async confirmEnter(block) {
+      // The advisory lock: someone else is in this block (or its table).
+      const peer = peerIn(peersSuggesting, st.file, block.key)
+      return !peer || st.presence.ask(block.el, peer.name)
+    },
   })
+  return () => {
+    doc.removeEventListener('selectionchange', onSuggestSelection)
+    stop()
+  }
 }
 
 /** Whether a laid suggestion's block holds, or is held by, the block being typed in. */
 const nearActive = (st: NonNullable<typeof suggestState>, key: string) =>
-  st.active !== null &&
-  (key === st.active || key.startsWith(`${st.active}>`) || st.active.startsWith(`${key}>`))
+  st.active !== null && relatedKeys(key, st.active)
 
 /** Lay what the page last sent (nothing, while Show suggestions is off), leaving the active block. */
 function relay(st: NonNullable<typeof suggestState>) {
@@ -626,6 +719,8 @@ function relay(st: NonNullable<typeof suggestState>) {
   laySuggestions(st.analysis, laying as Laid[])
   for (const s of laying) st.laid.set(layKey(s), s)
   if (st.stop) for (const b of st.analysis.editable.values()) b.el.setAttribute(EDITABLE, '')
+  // a laid suggestion may have swapped a block's element, or moved the others'
+  drawPeers(st)
 }
 
 /** Put a block (or a table) back as published, taking its suggestion's mark off. */
@@ -660,10 +755,13 @@ function endSuggest() {
   if (!st) return
   try {
     st.stop?.()
+    st.presence.remove()
     if (site() === st.win) for (const key of st.laid.keys()) putBack(st, key)
   } catch {
     // The page went with its window: there is nothing left to put back.
   }
+  // Gone with its window before the editor could say so: the room hears the reviewer left the block.
+  if (st.active) post({ type: 'suggestPresence', file: st.file, block: null, caret: null })
 }
 
 // --- preview mode: a thumbnail ------------------------------------------------------------------
@@ -703,6 +801,7 @@ async function capture(versionId: string) {
 
 let drawQueued = false
 function scheduleDraw() {
+  suggestState?.presence.refresh()
   if (drawQueued) return
   drawQueued = true
   requestAnimationFrame(() => {
@@ -1261,6 +1360,11 @@ window.addEventListener('message', e => {
       if (!suggestMode) break
       suggestMode = { ...suggestMode, suggestions: m.suggestions }
       if (suggestState) relay(suggestState)
+      break
+    case 'peersSuggesting':
+      if (preview) break
+      peersSuggesting = m.peers
+      if (suggestState) drawPeers(suggestState)
       break
   }
 })

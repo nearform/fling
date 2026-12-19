@@ -4,9 +4,11 @@
  * site's owners and publishers take suggestions in with a publish, or reject them
  * (`suggestion.take`). Nothing anyone suggests reaches the site until then.
  *
- * Each target keeps its suggestions in one DocLog doc (doc-log/types.ts): the site's pages in
- * `suggest/<siteId>`, a Path's in `suggest/<siteId>/<folder>` (`suggestionsDoc`), since a Path's
- * pages go to the Path's author. Its entries (`SuggestionEntry`):
+ * Each target (target.ts: the site, or one of its Paths) keeps its suggestions in one DocLog doc
+ * (doc-log/types.ts), `suggest/<storage>` (`suggestionsDoc`): named by the target's storage id, so
+ * a new Path made at a folder an old one had starts with none, and dropped with the target's files
+ * when it is deleted for good (deletion.ts). A Path's pages go to the Path's owners and publishers.
+ * Its entries (`SuggestionEntry`):
  *
  * | kind | body | who |
  * |---|---|---|
@@ -28,10 +30,17 @@
  * replaced (marked so in its own entry, `replacedBy`) and what was rejected since the last version,
  * so the fold of the compacted log is the fold of the whole one.
  *
- * Checking a suggestion against the page (is its block in the file, and has the block changed since:
- * `SuggestionFiles`) and cleaning its contents (`SuggestionHtml`) are given to this module by its
- * caller, from the package that parses html; it keeps only the records and their fold.
+ * A block is named as @fling/doc names it (`Chain`: `[tag, n]` at each level from `<body>`, n
+ * counting same-tag siblings from 1), and checked against a file with its `isStale`.
+ * suggestion-service.ts makes, lists, takes in and rejects suggestions over these records.
  */
+import { type Chain, isStale } from '@fling/doc/html'
+import {
+  SuggestionChainSchema,
+  type SuggestionCredit,
+  type VersionSuggestions,
+  VersionSuggestionsSchema,
+} from '@fling/shared'
 import { z } from 'zod'
 import type { Blobs } from './blobs/types.ts'
 import { suggestionsCreditKey } from './blobs/types.ts'
@@ -42,31 +51,20 @@ import type { DocLog, DocLogEntry } from './doc-log/types.ts'
 export const suggestEditsOn = (config: Pick<Config, 'comments' | 'suggestions'>) =>
   config.comments && config.suggestions
 
-/** The DocLog doc of a target's suggestions: the site's, or one of its Paths' (`folder`). */
-export const suggestionsDoc = (siteId: string, folder?: string) =>
-  folder === undefined ? `suggest/${siteId}` : `suggest/${siteId}/${folder}`
+/** The DocLog doc of a target's suggestions, by its storage id (`Target.storage`). */
+export const suggestionsDoc = (storage: string) => `suggest/${storage}`
 
 /** The longest path or key the entries name, in characters. */
 const KEY_MAX = 1024
-
-/**
- * One level of a block's place in its file, from `<body>` down: the element's tag and its position
- * among its parent's element children.
- */
-export const ChainStepSchema = z.object({
-  tag: z.string().min(1).max(64),
-  index: z.number().int().min(0),
-})
-export type ChainStep = z.infer<typeof ChainStepSchema>
 
 /** A `suggested` entry's body. */
 export const SuggestedBodySchema = z.object({
   /** the suggestion's id, made by the core when it is first made */
   id: z.string().min(1).max(64),
-  /** the version's file the block is in (`notes/page.html`) */
+  /** the file the block is in, by its path in the site (`notes/index.html`, a Path's included) */
   file: z.string().min(1).max(KEY_MAX),
-  /** where the block is in the file, from `<body>` */
-  chain: z.array(ChainStepSchema).max(256),
+  /** where the block is in the file, from `<body>` (@fling/doc's `Chain`) */
+  chain: SuggestionChainSchema,
   /**
    * The block's key in its file: suggestions with the same key are to the same block. A table
    * cell's starts with its table's key and `>`.
@@ -266,64 +264,26 @@ export function compactSuggestions(docLog: DocLog, doc: string) {
 }
 
 /**
- * Where a suggestion's block is in a version's files: given by the caller, from the package that
- * parses html. `null` when the file has no block at `chain` (or has no such file, or the block's
- * text differs: built by the page's script, not in the file).
- */
-export interface SuggestionFiles {
-  blockAt(file: string, chain: readonly ChainStep[]): Promise<{ hash: string; text: string } | null>
-}
-
-/**
- * Cleaning a suggestion's new contents to what a block may hold (no attributes beyond what the
- * block had, no scripts, handlers or styles, links only to http, https, mailto and site paths),
- * and its text: given by the caller, from the package that parses html.
- */
-export interface SuggestionHtml {
-  clean(html: string, opts: { kind: SuggestedBody['kind']; table: boolean }): string
-  text(html: string): string
-}
-
-/**
  * Whether each open suggestion is stale: its block is no longer in the files, or has changed since
  * it was suggested on (`beforeHash`). A stale suggestion is left out of what is taken in, and kept
  * for its author to redo or drop.
  */
 export async function staleSuggestions(
   open: readonly Suggestion[],
-  files: SuggestionFiles
+  /** a file's source as the version has it, null when it has no such file */
+  source: (file: string) => Promise<string | null>
 ): Promise<Set<string>> {
   const stale = new Set<string>()
   await Promise.all(
     open.map(async s => {
-      const block = await files.blockAt(s.file, s.chain)
-      if (!block || block.hash !== s.beforeHash) stale.add(s.id)
+      const text = await source(s.file)
+      if (text === null || (await isStale(text, { ...s, chain: s.chain as Chain }))) stale.add(s.id)
     })
   )
   return stale
 }
 
 // --- each version's credit ---
-
-/** A suggestion in a version's credit: who made it, what it changed, and who decided. */
-export const SuggestionCreditSchema = z.object({
-  id: z.string(),
-  file: z.string(),
-  by: z.string(),
-  at: z.string(),
-  beforeText: z.string(),
-  afterText: z.string(),
-  decidedBy: z.string(),
-  decidedAt: z.string(),
-})
-export type SuggestionCredit = z.infer<typeof SuggestionCreditSchema>
-
-/** The suggestions a version took in, and those rejected since the version before it. */
-export const VersionSuggestionsSchema = z.object({
-  took: z.array(SuggestionCreditSchema),
-  rejected: z.array(SuggestionCreditSchema),
-})
-export type VersionSuggestions = z.infer<typeof VersionSuggestionsSchema>
 
 /** A suggestion's credit, decided by `decidedBy` at `decidedAt` (a rejected one's own decision). */
 export function creditOf(s: Suggestion, decidedBy: string, decidedAt: string): SuggestionCredit {

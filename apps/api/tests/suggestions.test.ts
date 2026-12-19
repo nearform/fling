@@ -4,6 +4,7 @@
  * wins, tables and their cells, replaced, dropped, rejected and taken, and compaction keeping
  * the fold), and each version's credit.
  */
+import { hash } from '@fling/doc/html'
 import { describe, expect, it } from 'vitest'
 import type { DocLogEntry } from '../src/doc-log/types.ts'
 import { can } from '../src/policy.ts'
@@ -145,7 +146,7 @@ const suggested = (
   body: {
     id,
     file: 'index.html',
-    chain: [{ tag: 'p', index: 0 }],
+    chain: [['p', 1]],
     blockKey,
     kind: 'inner',
     table: false,
@@ -291,8 +292,8 @@ describe('suggestions in the DocLog', () => {
   it('appends, reads and compacts a target’s suggestions, the site’s and a Path’s apart', async () => {
     const env = setup()
     const doc = suggestionsDoc('site1')
-    const pathDoc = suggestionsDoc('site1', 'PAY-412')
-    expect(pathDoc).toBe('suggest/site1/PAY-412')
+    const pathDoc = suggestionsDoc('path1')
+    expect(pathDoc).toBe('suggest/path1')
     const now = at(0)
     await appendSuggestions(env.deps.docLog, doc, BOB, now, [suggested('s1', 'p0')])
     await appendSuggestions(env.deps.docLog, doc, CAROL, now, [suggested('s2', 'p0')])
@@ -310,19 +311,17 @@ describe('suggestions in the DocLog', () => {
 
   it('marks a suggestion stale when its block is gone or has changed', async () => {
     seq = 0
+    const source = '<body><p>one</p><p>two, changed</p></body>'
     const { open } = foldSuggestions([
-      log(BOB, suggested('same', 'p0')),
-      log(BOB, suggested('changed', 'p1', { chain: [{ tag: 'p', index: 1 }] })),
-      log(BOB, suggested('gone', 'p2', { chain: [{ tag: 'p', index: 2 }] })),
+      log(BOB, suggested('same', 'p0', { beforeHash: await hash('one') })),
+      log(BOB, suggested('changed', 'p1', { chain: [['p', 2]], beforeHash: await hash('two') })),
+      log(BOB, suggested('gone', 'p2', { chain: [['p', 3]], beforeHash: await hash('three') })),
+      log(BOB, suggested('no-file', 'p0', { file: 'gone.html' })),
     ])
-    const hashes = ['h0', 'h1']
-    const stale = await staleSuggestions(open, {
-      blockAt: async (_file, chain) => {
-        const hash = hashes[chain[0]?.index ?? 9]
-        return hash ? { hash, text: '' } : null
-      },
-    })
-    expect([...stale].sort()).toEqual(['changed', 'gone'])
+    const stale = await staleSuggestions(open, async file =>
+      file === 'index.html' ? source : null
+    )
+    expect([...stale].sort()).toEqual(['changed', 'gone', 'no-file'])
   })
 })
 

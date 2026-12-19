@@ -24,6 +24,8 @@
  * snapshot before. The entry at `through` is kept, shrunk to a stand-in, so the last `seq` is never
  * lost and appends always land after the snapshot.
  *
+ * Dropping a doc deletes every item of its partition, TRANSACT_MAX at a time.
+ *
  * A read reads `H`, then the snapshot (when reading from the start) and the entries after it, then
  * `H` again: a compaction that put another snapshot in force meanwhile may have deleted what the
  * read was paging through, so the read starts again. Nothing is deleted before `H` changes, so a
@@ -206,6 +208,11 @@ export class TableDocLog implements DocLog {
     await this.deleteEntriesBelow(doc, through)
     if (head) await this.deletePrefix(doc, partPrefix(head.gen))
     return { through, kept: kept.length, dropped: read.entries.length - kept.length }
+  }
+
+  async drop(doc: string): Promise<void> {
+    checkDoc(doc)
+    await this.deletePrefix(doc, '')
   }
 
   /** The highest `seq` given so far (0: none). */

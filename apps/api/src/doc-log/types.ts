@@ -76,6 +76,12 @@ export interface DocLog {
    * land after it. Null when there is nothing new to compact, or another compaction of the doc won.
    */
   compact(doc: string, keep: DocLogKeep): Promise<DocLogCompaction | null>
+  /**
+   * Delete the doc: its entries and snapshots, for good (what it belonged to is deleted). It reads
+   * as unknown after, and an append meanwhile may survive it, so callers drop a doc only once
+   * nothing appends to it any more.
+   */
+  drop(doc: string): Promise<void>
 }
 
 /** The largest entry body, in bytes of UTF-8 of its JSON. */

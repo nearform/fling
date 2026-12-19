@@ -1,7 +1,7 @@
 /**
  * DocLog conformance: the docs' logs (@fling/api/doc-log) over a Table adapter, so a doc's entries
  * behave the same on every backend: appended in order with the next `seq`, read after a cursor,
- * appends racing each other all kept, docs kept apart, compaction to what `keep` returns with later
+ * appends racing each other all kept, docs kept apart, a doc dropped, compaction to what `keep` returns with later
  * appends read after it, a cursor older than the snapshot told to start again, and entries near
  * the size limit, several of them in one snapshot. Each test uses new random doc names, so a shared
  * table needs no cleanup.
@@ -234,6 +234,21 @@ export function docLogConformance(name: string, factory: () => Table | Promise<T
       await docs.append(doc, [entry('after')])
       const read = await docs.read(doc)
       expect(read.entries.map(e => e.body)).toEqual([...bodies.filter((_, i) => i !== 1), 'after'])
+    })
+
+    it('drops a doc: every entry and snapshot, other docs untouched', async () => {
+      const docs = await log()
+      const [doc, other] = [newDoc(), newDoc()]
+      await docs.append(doc, [entry({ n: 1 }), entry({ n: 2 })])
+      await docs.compact(doc, entries => entries.slice(-1))
+      await docs.append(doc, [entry({ n: 3 })])
+      await docs.append(other, [entry({ n: 1 })])
+      await docs.drop(doc)
+      expect(await docs.read(doc)).toEqual({ entries: [], last: 0, reset: false })
+      expect((await docs.read(other)).entries).toHaveLength(1)
+      await docs.drop(newDoc())
+      const [again] = await docs.append(doc, [entry({ n: 1 })])
+      expect(again?.seq).toBe(1)
     })
   })
 }

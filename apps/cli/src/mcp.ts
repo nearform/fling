@@ -336,7 +336,7 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
         serverUrl: url,
         apiKey: config.apiKey,
         fetch: fetchImpl,
-        ...releaseTracking(store, config),
+        ...releaseTracking(store, config, fetchImpl),
       }),
       url,
       config,

@@ -13,6 +13,8 @@ Up to 0.6.0, each release was the CLI's alone (tagged `cli-v<version>`).
 
 ## Unreleased
 
+- **The CLI and its MCP server learn what a Fling's new release brings.** When a Fling answers with another release than the one stored at sign-in, the CLI fetches its metadata again rather than storing the release number alone. So the local MCP server (Claude Code plugin, Claude Desktop extension) offers the new release's tools, such as the suggested edits ones from 0.28, after its next restart, without signing in again.
+
 ## 0.28.1 (2026-12-19)
 
 - **Publishing from a CLI, Claude Desktop extension or plugin older than 0.28.0 works again on a 0.28 Fling.** An owner's publish of an html site came back with the new hint that nobody can suggest edits to it, a hint code older clients refuse, so they reported a failure although the site was live. A Fling now gives a client only the hint codes it knows, unless the client says it reads any (`x-fling-hints: any`, which the CLI and its MCP server send from this release), and clients read hint codes they don't know without failing.

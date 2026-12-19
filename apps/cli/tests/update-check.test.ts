@@ -14,7 +14,15 @@ import {
   type UpdateCheckInput,
   updateNotice,
 } from '../src/update-check.ts'
-import { INSTANCE, mockFetch, runCleanups, SERVER, tempStore, testContext } from './helpers.ts'
+import {
+  INSTANCE,
+  jsonResponse,
+  mockFetch,
+  runCleanups,
+  SERVER,
+  tempStore,
+  testContext,
+} from './helpers.ts'
 
 afterEach(runCleanups)
 
@@ -183,18 +191,37 @@ describe('Fling-Release', () => {
     return store
   }
 
-  it('a response naming another release updates the stored one, and the hint follows', async () => {
+  it('a response naming another release fetches the metadata again, and the hint follows', async () => {
     const store = await signedInAt('0.5.0')
-    const m = mockFetch({ 'GET /api/me': meWith('0.9.0') })
+    const upgraded = {
+      ...INSTANCE,
+      release: '0.9.0',
+      capabilities: { ...INSTANCE.capabilities, suggestEdits: true },
+    }
+    const m = mockFetch({
+      'GET /api/me': meWith('0.9.0'),
+      'GET /.well-known/fling': () => jsonResponse(upgraded),
+    })
     const { ctx, log } = await testContext({ store, fetch: m.fetch })
     await whoami(requireClient(ctx))
     const stored = (await store.resolve()).instance
     expect(stored?.release).toBe('0.9.0')
-    // the rest of the metadata is kept, not refetched
+    // what the release brought is stored too: the local MCP server offers tools by capability
+    expect(stored?.capabilities.suggestEdits).toBe(true)
     expect(stored?.name).toBe(INSTANCE.name)
-    expect(m.calls.map(c => c.url.pathname)).toEqual(['/api/me'])
     await noticeAfterCommand(ctx, undefined, { stderrTTY: true, silenced: false, version: '0.5.0' })
     expect(log.lines.join('\n')).toContain('Fling 0.9.0 is out (this CLI is 0.5.0)')
+  })
+
+  it('keeps the stored metadata, with the new release, when it cannot be fetched', async () => {
+    const store = await signedInAt('0.5.0')
+    const m = mockFetch({ 'GET /api/me': meWith('0.9.0') })
+    const { ctx } = await testContext({ store, fetch: m.fetch })
+    await whoami(requireClient(ctx))
+    const stored = (await store.resolve()).instance
+    expect(stored?.release).toBe('0.9.0')
+    expect(stored?.name).toBe(INSTANCE.name)
+    expect(stored?.capabilities).toEqual(INSTANCE.capabilities)
   })
 
   it('the same release, or none, writes nothing; the throttle still holds', async () => {

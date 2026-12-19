@@ -104,7 +104,7 @@
       }
     },
     {
-      "includes": ["apps/api/src/**", "packages/shared/src/**"],
+      "includes": ["apps/api/src/**", "packages/shared/src/**", "packages/doc/src/**"],
       "linter": {
         "rules": {
           "style": {

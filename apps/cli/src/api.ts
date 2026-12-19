@@ -9,7 +9,7 @@
  *
  * `putUpload` is the one unauthenticated call: a PUT of file bytes to a presigned S3 URL.
  */
-import { ErrorEnvelopeSchema, RELEASE_HEADER, SERVER_BUNDLE } from '@fling/shared'
+import { ErrorEnvelopeSchema, HINTS_HEADER, RELEASE_HEADER, SERVER_BUNDLE } from '@fling/shared'
 import type { z } from 'zod'
 import { CliError, EXIT_ERROR, EXIT_FORBIDDEN, EXIT_NOT_LOGGED_IN } from './errors.ts'
 import { BIN_NAME, PACKAGE_NAME, VERSION } from './package-info.ts'
@@ -111,6 +111,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     const headers: Record<string, string> = {
       Accept: 'application/json',
       'User-Agent': `${BIN_NAME}-cli/${VERSION}`,
+      // this client reads publish hints with codes it doesn't know
+      [HINTS_HEADER]: 'any',
     }
     if (options.apiKey) headers.Authorization = `Bearer ${options.apiKey}`
     if (reqOptions.body !== undefined) headers['Content-Type'] = 'application/json'

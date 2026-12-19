@@ -387,8 +387,36 @@ export const UploadSchema = z.object({
  * `suggestions_off` (`suggestEdits` capability), an html site nobody can suggest edits to: mention
  * once, with `url`, that people could, and turn it on only when the user says who.
  */
+export const PUBLISH_HINT_CODES = [
+  'paths_index_missing',
+  'paths_block_hidden',
+  'suggestions_off',
+] as const
+export type PublishHintCode = (typeof PUBLISH_HINT_CODES)[number]
+
+/**
+ * The hint codes every client knows. Clients before 0.28.1 read `code` as exactly these, so a
+ * publish answer gives any other only to a client that sends HINTS_HEADER (`withHintsFor`).
+ */
+export const FIRST_HINT_CODES: readonly string[] = ['paths_index_missing', 'paths_block_hidden']
+
+/** The request header a client sends to say it reads hint codes it doesn't know (`any`). */
+export const HINTS_HEADER = 'x-fling-hints'
+
+/** A publish answer as a client that reads only FIRST_HINT_CODES (`any`: one that reads all). */
+export function withHintsFor<T>(answer: T, header: string | null | undefined): T {
+  if (header?.trim().toLowerCase() === 'any') return answer
+  if (!answer || typeof answer !== 'object' || !('hints' in answer)) return answer
+  const hints = (answer as { hints?: { code: string }[] }).hints
+  if (!Array.isArray(hints)) return answer
+  const kept = hints.filter(h => FIRST_HINT_CODES.includes(h.code))
+  const { hints: _all, ...rest } = answer as Record<string, unknown>
+  return (kept.length ? { ...rest, hints: kept } : rest) as T
+}
+
 export const PublishHintSchema = z.object({
-  code: z.enum(['paths_index_missing', 'paths_block_hidden', 'suggestions_off']),
+  /** a code from PUBLISH_HINT_CODES; read as any string, so a newer server's codes break nothing */
+  code: z.string().min(1).max(64),
   message: z.string(),
   folders: z.array(z.string()).optional(),
   url: z.string().optional(),

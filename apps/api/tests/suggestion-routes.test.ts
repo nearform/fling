@@ -352,4 +352,33 @@ describe('the suggestions_off hint', () => {
     const css = await deploy(env, alice.key, 'plain', [file('style.css', 'p{}', 'text/css')])
     expect(css.hints).toBeUndefined()
   })
+
+  it('is left out for a client from before it, which reads only the first hint codes', async () => {
+    const { env, alice } = await world()
+    const page = file('index.html', '<p>older client</p>')
+    const old = { 'x-fling-hints': '' }
+    const staged = await json(
+      await api(
+        env,
+        alice.key,
+        'POST',
+        '/api/sites/elder/deploys',
+        { manifest: { files: [page.meta] } },
+        old
+      )
+    )
+    await upload(env, staged.uploads, [page])
+    const done = await json(
+      await api(
+        env,
+        alice.key,
+        'POST',
+        `/api/sites/elder/deploys/${staged.versionId}/finalize`,
+        undefined,
+        old
+      )
+    )
+    expect(done.status).toBe('live')
+    expect(done.hints).toBeUndefined()
+  })
 })

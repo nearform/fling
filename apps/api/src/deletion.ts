@@ -80,8 +80,9 @@
  *     a purge that marked first meets no record of the site, and once a restore has marked no
  *     purge can. Ids are random and never reused, so nothing else can bring that id back to life.
  * Then, in this order: the audit entry (`site.purge`, `path.purge`), the files (`deletePrefix`, for
- * each prefix) and each one's suggested edits (suggestions.ts `suggestionsDoc`), a site's site data and site files queued for the maintenance tick to delete in
- * batches (servers/data-work.ts `queueDataPurge`), and the record with its copies, which takes it
+ * each prefix) and each one's suggested edits (suggestions.ts `suggestionsDoc`), a site's site
+ * data and site files queued for the maintenance tick to delete in batches (servers/data-work.ts
+ * `queueDataPurge`), and the record with its copies, which takes it
  * off the totals. Until then a deleted site's data and files are kept, as its files are, and a
  * restore finds them where they were (they are keyed by the site's id). A purge that stops
  * part way is retried by asking again: the record is still there, marked `purging`, and the files

@@ -35,12 +35,14 @@ import {
   COMMENTS_NOTE,
   checkFormsConfig,
   describeDataAfterDeploy,
+  describeDeployTakeIn,
   describeFormsSummary,
   describeIndexChanges,
   describePublishHints,
   describeServerError,
   describeServerLive,
   describeSiteAccess,
+  describeTakenIn,
   describeUploadBegun,
   FORMS_FILE,
   FORMS_HINT,
@@ -461,6 +463,8 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
       /** The files are only those changed or added on this version; `remove` those to delete. */
       base?: string
       remove?: string[]
+      /** with `base`: the suggested edits the files took in (fling_publish's `suggestions`) */
+      suggestions?: string[]
       /** a forms config given inline (null: none), instead of the folder's fling.forms.json */
       forms?: unknown
       /** the user said yes to a server on a public site */
@@ -541,9 +545,15 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
         ...(onBase
           ? {
               base: onBase.base,
+              ...(link?.suggestions?.length ? { suggestions: link.suggestions } : {}),
             }
           : opts.base !== undefined
-            ? { base: opts.base, partial: true, remove: opts.remove ?? [] }
+            ? {
+                base: opts.base,
+                partial: true,
+                remove: opts.remove ?? [],
+                ...(opts.suggestions?.length ? { suggestions: opts.suggestions } : {}),
+              }
             : {}),
         spa: opts.spa,
         ...(opts.access
@@ -670,7 +680,7 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
           .map(l => `\n${l}`)
           .join(
             ''
-          )}${access}${warnings}${notes}${describePublishHints(result.hints)}${skippedNote}${edge.note}${onFling(t.url, instance)}` +
+          )}${result.suggestions ? `\n${describeDeployTakeIn(result.suggestions)}.` : ''}${access}${warnings}${notes}${describePublishHints(result.hints)}${skippedNote}${edge.note}${onFling(t.url, instance)}` +
         `\nTo check exactly which files the site has, call fling_files with name "${result.name}".` +
         (formsHint ? `\n${formsHint}` : ''),
       data: {
@@ -684,6 +694,7 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
         site: result.site,
         ...(shownFolder === undefined ? {} : { path: shownFolder, url }),
         ...(changes && link ? { base: opts.force ? null : link.versionId, changes } : {}),
+        ...(result.suggestions ? { suggestions: result.suggestions } : {}),
         ...(result.first ? { created: true } : {}),
         ...(review ? { reviewUrl: review } : {}),
         generatedIndex,
@@ -888,7 +899,11 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
         "Download a site's files into a folder on this computer, to change some or all of them and publish again: " +
         `by default ~/Documents/Claude/fling/<name>. Then edit the files there and call fling_deploy with the folder: it publishes on the version pulled, sending only what changed. Anyone who can open the site may pull it; publishing needs an owner or publisher. \`path\` pulls one folder of the site (its files at the top of the folder); deploying it keeps the rest of the site. ` +
         'If the folder is not empty it stops, unless `force` (it then writes over what is there). When fling_deploy ' +
-        'says base_changed, someone published in between: pull again into another folder and redo the changes there.' +
+        'says base_changed, someone published in between: pull again into another folder and redo the changes there. ' +
+        "Where people suggested edits to the site's pages and the user takes them in (an owner or publisher), the " +
+        'open ones are spliced into the files and listed (`suggestions: false` for the published files): check each ' +
+        "against the site's source and make the same change there; fling_deploy of the folder takes them in, and " +
+        'fling_suggestion_reject rejects one you undo.' +
         note,
       inputSchema: {
         name: z.string().min(1).max(200).describe('Site name'),
@@ -914,6 +929,12 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
           .optional()
           .describe('Only this Path of the site, e.g. "PAY-412"'),
         force: z.boolean().optional().describe('Write into the folder even if it is not empty'),
+        suggestions: z
+          .boolean()
+          .optional()
+          .describe(
+            'Splice the open suggested edits into the files (default true); false gives the published files'
+          ),
         server: serverArg,
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -939,8 +960,23 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
             ...(args.versionId ? { versionId: args.versionId } : {}),
             ...(path === undefined ? {} : { path }),
             force: args.force,
+            suggestions: args.suggestions !== false,
           }
         )
+        const taken = pulled.suggestions
+          ? describeTakenIn(pulled.suggestions.took, pulled.suggestions.stale.length)
+          : null
+        const suggested =
+          taken && pulled.suggestions
+            ? `${taken}:\n${pulled.suggestions.took
+                .map(
+                  s =>
+                    `- ${s.id} ${s.path} (${s.file}) by ${s.byName ?? s.by}: "${s.beforeText}" → "${s.afterText}"`
+                )
+                .join(
+                  '\n'
+                )}\nCheck each against the site's source and make the same change there; reject any you disagree with (fling_suggestion_reject, after undoing it in the folder). `
+            : ''
         return {
           summary:
             `Pulled ${pulled.fileCount} file(s) of ${pulled.name}${path ? ` /${path}/` : ''} (version ${pulled.versionId}, ${formatBytes(pulled.totalBytes)}) into ${pulled.dir}. ` +
@@ -948,7 +984,8 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
             (pulled.serverConfig
               ? `Its server's config is in ${SERVER_CONFIG_FILE} there. ${PULLED_SERVER_NOTE} `
               : '') +
-            `Edit the files there, then call fling_deploy with path "${pulled.dir}": it publishes on version ${pulled.versionId}.`,
+            suggested +
+            `Edit the files there, then call fling_deploy with path "${pulled.dir}": it publishes on version ${pulled.versionId}${pulled.suggestions?.took.length ? ' and takes the suggestions in' : ''}.`,
           data: pulled,
         }
       })
@@ -1041,7 +1078,9 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
             groups: args.groups,
             listHtml: args.listHtml,
             folder: args.path,
-            ...(args.base === undefined ? {} : { base: args.base, remove: args.remove }),
+            ...(args.base === undefined
+              ? {}
+              : { base: args.base, remove: args.remove, suggestions: args.suggestions }),
             ...(args.forms === undefined ? {} : { forms: args.forms }),
             retryWith: 'fling_publish',
           })

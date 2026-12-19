@@ -20,10 +20,19 @@
  * the built `_fling/server.mjs`, so a deploy of the folder publishes that bundle as it is with the
  * same config (server-build.ts). The server's source is never on Fling: it is changed where its
  * author keeps it (PULLED_SERVER_NOTE).
+ *
+ * Suggested edits (`suggestEdits`): unless asked not to, a pull by someone who takes the site's
+ * suggestions in also gets its open ones that still fit the version, and splices them into the
+ * html files it writes (`applySuggestions` in @fling/doc: every byte outside a suggested block is
+ * the published one). The link records their ids (`suggestions`) and the spliced files' hashes,
+ * so what the deploy reports as changed is the author's own work; the deploy names them, and the
+ * server takes in those still open and fitting as the new version goes live. A suggestion whose
+ * block changed since is left out and reported stale.
  */
 import { createHash } from 'node:crypto'
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { applySuggestions, type Chain } from '@fling/doc/html'
 import {
   FORMS_FILE,
   isSitePath,
@@ -32,6 +41,7 @@ import {
   PullResponseSchema,
   SERVER_CONFIG_FILE,
   type ServerConfig,
+  type Suggestion,
 } from '@fling/shared'
 import { z } from 'zod'
 import type { ApiClient, FetchLike } from './api.ts'
@@ -60,6 +70,8 @@ const SiteLinkSchema = z.object({
   forms: z.string().optional(),
   /** the SHA-256 of the fling.json pulled; absent when the version had no server */
   serverConfig: z.string().optional(),
+  /** the suggested edits the pull spliced into the files, for the deploy to take in */
+  suggestions: z.array(z.string()).optional(),
 })
 export type SiteLink = z.infer<typeof SiteLinkSchema>
 
@@ -127,7 +139,7 @@ export const linkAfter = (
   local: Hashed,
   forms?: string
 ): SiteLink => {
-  const { forms: _was, ...rest } = link
+  const { forms: _was, suggestions: _taken, ...rest } = link
   return { ...rest, versionId, files: siteFiles(link, local), ...(forms ? { forms } : {}) }
 }
 
@@ -151,6 +163,8 @@ export interface PullOptions {
   path?: string
   /** write into a folder that is not empty */
   force?: boolean
+  /** splice in the open suggested edits (default true): false gives the published bytes */
+  suggestions?: boolean
   onProgress?: (event: { done: number; total: number; bytes: number; totalBytes: number }) => void
 }
 
@@ -166,6 +180,11 @@ export interface PullResult {
   forms: boolean
   /** the version has a server: its config, written as fling.json beside its bundle */
   serverConfig?: ServerConfig
+  /**
+   * The suggested edits spliced into the files (`took`), and the ids of those left out because
+   * their block changed since (`stale`); absent when none were asked for or offered.
+   */
+  suggestions?: { took: Suggestion[]; stale: string[] }
 }
 
 const defaultSleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
@@ -190,7 +209,11 @@ export async function pullSite(
     `/api/sites/${encodeURIComponent(opts.name)}/pull`,
     {
       schema: PullResponseSchema,
-      query: { version: opts.versionId, path: opts.path },
+      query: {
+        version: opts.versionId,
+        path: opts.path,
+        ...(opts.suggestions === false ? {} : { suggestions: '1' }),
+      },
     }
   )
   const prefix = opts.path === undefined ? '' : `${opts.path}/`
@@ -215,6 +238,10 @@ export async function pullSite(
     bytes += f.size
     opts.onProgress?.({ done, total: pulled.files.length, bytes, totalBytes })
   })
+  const hashes = new Map(pulled.files.map(f => [f.path, f.sha256]))
+  const spliced = pulled.suggestions
+    ? await splice(opts.dir, prefix, pulled.suggestions, hashes)
+    : undefined
   let forms: string | undefined
   if (pulled.forms) {
     const bytes = Buffer.from(`${JSON.stringify(pulled.forms, null, 2)}\n`)
@@ -246,9 +273,10 @@ export async function pullSite(
     name: opts.name,
     versionId: pulled.versionId,
     ...(pulled.path === undefined ? {} : { path: pulled.path }),
-    files: Object.fromEntries(pulled.files.map(f => [f.path, f.sha256])),
+    files: Object.fromEntries(hashes),
     ...(forms ? { forms } : {}),
     ...(serverConfig ? { serverConfig } : {}),
+    ...(spliced?.took.length ? { suggestions: spliced.took.map(s => s.id) } : {}),
   })
   return {
     server: deps.client.serverUrl,
@@ -260,7 +288,47 @@ export async function pullSite(
     totalBytes,
     forms: pulled.forms !== undefined,
     ...(pulled.server ? { serverConfig: pulled.server } : {}),
+    ...(spliced
+      ? {
+          suggestions: {
+            took: spliced.took,
+            stale: [...(pulled.staleSuggestions ?? []), ...spliced.stale],
+          },
+        }
+      : {}),
   }
+}
+
+/**
+ * Splice `suggestions` into the files written in `dir` (by site path, under `prefix`), each file
+ * once with all of its own, and keep `hashes` (by site path) to what is written now.
+ */
+async function splice(
+  dir: string,
+  prefix: string,
+  suggestions: readonly Suggestion[],
+  hashes: Map<string, string>
+): Promise<{ took: Suggestion[]; stale: string[] }> {
+  const byFile = new Map<string, (Suggestion & { chain: Chain })[]>()
+  for (const s of suggestions) byFile.set(s.file, [...(byFile.get(s.file) ?? []), s])
+  const took: Suggestion[] = []
+  const stale: string[] = []
+  for (const [file, list] of byFile) {
+    const rel = file.slice(prefix.length)
+    if (!file.startsWith(prefix) || !isSitePath(rel) || !hashes.has(file)) {
+      stale.push(...list.map(s => s.id))
+      continue
+    }
+    const target = join(dir, rel)
+    const out = await applySuggestions(await readFile(target, 'utf8'), list)
+    stale.push(...out.stale.map(s => s.id))
+    if (out.applied.length === 0) continue
+    const bytes = Buffer.from(out.output)
+    await writeFile(target, bytes)
+    hashes.set(file, createHash('sha256').update(bytes).digest('hex'))
+    took.push(...out.applied)
+  }
+  return { took, stale }
 }
 
 /** One file's bytes from its signed URL, retried on network and server errors, hash checked. */

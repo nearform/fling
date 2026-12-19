@@ -43,6 +43,7 @@ import type {
 } from '../site-data.ts'
 import type { ServerConfig, ServerLogLine } from '../site-server.ts'
 import type { SiteSort } from '../site-sort.ts'
+import type { Suggestion, SuggestionList } from '../suggestions.ts'
 
 /** A change to a site, as `PATCH /api/sites/:name` takes it. */
 export type UpdateSiteRequest = z.input<typeof UpdateSiteRequestSchema>
@@ -84,6 +85,12 @@ export interface ReadFilesResult {
   nextCursor?: string
   /** the version's server config (its fling.json, never a published file) */
   server?: ServerConfig
+  /**
+   * The suggested edits spliced into this page's files (`took`, for fling_publish's `suggestions`)
+   * and the ids of those left out because their block changed since (`stale`): only for someone
+   * who takes them in, reading the version being served.
+   */
+  suggestions?: { took: Suggestion[]; stale: string[] }
 }
 
 /** A share link after fling_share: what happened to it, and the files served through it. */
@@ -111,7 +118,14 @@ export interface McpOperations {
   pathVersionFiles(name: string, folder: string, versionId?: string): Promise<PathFiles>
   readFiles(
     name: string,
-    opts: { versionId?: string; path?: string; paths?: readonly string[]; cursor?: string }
+    opts: {
+      versionId?: string
+      path?: string
+      paths?: readonly string[]
+      cursor?: string
+      /** splice the open suggested edits into the files (ReadFilesResult.suggestions) */
+      suggestions?: boolean
+    }
   ): Promise<ReadFilesResult>
   checkName(name: string): Promise<NameCheck>
   /** The site's share link, created when it has none or rotated with `refresh`. */
@@ -174,6 +188,9 @@ export interface McpOperations {
   reactToComment(name: string, id: string, emoji: string, on: boolean): Promise<Comment>
   resolveComment(name: string, id: string, resolved: boolean): Promise<Comment>
   deleteComment(name: string, id: string): Promise<void>
+  listSuggestions(name: string, opts: { path?: string }): Promise<SuggestionList>
+  /** Drop a suggestion the user made, or reject one (`suggestion.take`). */
+  deleteSuggestion(name: string, id: string): Promise<void>
   siteForms(name: string, path?: string): Promise<SiteForms>
   responses(name: string, opts: { form?: string; path?: string }): Promise<ResponsesExport>
   notificationSettings(): Promise<NotificationSettings>

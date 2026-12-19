@@ -41,6 +41,7 @@ import * as dataApi from '../servers/data-api.ts'
 import type { StoredManifest } from '../sites.ts'
 import * as sites from '../sites.ts'
 import type { User } from '../store/types.ts'
+import * as suggestions from '../suggestion-service.ts'
 import type { Deps } from '../types.ts'
 import { siteMetrics, yourSitesMetrics } from '../views.ts'
 import { readFiles } from './read-files.ts'
@@ -224,6 +225,11 @@ export function inProcessOperations(deps: Deps, user: User, principal: Principal
     resolveComment: (name, id, resolved) =>
       comments.resolveComment(deps, actor, name, id, resolved),
     deleteComment: (name, id) => comments.deleteComment(deps, actor, name, id),
+
+    listSuggestions: (name, opts) => suggestions.listSuggestions(deps, user, name, opts),
+    async deleteSuggestion(name, id) {
+      await suggestions.removeSuggestion(deps, user, name, id)
+    },
 
     async siteForms(name, path) {
       const { site } = await comments.commentSite(deps, actor, name, 'comment.read')

@@ -172,3 +172,78 @@ export function pathForFile(file: string): string {
   const p = `/${file}`
   return /(^|\/)index\.html$/i.test(p) ? p.replace(/index\.html$/i, '') : p
 }
+
+/** Why someone can't suggest, in words (`SuggestBlocked`). */
+export const SUGGEST_BLOCKED_TEXT: Record<SuggestBlocked, string> = {
+  off: 'nobody can suggest edits to it (its owners choose who can, in Access)',
+  not_chosen: "you aren't one of the people its owners chose to suggest edits",
+  sign_in: 'sign in to suggest edits',
+  feature_off: 'this Fling has suggested edits turned off',
+}
+
+const clip = (text: string, max = 120) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
+
+/**
+ * A site's suggestions in words, for `fling suggestions` and both MCP servers: how many wait (and
+ * how many are stale), then one line each with its id, status, page, author and change.
+ */
+export function describeSuggestions(list: SuggestionList, opts: { reviewUrl?: string } = {}) {
+  const lines: string[] = []
+  const { suggestions: all, site } = list
+  if (!list.can.suggest && !list.can.take) {
+    lines.push(
+      `You can't see suggestions on ${site.name}: ${SUGGEST_BLOCKED_TEXT[list.blocked ?? 'off']}.`
+    )
+  } else {
+    const waiting = all.filter(s => s.status === 'open' || s.status === 'stale')
+    const stale = waiting.filter(s => s.status === 'stale').length
+    lines.push(
+      waiting.length === 0
+        ? `No suggestions waiting on ${site.name}.`
+        : `${waiting.length} suggestion${waiting.length === 1 ? '' : 's'} waiting on ${site.name}${stale ? ` (${stale} stale: the block changed since, so ${stale === 1 ? 'it is' : 'they are'} left out)` : ''}:`
+    )
+    for (const s of all) {
+      const who = s.byName ? `${s.byName} <${s.by}>` : s.by
+      const decided = s.status === 'rejected' && s.decidedBy ? ` by ${s.decidedBy}` : ''
+      lines.push(
+        `- ${s.id} [${s.status}${decided}] ${s.path} by ${who}: "${clip(s.beforeText)}" → "${clip(s.afterText)}"`
+      )
+    }
+  }
+  if (opts.reviewUrl) lines.push(`Review page: ${opts.reviewUrl}`)
+  return lines.join('\n')
+}
+
+/** "Ana", "Ana and Ben", "Ana, Ben and Cy": the people who made `suggestions`, each once. */
+function namesIn(suggestions: readonly Pick<Suggestion, 'by' | 'byName'>[]): string {
+  const names = [...new Set(suggestions.map(s => s.byName || s.by.split('@')[0] || s.by))]
+  if (names.length <= 1) return names.join('')
+  return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+}
+
+/**
+ * What a pull took in, for `fling pull` and `fling_pull`: "Took in 3 suggestions by Ana (1 stale,
+ * left out)", or null when there were none either way.
+ */
+export function describeTakenIn(
+  took: readonly Pick<Suggestion, 'by' | 'byName'>[],
+  stale: number
+): string | null {
+  if (took.length === 0 && stale === 0) return null
+  const left = stale ? ` (${stale} stale, left out)` : ''
+  if (took.length === 0) return `Took in no suggestions${left}`
+  return `Took in ${took.length} suggestion${took.length === 1 ? '' : 's'} by ${namesIn(took)}${left}`
+}
+
+/**
+ * What a deploy took in of the suggestions its pull spliced (DeployRequest.suggestions), for the CLI
+ * and the local MCP server: "Took in 2 suggestions (1 skipped: …)".
+ */
+export function describeDeployTakeIn(result: {
+  took: readonly string[]
+  skipped: readonly string[]
+}) {
+  const n = result.took.length
+  const skipped = result.skipped.length
+  return `Took in ${n} suggestion${n === 1 ? '' : 's'}${skipped ? ` (${skipped} skipped: rejected or dropped since the pull, or the block changed; their changes are in this version all the same)` : ''}`
+}

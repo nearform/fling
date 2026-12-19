@@ -71,6 +71,7 @@ import {
   runVersions,
   runVisibility,
 } from './commands/sites.ts'
+import { runSuggestions } from './commands/suggestions.ts'
 import { ENV } from './config.ts'
 import { type CommandContext, createContext } from './context.ts'
 import { CliError, exitCodeFor } from './errors.ts'
@@ -259,13 +260,17 @@ program
   )
   .option('--path <folder>', 'only this Path of the site (e.g. PAY-412), at the top of dir')
   .option('--force', 'write into dir even if it is not empty')
+  .option(
+    '--no-suggestions',
+    "write the published files without the site's open suggested edits spliced in"
+  )
   .action(
     action(
       (
         ctx,
         name: string,
         dir: string | undefined,
-        opts: { versionId?: string; path?: string; force?: boolean }
+        opts: { versionId?: string; path?: string; force?: boolean; suggestions?: boolean }
       ) => runPull(ctx, name, dir, opts)
     )
   )
@@ -465,6 +470,26 @@ program
           yes?: boolean
         }
       ) => runAccess(ctx, name, opts)
+    )
+  )
+program
+  .command('suggestions <name> [level]')
+  .helpGroup('Sites:')
+  .description(
+    'show who can suggest edits to a site and the suggestions waiting, or set who can: off (nobody), people (with --email and --group) or everyone who can open it'
+  )
+  .option('--email <emails...>', 'with people: these addresses may suggest (replaces the list)')
+  .option('--group <slugs...>', 'with people: these groups may suggest (see `fling groups`)')
+  .option('--reject <id>', 'reject this suggestion (yours is dropped instead)')
+  .option('--path <folder>', "only this Path's suggestions (e.g. PAY-412)")
+  .action(
+    action(
+      (
+        ctx,
+        name: string,
+        level: string | undefined,
+        opts: { email?: string[]; group?: string[]; reject?: string; path?: string }
+      ) => runSuggestions(ctx, name, level, opts)
     )
   )
 for (const [which, does] of [

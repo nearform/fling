@@ -141,6 +141,8 @@ export interface DeployOptions {
   server?: ServerConfig
   /** A server on a public site: the publisher confirmed it (else 409 `public_server`). */
   confirmPublicServer?: boolean
+  /** The suggested edits a pull spliced into the files, taken in as the version goes live. */
+  suggestions?: readonly string[]
   /** Called when the upload is done and the version is going live (its server starting). */
   onFinalize?: () => void
   onProgress?: (event: {
@@ -177,6 +179,8 @@ export interface DeployResult {
   hints: PublishHint[]
   /** how the site's data indexes changed to the ones its `fling.json` declares */
   indexes?: SiteDataIndexChanges
+  /** the deploy's suggested edits: taken in, and skipped (no longer open, or changed since) */
+  suggestions?: { took: string[]; skipped: string[] }
 }
 
 const defaultSleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
@@ -235,6 +239,7 @@ async function deployOnce(
         ...(opts.forms === undefined ? {} : { forms: opts.forms }),
         ...(opts.server ? { server: opts.server } : {}),
         ...(opts.confirmPublicServer ? { confirmPublicServer: true } : {}),
+        ...(opts.suggestions?.length ? { suggestions: [...opts.suggestions] } : {}),
       },
     })
     .catch(async (error: unknown) => {
@@ -291,6 +296,7 @@ async function deployOnce(
     first: fin.first === true,
     hints: fin.hints ?? [],
     ...(fin.indexes ? { indexes: fin.indexes } : {}),
+    ...(fin.suggestions ? { suggestions: fin.suggestions } : {}),
   }
 }
 

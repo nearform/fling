@@ -51,6 +51,7 @@ import {
   accessChangeHint,
   checkFormsConfig,
   describeDataAfterDeploy,
+  describeDeployTakeIn,
   describeIndexChanges,
   describeSiteAccess,
   FORMS_FILE,
@@ -372,6 +373,7 @@ async function deployPrepared(
         ...(onBase
           ? {
               base: onBase.base,
+              ...(link?.suggestions?.length ? { suggestions: link.suggestions } : {}),
             }
           : {}),
         spa: opts.spa ? true : undefined,
@@ -433,6 +435,7 @@ async function deployPrepared(
 
   for (const warning of result.warnings) if (warning !== NO_INDEX_WARNING) ctx.log.warn(warning)
   for (const hint of result.hints) ctx.log.info(hint.message)
+  if (result.suggestions) ctx.log.info(describeDeployTakeIn(result.suggestions))
   for (const line of describeIndexChanges(result.indexes)) ctx.log.info(line)
   if (server && starting > 0) {
     const secs = ((performance.now() - starting) / 1000).toFixed(1)

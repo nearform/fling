@@ -13,6 +13,8 @@ Up to 0.6.0, each release was the CLI's alone (tagged `cli-v<version>`).
 
 ## Unreleased
 
+## 0.28.2 (2026-12-19)
+
 - **The CLI and its MCP server learn what a Fling's new release brings.** When a Fling answers with another release than the one stored at sign-in, the CLI fetches its metadata again rather than storing the release number alone. So the local MCP server (Claude Code plugin, Claude Desktop extension) offers the new release's tools, such as the suggested edits ones from 0.28, after its next restart, without signing in again.
 
 ## 0.28.1 (2026-12-19)

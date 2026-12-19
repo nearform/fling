@@ -1,0 +1,38 @@
+{
+  "name": "@fling/doc",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Suggested edits on HTML sites: where a block sits in a published file, the splice that takes suggestions in, the rules that clean them, and the in-page editor. Consumed as TypeScript source.",
+  "type": "module",
+  "exports": {
+    "./html": {
+      "types": "./src/html/index.ts",
+      "default": "./src/html/index.ts"
+    },
+    "./html/editor": {
+      "types": "./src/html/editor/index.ts",
+      "default": "./src/html/editor/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "echo '@fling/doc: consumed as source'",
+    "browsers": "playwright install chromium"
+  },
+  "dependencies": {
+    "dompurify": "^3.5.1",
+    "parse5": "^8.0.0",
+    "sanitize-html": "^2.19.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/sanitize-html": "^2.16.0",
+    "@vitest/browser-playwright": "4.1.12",
+    "playwright": "^1.66.1",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
+  }
+}

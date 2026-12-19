@@ -55,6 +55,7 @@
   "devDependencies": {
     "@anthropic-ai/mcpb": "^2.1.2",
     "@fling/api": "workspace:*",
+    "@fling/doc": "workspace:*",
     "@fling/shared": "workspace:*",
     "@types/node": "^24.0.0",
     "tsx": "^4.23.13",

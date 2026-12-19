@@ -290,6 +290,9 @@ importers:
 
   packages/e2e:
     dependencies:
+      '@fling/doc':
+        specifier: workspace:*
+        version: link:../doc
       '@fling/shared':
         specifier: workspace:*
         version: link:../shared

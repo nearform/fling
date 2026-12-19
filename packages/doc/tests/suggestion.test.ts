@@ -84,7 +84,10 @@ describe('summaries', () => {
   it("give a table's shape and text", () => {
     const html =
       '<thead><tr><th>Q</th><th>Owner</th></tr></thead><tbody><tr><td>Who?</td><td>Design</td></tr><tr><td>When?</td></tr></tbody>'
-    expect(tableSummary(html)).toBe('Table: 3 rows × 2 columns · Q Owner Who? Design When?')
+    expect(tableSummary(html)).toBe('Table: 3 rows × 2 columns · Q · Owner / Who? · Design / When?')
+    expect(tableSummary('<tr><td>a <b>b</b>\n c</td><td></td><td>d</td></tr>')).toBe(
+      'Table: 1 row × 3 columns · a b c ·  · d'
+    )
     expect(tableSummary('<tr><td>one</td></tr>', 'Table now')).toBe(
       'Table now: 1 row × 1 column · one'
     )

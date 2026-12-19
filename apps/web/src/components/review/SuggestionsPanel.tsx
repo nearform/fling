@@ -63,21 +63,71 @@ export function Diff({ parts, before }: { parts: readonly DiffPart[]; before?: R
   )
 }
 
-/** A card's diff, with a table's change of shape first ("Table: 1 row added · …"). */
+const EMPTY_CELL = '(empty)'
+
+/** A table's changes, row by row: "Table: 1 row added: …", then each changed cell "Feb → March". */
+function TableLines({ table }: { table: NonNullable<Card['table']> }) {
+  return (
+    <div className="suggestion-diff">
+      {table.lines.map((l, i) => {
+        const Mark = l.mark
+        return (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the lines are the change's order, never moved
+          <p key={i}>
+            {i === 0 && 'Table: '}
+            {l.label !== null ? (
+              <>
+                <Mark>{l.label}</Mark>
+                {l.text && `: ${l.text}`}
+              </>
+            ) : (
+              <>
+                <del>
+                  <span className="sr-only">changed from: </span>
+                  {l.text || EMPTY_CELL}
+                </del>
+                {' → '}
+                <ins>
+                  <span className="sr-only">to: </span>
+                  {l.after || EMPTY_CELL}
+                </ins>
+              </>
+            )}
+          </p>
+        )
+      })}
+      {table.more > 0 && (
+        <p className="suggestion-kind">
+          and {table.more} more {table.more === 1 ? 'change' : 'changes'}
+        </p>
+      )}
+    </div>
+  )
+}
+
+/**
+ * A card's diff. A table says what changed row by row ("Table: 1 row added · …", changed cells as
+ * "February → March"), or, when its text can't be read as rows, its change of shape and a word diff.
+ */
 export function CardDiff({ card }: { card: Card }) {
   return (
     <>
-      <Diff
-        parts={card.diff}
-        before={
-          card.kind === 'table' && (
-            <>
-              Table: {card.shape.length > 0 ? <ins>{card.shape.join(', ')}</ins> : 'cells changed'}
-              {' · '}
-            </>
-          )
-        }
-      />
+      {card.table ? (
+        <TableLines table={card.table} />
+      ) : (
+        <Diff
+          parts={card.diff}
+          before={
+            card.kind === 'table' && (
+              <>
+                Table:{' '}
+                {card.shape.length > 0 ? <ins>{card.shape.join(', ')}</ins> : 'cells changed'}
+                {' · '}
+              </>
+            )
+          }
+        />
+      )}
       {card.kindLine && <p className="suggestion-kind">{card.kindLine}</p>}
     </>
   )

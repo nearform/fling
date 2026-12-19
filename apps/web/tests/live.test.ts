@@ -15,6 +15,7 @@ import {
   presenceCircles,
   reconcileCircles,
   reconnectDelay,
+  suggestersOf,
 } from '../src/lib/live'
 
 const peer = (id: string, name = id): LivePeer => ({ id, name, colour: 'hsl(1 75% 45%)' })
@@ -78,6 +79,45 @@ describe('live room helpers', () => {
     expect(s.peers.map(p => p.id)).toEqual(['a', 'early'])
   })
 
+  it('tracks the block each is suggesting in and their caret there; a leave takes both', () => {
+    let s = applyLiveMessage(EMPTY_LIVE, {
+      type: 'welcome',
+      you: peer('me'),
+      peers: [peer('a'), peer('b')],
+    })
+    const at = { path: '/', file: 'index.html' }
+    s = applyLiveMessage(s, { type: 'editing', from: 'a', ...at, block: 'main:1>p:2' })
+    // a caret in another block than theirs is not drawn
+    s = applyLiveMessage(s, { type: 'caret', from: 'a', caret: { block: 'main:1>p:3', at: 1 } })
+    expect(suggestersOf(s.peers)).toEqual([
+      {
+        id: 'a',
+        name: 'a',
+        colour: 'hsl(1 75% 45%)',
+        ...{ file: 'index.html' },
+        block: 'main:1>p:2',
+        caret: null,
+      },
+    ])
+    s = applyLiveMessage(s, {
+      type: 'caret',
+      from: 'a',
+      caret: { block: 'main:1>p:2', start: 1, end: 4 },
+    })
+    expect(suggestersOf(s.peers)[0]?.caret).toEqual({ block: 'main:1>p:2', start: 1, end: 4 })
+    expect(s.peers.find(p => p.id === 'a')?.page).toBe('/')
+    // another block: the old caret goes
+    s = applyLiveMessage(s, { type: 'editing', from: 'a', ...at, block: 'h1:1' })
+    expect(suggestersOf(s.peers)[0]).toMatchObject({ block: 'h1:1', caret: null })
+    s = applyLiveMessage(s, { type: 'editing', from: 'b', ...at, block: 'main:1>p:2' })
+    expect(suggestersOf(s.peers).map(p => p.id)).toEqual(['a', 'b'])
+    s = applyLiveMessage(s, { type: 'editing', from: 'a', ...at, block: null })
+    expect(suggestersOf(s.peers).map(p => p.id)).toEqual(['b'])
+    s = applyLiveMessage(s, { type: 'leave', peerId: 'b' })
+    expect(suggestersOf(s.peers)).toEqual([])
+    expect(applyLiveMessage(s, { type: 'suggestions' })).toBe(s)
+  })
+
   it('makes initials from the first and last words, splitting email-style names too', () => {
     expect(initials('Ada Lovelace')).toBe('AL')
     expect(initials('Ada King Lovelace')).toBe('AL')
@@ -91,7 +131,7 @@ describe('live room helpers', () => {
 describe('presence circles', () => {
   const room = (you: LivePeer, ...others: [LivePeer, string | null][]): LiveState => ({
     you,
-    peers: others.map(([p, page]) => ({ ...p, cursor: null, page })),
+    peers: others.map(([p, page]) => ({ ...p, cursor: null, page, editing: null, caret: null })),
   })
   const at = { path: '/docs/', hash: '' }
 

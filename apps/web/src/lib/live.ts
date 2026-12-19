@@ -1,11 +1,14 @@
 /**
  * The live room on the review page, the parts that need no React: where to connect, how long to
- * wait before reconnecting, how the room's messages change who is here and where their pointers
- * are, and which pointers the review shell draws. The protocol is @fling/shared/review-live.
+ * wait before reconnecting, how the room's messages change who is here, where their pointers are
+ * and which block they are suggesting in, and which pointers and suggesters the review shell
+ * draws. The protocol is @fling/shared/review-live.
  */
 import type {
   BridgeCursor,
+  BridgePeerSuggesting,
   CommentAnchor,
+  LiveCaret,
   LivePeer,
   LiveServerMessage,
   LiveTicket,
@@ -30,10 +33,22 @@ export function reconnectDelay(n: number, random: () => number = Math.random): n
   return Math.round(base * (0.75 + random() * 0.5))
 }
 
-/** Someone else in the room: where their pointer is (null: not on a page) and the last page it was on. */
+/** The block someone is suggesting in: on page `path`, of `file`, by its chain's key. */
+export interface LiveEditing {
+  path: string
+  file: string
+  block: string
+}
+
+/**
+ * Someone else in the room: where their pointer is (null: not on a page), the last page it was
+ * on, and the block they are suggesting in with their caret in it (null: none).
+ */
 export interface LivePresence extends LivePeer {
   cursor: (FrameLocation & { anchor: CommentAnchor }) | null
   page: string | null
+  editing: LiveEditing | null
+  caret: LiveCaret | null
 }
 
 export interface LiveState {
@@ -44,11 +59,18 @@ export interface LiveState {
 
 export const EMPTY_LIVE: LiveState = { you: null, peers: [] }
 
-const present = (p: LivePeer): LivePresence => ({ ...p, cursor: null, page: null })
+const present = (p: LivePeer): LivePresence => ({
+  ...p,
+  cursor: null,
+  page: null,
+  editing: null,
+  caret: null,
+})
 
 /**
  * The room after a message. A `join` may arrive before this connection's `welcome`; the welcome
- * keeps it. `comments` and `pong` change nothing here.
+ * keeps it. A `leave` takes the peer's pointer and editing with it. A caret counts only in the
+ * block its peer is in. `comments`, `suggestions` and `pong` change nothing here.
  */
 export function applyLiveMessage(state: LiveState, m: LiveServerMessage): LiveState {
   switch (m.type) {
@@ -77,9 +99,44 @@ export function applyLiveMessage(state: LiveState, m: LiveServerMessage): LiveSt
             : p
         ),
       }
+    case 'editing':
+      return {
+        ...state,
+        peers: state.peers.map(p => {
+          if (p.id !== m.from) return p
+          const editing = m.block ? { path: m.path, file: m.file, block: m.block } : null
+          const same = editing && p.editing && editing.block === p.editing.block
+          return { ...p, editing, caret: same ? p.caret : null, page: m.path }
+        }),
+      }
+    case 'caret':
+      return {
+        ...state,
+        peers: state.peers.map(p =>
+          p.id === m.from && p.editing?.block === m.caret.block ? { ...p, caret: m.caret } : p
+        ),
+      }
     default:
       return state
   }
+}
+
+/** The others suggesting now, as the review shell draws them (it keeps those on its file). */
+export function suggestersOf(peers: readonly LivePresence[]): BridgePeerSuggesting[] {
+  return peers.flatMap(p =>
+    p.editing
+      ? [
+          {
+            id: p.id,
+            name: p.name,
+            colour: p.colour,
+            file: p.editing.file,
+            block: p.editing.block,
+            caret: p.caret,
+          },
+        ]
+      : []
+  )
 }
 
 /** The pointers to draw: peers on the same page and hash route as the frame. */

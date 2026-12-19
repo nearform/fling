@@ -126,6 +126,7 @@ import {
   presenceCircles,
   reconcileCircles,
   type ShownCircle,
+  suggestersOf,
 } from '../lib/live'
 import {
   agentPrompt,
@@ -816,6 +817,12 @@ function ReviewSession({
       case 'cursor':
         live.sendCursor(atRef.current, m.anchor)
         break
+      case 'suggestPresence':
+        // Where this reviewer is suggesting, for the others in the room (a lock is advisory).
+        if (!canSuggest) break
+        live.sendEditing({ path: atRef.current.path, file: m.file, block: m.block })
+        if (m.block && m.caret) live.sendCaret(m.caret)
+        break
       case 'blocked':
         showToast(`That link leaves the site: ${linkHost(m.href)}`, 'info', 8000, {
           action: { label: 'Open in new tab', href: m.href },
@@ -917,6 +924,11 @@ function ReviewSession({
   useEffect(() => {
     if (ready) post({ type: 'cursors', cursors })
   }, [ready, cursors, post])
+  // Sent when who is suggesting where changes, not on every pointer move.
+  const suggesters = JSON.stringify(suggestersOf(live.peers))
+  useEffect(() => {
+    if (ready) post({ type: 'peersSuggesting', peers: JSON.parse(suggesters) })
+  }, [ready, suggesters, post])
   useEffect(() => {
     if (ready) post({ type: 'placing', on: placing })
   }, [ready, placing, post])

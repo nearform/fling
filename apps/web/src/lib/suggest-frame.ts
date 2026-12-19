@@ -2,10 +2,16 @@
  * The review shell's suggested edits, the parts with no DOM (review-shell-main.ts does the rest):
  * which laid suggestions to take back off the page and which to lay when the page sends a new
  * set, what a settled block's change becomes on the bridge (with the hash of the block as the file
- * has it, which is how the API tells a stale suggestion), and the refusals counted by reason.
+ * has it, which is how the API tells a stale suggestion), the refusals counted by reason, and who
+ * else is suggesting in a block (the advisory lock).
  */
 import { blockInFile, type Chain, chainKey, hash, type Kind } from '@fling/doc/html/source'
-import type { BridgeRefusal, BridgeSuggestion, ShellMessage } from '@fling/shared/review-bridge'
+import type {
+  BridgePeerSuggesting,
+  BridgeRefusal,
+  BridgeSuggestion,
+  ShellMessage,
+} from '@fling/shared/review-bridge'
 import { sha256Hex } from './sha256'
 
 /** @fling/doc's hash where the page has `crypto.subtle` (a secure context), else the same in JS. */
@@ -37,6 +43,19 @@ export function layChanges(
     return was && same(was, s) ? [] : [s]
   })
   return { restore, lay }
+}
+
+/** Whether two blocks' keys are the same block, or one holds the other (a table and its cell). */
+export const relatedKeys = (a: string, b: string) =>
+  a === b || a.startsWith(`${b}>`) || b.startsWith(`${a}>`)
+
+/** Someone else suggesting in `file`'s block `key`, or in its table or a cell of it; else null. */
+export function peerIn(
+  peers: readonly BridgePeerSuggesting[],
+  file: string,
+  key: string
+): BridgePeerSuggesting | null {
+  return peers.find(p => p.file === file && relatedKeys(p.block, key)) ?? null
 }
 
 /** The refusals counted by reason, the commonest first. */

@@ -6,8 +6,18 @@
  * backoff and a fresh ticket; it says `hello` on opening (the room answers `welcome`), and a ping
  * keeps idle sockets open through proxies. Your welcome and each newcomer are announced: a toast
  * with their colour, and `announcement` for the page's screen-reader live region.
+ *
+ * Suggesting with others: the room's `suggestions` refetches the suggestions, so others' land
+ * near-live. Which block this reviewer is suggesting in (`sendEditing`) and their caret
+ * (`sendCaret`) go to the room, and again to each newcomer's arrival and after a reconnect, since
+ * the room keeps nothing; the room passes them on only when the ticket says they may suggest.
  */
-import { type CommentAnchor, type LiveClientMessage, LiveServerMessageSchema } from '@fling/shared'
+import {
+  type CommentAnchor,
+  type LiveCaret,
+  type LiveClientMessage,
+  LiveServerMessageSchema,
+} from '@fling/shared'
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, api } from '../lib/api'
@@ -31,7 +41,14 @@ export interface Live extends LiveState {
   announcement: string
   /** Tell the room where this reviewer's pointer is (null: off the page). */
   sendCursor(at: FrameLocation, anchor: CommentAnchor | null): void
+  /** Tell the room which block this reviewer is suggesting in (`block` null: none). */
+  sendEditing(editing: { path: string; file: string; block: string | null }): void
+  /** Tell the room where this reviewer's caret is in the block they are suggesting in. */
+  sendCaret(caret: LiveCaret): void
 }
+
+type Editing = Extract<LiveClientMessage, { type: 'editing' }>
+type Caret = Extract<LiveClientMessage, { type: 'caret' }>
 
 export function useLive(name: string, enabled: boolean): Live {
   const queryClient = useQueryClient()
@@ -41,6 +58,9 @@ export function useLive(name: string, enabled: boolean): Live {
   const socket = useRef<WebSocket | null>(null)
   // The room as the socket handler last left it, to tell what a message changed.
   const room = useRef<LiveState>(EMPTY_LIVE)
+  // What this reviewer last said about suggesting, said again to whoever arrives.
+  const editing = useRef<Editing | null>(null)
+  const caret = useRef<Caret | null>(null)
 
   useEffect(() => {
     if (!enabled) return
@@ -84,6 +104,16 @@ export function useLive(name: string, enabled: boolean): Live {
         if (parsed.data.type === 'comments') {
           queryClient.invalidateQueries({ queryKey: queryKeys.comments(name) })
         }
+        if (parsed.data.type === 'suggestions') {
+          queryClient.invalidateQueries({ queryKey: queryKeys.suggestions(name) })
+        }
+        if (
+          (parsed.data.type === 'welcome' || parsed.data.type === 'join') &&
+          editing.current?.block
+        ) {
+          send(ws, editing.current)
+          if (caret.current) send(ws, caret.current)
+        }
         const before = room.current
         room.current = applyLiveMessage(before, parsed.data)
         setState(room.current)
@@ -121,7 +151,23 @@ export function useLive(name: string, enabled: boolean): Live {
     if (ws) send(ws, { type: 'cursor', path: at.path, hash: at.hash, anchor })
   }, [])
 
-  return { ...state, connected, announcement, sendCursor }
+  const sendEditing = useCallback((e: { path: string; file: string; block: string | null }) => {
+    const was = editing.current
+    if (was && was.path === e.path && was.file === e.file && was.block === e.block) return
+    editing.current = { type: 'editing', ...e }
+    caret.current = null
+    const ws = socket.current
+    if (ws) send(ws, editing.current)
+  }, [])
+
+  const sendCaret = useCallback((c: LiveCaret) => {
+    if (editing.current?.block !== c.block) return
+    caret.current = { type: 'caret', caret: c }
+    const ws = socket.current
+    if (ws) send(ws, caret.current)
+  }, [])
+
+  return { ...state, connected, announcement, sendCursor, sendEditing, sendCaret }
 }
 
 function send(ws: WebSocket, m: LiveClientMessage) {

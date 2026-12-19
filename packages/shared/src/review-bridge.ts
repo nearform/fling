@@ -20,6 +20,12 @@
 // with the hash of the block as the file has it (`suggestCommit`), or a block put back as published
 // (`suggestRevert`). The page sends them to the API; the shell holds no suggestions of its own.
 //
+// Suggesting with others (with the `live` capability): the shell says which block the reviewer is
+// suggesting in and where their caret is (`suggestPresence`), which the page passes to the live
+// room; the page sends the others who are suggesting (`peersSuggesting`), whom the shell draws on
+// the page (@fling/doc's presence), and asks about before the reviewer enters a block one of them
+// is in (an advisory lock: nothing arbitrates; the latest suggestion wins).
+//
 // In preview mode (`previewShellUrl`: the site page's live preview, thumbnails.ts) the shell frames
 // the home page and does nothing but load it, and, when the page asks (`capture`, naming the
 // site's current version), draw it as a thumbnail and send it back with the version it shows
@@ -28,6 +34,7 @@
 
 import { z } from 'zod'
 import { COMMENT_PATH_MAX, CommentAnchorSchema } from './comments.ts'
+import { LIVE_BLOCK_MAX, LIVE_FILE_MAX, LiveCaretSchema } from './review-live.ts'
 import { REVIEW_SHELL } from './route-keys.ts'
 import { CreateSuggestionRequestSchema, SuggestionChainSchema } from './suggestions.ts'
 
@@ -78,6 +85,17 @@ export const BridgeSuggestionSchema = z.object({
   by: z.string().max(100),
 })
 export type BridgeSuggestion = z.infer<typeof BridgeSuggestionSchema>
+
+/** Someone else suggesting: in which file's block, and where their caret is in it. */
+export const BridgePeerSuggestingSchema = z.object({
+  id: z.string().max(100),
+  name: z.string().max(100),
+  colour: z.string().max(32),
+  file: z.string().max(LIVE_FILE_MAX),
+  block: z.string().max(LIVE_BLOCK_MAX),
+  caret: LiveCaretSchema.nullable(),
+})
+export type BridgePeerSuggesting = z.infer<typeof BridgePeerSuggestingSchema>
 
 /** How many of the page's blocks were refused for one reason (@fling/doc's `REASONS`). */
 export const BridgeRefusalSchema = z.object({
@@ -160,6 +178,17 @@ export const ShellMessageSchema = z.discriminatedUnion('type', [
     file,
     blockKey: z.string().max(4096),
   }),
+  /**
+   * the block (its chain's key) of `file` the reviewer is suggesting in, null when none, and their
+   * caret or selection in it; sent on entering and leaving a block and as the caret moves
+   */
+  z.object({
+    ...tag,
+    type: z.literal('suggestPresence'),
+    file: z.string().max(LIVE_FILE_MAX),
+    block: z.string().max(LIVE_BLOCK_MAX).nullable(),
+    caret: LiveCaretSchema.nullable(),
+  }),
   /** preview mode: the thumbnail the page asked for, a PNG of the frame's viewport of `versionId` */
   z.object({
     ...tag,
@@ -208,6 +237,12 @@ export const PageMessageSchema = z.discriminatedUnion('type', [
     ...tag,
     type: z.literal('suggestionsChanged'),
     suggestions: z.array(BridgeSuggestionSchema).max(500),
+  }),
+  /** the others suggesting now, whichever page they are on: the shell draws those on its file */
+  z.object({
+    ...tag,
+    type: z.literal('peersSuggesting'),
+    peers: z.array(BridgePeerSuggestingSchema).max(100),
   }),
   /**
    * preview mode: once the page has loaded and settled, draw it as a thumbnail (`captured`), only

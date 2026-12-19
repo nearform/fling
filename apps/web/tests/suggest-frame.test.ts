@@ -1,7 +1,14 @@
 import { hash } from '@fling/doc/html'
 import type { BridgeSuggestion } from '@fling/shared/review-bridge'
 import { describe, expect, it } from 'vitest'
-import { commitFor, layChanges, layKey, refusalCounts } from '../src/lib/suggest-frame'
+import {
+  commitFor,
+  layChanges,
+  layKey,
+  peerIn,
+  refusalCounts,
+  relatedKeys,
+} from '../src/lib/suggest-frame'
 
 const laid = (
   n: number,
@@ -96,6 +103,31 @@ describe('the shell’s suggested edits', () => {
     expect(c?.table).toBe(true)
     expect(c?.kind).toBe('inner')
     expect(c?.beforeHash).toBe(await hash('<tbody><tr><td>a</td></tr></tbody>'))
+  })
+})
+
+describe('who else is suggesting in a block (the advisory lock)', () => {
+  const ben = {
+    id: 'p1',
+    name: 'Ben',
+    colour: 'red',
+    file: 'index.html',
+    block: 'main:1>table:1>tbody:1>tr:2>td:3',
+    caret: null,
+  }
+
+  it('finds someone in the block, its table, or a cell of it, on the same file only', () => {
+    expect(peerIn([ben], 'index.html', ben.block)).toBe(ben)
+    expect(peerIn([ben], 'index.html', 'main:1>table:1')).toBe(ben)
+    expect(peerIn([{ ...ben, block: 'main:1>table:1' }], 'index.html', ben.block)?.id).toBe('p1')
+    expect(peerIn([ben], 'notes/index.html', ben.block)).toBeNull()
+    expect(peerIn([ben], 'index.html', 'main:1>table:1>tbody:1>tr:2>td:1')).toBeNull()
+    expect(peerIn([], 'index.html', ben.block)).toBeNull()
+  })
+
+  it('takes a key as related only at a boundary between its parts', () => {
+    expect(relatedKeys('main:1>p:1', 'main:1>p:12')).toBe(false)
+    expect(relatedKeys('main:1', 'main:1>p:1')).toBe(true)
   })
 })
 

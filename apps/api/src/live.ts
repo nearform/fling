@@ -8,9 +8,14 @@
  *   comments the room is about; a refusal is the same 404 as a site nobody holds), then a ticket
  *   the socket presents. The ticket is HMAC-signed with SESSION_SECRET and good for
  *   LIVE_TICKET_TTL_SECONDS: it names the room (the site's id) and the peer's display name,
- *   colour and profile picture, never an email, because it travels in the socket URL.
+ *   colour and profile picture, never an email, because it travels in the socket URL, and
+ *   whether they may suggest edits (`site.suggest`, asked when the ticket is made).
  * - `admitTicket`: the hub's check when a socket connects. Nothing else is asked then: the
  *   ticket is the whole authorisation, so it is short-lived.
+ * - `relay`: what a client's message asks of the room. `editing` and `caret` (suggesting with
+ *   others) pass on only from a peer whose ticket says it may suggest, so nobody can fake being in
+ *   a block, and a peer's carets at most one per LIVE_CARET_INTERVAL_MS (`CaretThrottle`: per
+ *   process, best effort on hubs spread over several).
  * - `joinRoom`, `receive`, `leaveRoom`, `broadcast`: what a room does, over `LiveRoom` (however
  *   a hub keeps its connections: in memory, as Durable Object sockets, as stored records).
  * - `LiveHub`: the port the core publishes through (comments.ts: `comments` after every change;
@@ -26,6 +31,7 @@
  */
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import {
+  LIVE_CARET_INTERVAL_MS,
   LIVE_MESSAGE_MAX_BYTES,
   LiveClientMessageSchema,
   type LivePeer,
@@ -38,7 +44,7 @@ import {
   type SiteDataChange,
 } from '@fling/shared'
 import { notFound } from './lib/errors.ts'
-import type { Actor } from './policy.ts'
+import { type Actor, can } from './policy.ts'
 import { resolveSite } from './sites.ts'
 import type { Deps } from './types.ts'
 
@@ -70,6 +76,8 @@ export interface Admission {
   name: string
   colour: string
   picture?: string
+  /** they may suggest edits to the site: the room passes on their `editing` and `caret` */
+  suggest?: boolean
 }
 
 interface TicketPayload {
@@ -78,6 +86,8 @@ interface TicketPayload {
   nm: string
   c: string
   p?: string
+  /** 1: may suggest edits */
+  sg?: 1
   /** expiry, epoch seconds */
   x: number
 }
@@ -185,6 +195,7 @@ export function signTicket(secret: string, admission: Admission, expiresAt: Date
     nm: admission.name,
     c: admission.colour,
     ...(admission.picture && { p: admission.picture }),
+    ...(admission.suggest && { sg: 1 as const }),
     x: Math.floor(expiresAt.getTime() / 1000),
   }
   return seal(secret, payload, LABELS.review)
@@ -206,6 +217,7 @@ export function admitTicket(
     name: p.nm as string,
     colour: p.c as string,
     ...(picture && { picture }),
+    ...(p.sg === 1 && { suggest: true }),
   }
 }
 
@@ -215,6 +227,7 @@ export const newPeer = (admission: Admission, id: string = randomUUID()): LivePe
   name: admission.name,
   colour: admission.colour,
   ...(admission.picture && { picture: admission.picture }),
+  ...(admission.suggest && { suggest: true }),
 })
 
 /** 404 unless the instance has live rooms. */
@@ -224,11 +237,17 @@ function requireLive(deps: Deps) {
   }
 }
 
-/** A ticket into the site's room, for someone who may read its comments; else 404. */
+/**
+ * A ticket into the site's room, for someone who may read its comments; else 404. It says whether
+ * they may suggest edits to the site (`site.suggest`, with suggested edits on), which is what lets
+ * the room pass on their editing.
+ */
 export async function issueLiveTicket(deps: Deps, actor: Actor, name: string): Promise<LiveTicket> {
   requireLive(deps)
   if (actor.kind !== 'user') throw notFound(`No site named "${name}"`)
-  const { site } = await resolveSite(deps, actor, name, 'comment.read')
+  const { site, actor: onSite } = await resolveSite(deps, actor, name, 'comment.read')
+  // Suggested edits are on with comments (`suggestEditsOn`), and requireLive asked for comments.
+  const suggest = deps.config.suggestions && can(onSite, 'site.suggest', site)
   const user = await deps.store.getUser(actor.email)
   const now = deps.clock.now()
   const ticket = signTicket(
@@ -239,6 +258,7 @@ export async function issueLiveTicket(deps: Deps, actor: Actor, name: string): P
       name: peerName(actor.email, user?.name),
       colour: peerColour(actor.email),
       picture: peerPicture(user?.picture),
+      ...(suggest && { suggest }),
     },
     new Date(now.getTime() + LIVE_TICKET_TTL_SECONDS * 1000)
   )
@@ -263,11 +283,45 @@ function sizeOf(raw: string | ArrayBuffer | Uint8Array): number {
 }
 
 /**
- * A client message, checked: too large, not JSON, or not in the protocol (an unknown type
- * included) → null, and the hub ignores it. A pointer is passed on stamped with the sender's
- * peer id, so nobody can move someone else's.
+ * Each peer's last caret passed on, to drop the ones that come faster than
+ * LIVE_CARET_INTERVAL_MS. Kept per process: a hub whose messages are handled by several (API
+ * Gateway's Lambdas) throttles per process, which is enough to keep a runaway client in check.
  */
-export function relay(peer: LivePeer, raw: string | ArrayBuffer | Uint8Array): Relayed | null {
+export class CaretThrottle {
+  private last = new Map<string, number>()
+
+  constructor(
+    private intervalMs: number = LIVE_CARET_INTERVAL_MS,
+    private max = 10_000
+  ) {}
+
+  /** Whether `peerId`'s caret at `now` (ms) may pass; if so, it is noted. */
+  pass(peerId: string, now: number): boolean {
+    const was = this.last.get(peerId)
+    if (was !== undefined && now - was < this.intervalMs) return false
+    if (this.last.size >= this.max) {
+      for (const [id, t] of this.last) if (now - t >= this.intervalMs) this.last.delete(id)
+      if (this.last.size >= this.max) this.last.clear()
+    }
+    this.last.delete(peerId)
+    this.last.set(peerId, now)
+    return true
+  }
+}
+
+const carets = new CaretThrottle()
+
+/**
+ * A client message, checked: too large, not JSON, or not in the protocol (an unknown type
+ * included) → null, and the hub ignores it. A pointer, editing and caret are passed on stamped
+ * with the sender's peer id, so nobody can move someone else's; editing and caret only from a
+ * peer that may suggest, and a peer's carets at most one per LIVE_CARET_INTERVAL_MS.
+ */
+export function relay(
+  peer: LivePeer,
+  raw: string | ArrayBuffer | Uint8Array,
+  opts: { now?: number; throttle?: CaretThrottle } = {}
+): Relayed | null {
   if (sizeOf(raw) > LIVE_MESSAGE_MAX_BYTES) return null
   let data: unknown
   try {
@@ -294,6 +348,22 @@ export function relay(peer: LivePeer, raw: string | ArrayBuffer | Uint8Array): R
           anchor: msg.anchor,
         },
       }
+    case 'editing':
+      if (!peer.suggest) return null
+      return {
+        to: 'others',
+        message: {
+          type: 'editing',
+          from: peer.id,
+          path: msg.path,
+          file: msg.file,
+          block: msg.block,
+        },
+      }
+    case 'caret':
+      if (!peer.suggest) return null
+      if (!(opts.throttle ?? carets).pass(peer.id, opts.now ?? Date.now())) return null
+      return { to: 'others', message: { type: 'caret', from: peer.id, caret: msg.caret } }
   }
 }
 

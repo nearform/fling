@@ -5,6 +5,13 @@
 // from which cloud they are on. Browser-safe (zod only).
 //
 // A comment or suggestion change carries neither: clients refetch the list, which applies policy.
+//
+// Suggesting with others: a peer that may suggest edits (`suggest` on its ticket) says which block
+// it is typing in (`editing`) and where its caret or selection is in that block (`caret`, as
+// character offsets into the block's text), and the room passes both on stamped with `from`. The
+// room drops them from anyone else, so nobody can fake being in a block. A peer's leaving clears
+// its editing, as it clears its pointer. A block someone is in is an advisory lock: nothing on the
+// server arbitrates, the latest suggestion wins.
 
 import { z } from 'zod'
 import { COMMENT_PATH_MAX, CommentAnchorSchema } from './comments.ts'
@@ -13,6 +20,16 @@ import { COMMENT_PATH_MAX, CommentAnchorSchema } from './comments.ts'
 export const LIVE_MESSAGE_MAX_BYTES = 4096
 /** How often a client sends its pointer, at most. */
 export const LIVE_CURSOR_INTERVAL_MS = 80
+
+/** How often a client sends its caret while suggesting, at most; the room drops faster ones. */
+export const LIVE_CARET_INTERVAL_MS = 100
+
+/** Characters in a block's key (its chain, as @fling/doc names blocks) in `editing` and `caret`. */
+export const LIVE_BLOCK_MAX = 1024
+/** Characters in a file's path in `editing`. */
+export const LIVE_FILE_MAX = 1024
+/** The largest character offset a caret may name. */
+export const LIVE_OFFSET_MAX = 1_000_000
 
 /** Characters in a peer's picture URL; a longer one is left out. */
 export const LIVE_PICTURE_MAX = 1024
@@ -24,6 +41,8 @@ export const LivePeerSchema = z.object({
   colour: z.string().max(32),
   /** their profile picture (https), when sign-in gave one; else clients show initials */
   picture: z.string().max(LIVE_PICTURE_MAX).optional(),
+  /** they may suggest edits to the site (their ticket says so): the room passes on their editing */
+  suggest: z.boolean().optional(),
 })
 export type LivePeer = z.infer<typeof LivePeerSchema>
 
@@ -38,6 +57,28 @@ export type LiveTicket = z.infer<typeof LiveTicketSchema>
 
 const path = z.string().max(COMMENT_PATH_MAX)
 const hash = z.string().max(COMMENT_PATH_MAX)
+const block = z.string().min(1).max(LIVE_BLOCK_MAX)
+const offset = z.number().int().min(0).max(LIVE_OFFSET_MAX)
+
+/**
+ * Where a caret is in a block: `at` characters into its text, or a selection from `start` to
+ * `end` (start ≤ end). Offsets count the block's text as the DOM has it (@fling/doc's presence).
+ */
+export const LiveCaretSchema = z.union([
+  z.object({ block, at: offset }).strict(),
+  z
+    .object({ block, start: offset, end: offset })
+    .strict()
+    .refine(c => c.start <= c.end, 'start after end'),
+])
+export type LiveCaret = z.infer<typeof LiveCaretSchema>
+
+/** The block a peer is suggesting in: the page `path`, its `file`, the block's key (null: none). */
+const editing = {
+  path,
+  file: z.string().max(LIVE_FILE_MAX),
+  block: block.nullable(),
+}
 
 /**
  * client → room. A client sends `hello` as soon as the socket opens and the room answers with
@@ -54,6 +95,10 @@ export const LiveClientMessageSchema = z.discriminatedUnion('type', [
     anchor: CommentAnchorSchema.nullable(),
   }),
   z.object({ type: z.literal('ping') }),
+  /** the block this peer is suggesting in, or none (`block` null) */
+  z.object({ type: z.literal('editing'), ...editing }),
+  /** this peer's caret or selection in the block it is suggesting in */
+  z.object({ type: z.literal('caret'), caret: LiveCaretSchema }),
 ])
 export type LiveClientMessage = z.infer<typeof LiveClientMessageSchema>
 
@@ -70,6 +115,10 @@ export const LiveServerMessageSchema = z.discriminatedUnion('type', [
     hash,
     anchor: CommentAnchorSchema.nullable(),
   }),
+  /** a peer's `editing`, from the peer `from` */
+  z.object({ type: z.literal('editing'), from: z.string(), ...editing }),
+  /** a peer's `caret`, from the peer `from` */
+  z.object({ type: z.literal('caret'), from: z.string(), caret: LiveCaretSchema }),
   /** the site's comments changed: refetch them */
   z.object({ type: z.literal('comments') }),
   /** the site's suggested edits changed (suggestions.ts): refetch them */

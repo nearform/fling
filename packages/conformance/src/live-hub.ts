@@ -9,6 +9,9 @@
  *   (`leave`);
  * - pointers reach the room's others stamped with the sender's peer id, never the sender;
  *   `ping` is answered with `pong`;
+ * - a suggester's `editing` and `caret` (suggesting with others) reach the room's others stamped
+ *   with the sender (`from`); a peer whose ticket does not say it may suggest is not heard; the
+ *   `suggestions` ping reaches the room;
  * - `publish` reaches every connection in the site's room and none in another room, and a room
  *   nobody is in is not an error;
  * - a connection that closed, or whose transport is gone, gets nothing more, does not stop the
@@ -87,19 +90,20 @@ async function settled(client: LiveHubClient) {
   await new Promise(r => setTimeout(r, 25))
 }
 
-const admission = (siteId: string, name: string): Admission => ({
+const admission = (siteId: string, name: string, suggest = false): Admission => ({
   siteId,
   siteName: 'hello',
   name,
   colour: 'red',
+  ...(suggest && { suggest }),
 })
 
 /** A room of its own for each case, so hubs that keep state across cases stay apart. */
 const room = () => `S-${Math.random().toString(36).slice(2)}`
 
 /** Connect and learn the connection's own peer. */
-async function join(h: LiveHubHarness, siteId: string, name: string) {
-  const client = await h.connect(admission(siteId, name))
+async function join(h: LiveHubHarness, siteId: string, name: string, suggest = false) {
+  const client = await h.connect(admission(siteId, name, suggest))
   await client.send({ type: 'hello' })
   const welcome = (await next(client, 'welcome')) as Extract<Heard, { type: 'welcome' }>
   return { client, peer: welcome.you, welcome }
@@ -176,6 +180,48 @@ export function liveHubConformance(
       expect(alice.client.got.some(m => m.type === 'cursor')).toBe(false)
       expect(other.client.got.some(m => m.type === 'cursor')).toBe(false)
       await Promise.all([alice.client.close(), bob.client.close(), other.client.close()])
+    })
+
+    it("relays a suggester's editing and caret to the room's others, stamped with the sender", async () => {
+      const h = await make()
+      const site = room()
+      const ana = await join(h, site, 'Ana', true)
+      const bob = await join(h, site, 'Bob')
+      const other = await join(h, room(), 'Elsewhere')
+      expect(ana.peer.suggest).toBe(true)
+      const editing = { type: 'editing', path: '/', file: 'index.html', block: 'main:1>p:2' }
+      await ana.client.send({ ...editing, from: 'someone-else' })
+      expect(await next(bob.client, 'editing')).toEqual({ ...editing, from: ana.peer.id })
+      const caret = { block: 'main:1>p:2', start: 2, end: 6 }
+      await ana.client.send({ type: 'caret', caret })
+      expect(await next(bob.client, 'caret')).toEqual({ type: 'caret', from: ana.peer.id, caret })
+      await ana.client.send({ ...editing, block: null })
+      expect(await next(bob.client, 'editing', 1)).toEqual({
+        ...editing,
+        block: null,
+        from: ana.peer.id,
+      })
+      await Promise.all([settled(ana.client), settled(other.client)])
+      for (const c of [ana.client, other.client]) {
+        expect(c.got.some(m => m.type === 'editing' || m.type === 'caret')).toBe(false)
+      }
+      await Promise.all([ana.client.close(), bob.client.close(), other.client.close()])
+    })
+
+    it('drops editing and caret from a peer that may not suggest, and pings suggestions', async () => {
+      const h = await make()
+      const site = room()
+      const ana = await join(h, site, 'Ana', true)
+      const bob = await join(h, site, 'Bob')
+      await bob.client.send({ type: 'editing', path: '/', file: 'index.html', block: 'main:1>p:2' })
+      await bob.client.send({ type: 'caret', caret: { block: 'main:1>p:2', at: 1 } })
+      await settled(bob.client)
+      await settled(ana.client)
+      expect(ana.client.got.some(m => m.type === 'editing' || m.type === 'caret')).toBe(false)
+      await h.publish(site, { type: 'suggestions' })
+      await next(ana.client, 'suggestions')
+      await next(bob.client, 'suggestions')
+      await Promise.all([ana.client.close(), bob.client.close()])
     })
 
     it('ignores what is not in the protocol', async () => {

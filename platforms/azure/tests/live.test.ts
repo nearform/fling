@@ -159,7 +159,7 @@ liveHubConformance('WebPubSubLiveHub', () => {
   return {
     async connect(admission) {
       const id = `conn-${n++}`
-      const res = await w.connect(id, w.ticket(admission.siteId, admission.name))
+      const res = await w.connect(id, signTicket(SECRET, admission, new Date(Date.now() + 60_000)))
       if (res.status !== 200) throw new Error(`connect refused: ${res.status}`)
       const client: LiveHubClient & { id: string } = {
         id,

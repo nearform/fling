@@ -4,11 +4,12 @@
  * in-process hub end to end over fake sockets, and comments telling the room they changed.
  */
 import type { LiveServerMessage } from '@fling/shared'
-import { LIVE_MESSAGE_MAX_BYTES } from '@fling/shared'
+import { LIVE_CARET_INTERVAL_MS, LIVE_MESSAGE_MAX_BYTES } from '@fling/shared'
 import { describe, expect, it } from 'vitest'
 import {
   type Admission,
   admitTicket,
+  CaretThrottle,
   LIVE_TICKET_TTL_SECONDS,
   type LiveHub,
   relay,
@@ -57,6 +58,12 @@ describe('tickets', () => {
     expect(admitTicket(SECRET, insecure, NOW)).toEqual(admission)
   })
 
+  it('carry whether the peer may suggest edits, and nothing when they may not', () => {
+    const suggester = { ...admission, suggest: true }
+    expect(admitTicket(SECRET, signTicket(SECRET, suggester, later(60)), NOW)).toEqual(suggester)
+    expect(admitTicket(SECRET, ticket, NOW)).not.toHaveProperty('suggest')
+  })
+
   it('carry no email', () => {
     const t = signTicket(SECRET, { ...admission, name: 'alice' }, later(60))
     expect(Buffer.from(t.split('.')[0] as string, 'base64url').toString()).not.toContain('@')
@@ -89,6 +96,68 @@ describe('relay', () => {
       JSON.stringify({ ...cursor, anchor: { x: 'left' } }),
     ]) {
       expect(relay(peer, raw)).toBeNull()
+    }
+  })
+})
+
+describe('relay: suggesting with others', () => {
+  const suggester = { id: 'p1', name: 'Alice', colour: 'red', suggest: true }
+  const reader = { id: 'p2', name: 'Bob', colour: 'blue' }
+  const editing = { type: 'editing', path: '/', file: 'index.html', block: 'main:1>p:2' }
+  const caret = (c: object) =>
+    JSON.stringify({ type: 'caret', caret: { block: 'main:1>p:2', ...c } })
+
+  it('passes editing and caret on from a peer that may suggest, stamped with the sender', () => {
+    const throttle = new CaretThrottle()
+    expect(relay(suggester, JSON.stringify({ ...editing, from: 'someone-else' }))).toEqual({
+      to: 'others',
+      message: { ...editing, from: 'p1' },
+    })
+    expect(relay(suggester, JSON.stringify({ ...editing, block: null }))).toEqual({
+      to: 'others',
+      message: { ...editing, block: null, from: 'p1' },
+    })
+    expect(relay(suggester, caret({ at: 3 }), { now: 0, throttle })).toEqual({
+      to: 'others',
+      message: { type: 'caret', from: 'p1', caret: { block: 'main:1>p:2', at: 3 } },
+    })
+    expect(
+      relay(suggester, caret({ start: 1, end: 4 }), { now: LIVE_CARET_INTERVAL_MS, throttle })
+    ).toMatchObject({ message: { caret: { start: 1, end: 4 } } })
+  })
+
+  it('drops editing and caret from a peer whose ticket does not say it may suggest', () => {
+    expect(relay(reader, JSON.stringify(editing))).toBeNull()
+    expect(relay(reader, caret({ at: 3 }), { throttle: new CaretThrottle() })).toBeNull()
+    expect(relay({ ...reader, suggest: false }, JSON.stringify(editing))).toBeNull()
+  })
+
+  it('drops a caret that comes sooner than LIVE_CARET_INTERVAL_MS after the last, per peer', () => {
+    const throttle = new CaretThrottle()
+    const at = (peer: typeof suggester, now: number) =>
+      relay(peer, caret({ at: 1 }), { now, throttle }) !== null
+    expect(at(suggester, 1000)).toBe(true)
+    expect(at(suggester, 1000 + LIVE_CARET_INTERVAL_MS - 1)).toBe(false)
+    expect(at({ ...suggester, id: 'p3' }, 1001)).toBe(true)
+    expect(at(suggester, 1000 + LIVE_CARET_INTERVAL_MS)).toBe(true)
+    // at most ten a second
+    let passed = 0
+    for (let t = 5000; t < 6000; t += 10) if (at(suggester, t)) passed++
+    expect(passed).toBeLessThanOrEqual(1000 / LIVE_CARET_INTERVAL_MS)
+  })
+
+  it('ignores a malformed caret or editing, or one past the size limits', () => {
+    for (const raw of [
+      caret({ at: -1 }),
+      caret({ at: 1.5 }),
+      caret({ start: 4, end: 1 }),
+      caret({ at: 1, start: 0, end: 2 }),
+      caret({ block: '', at: 1 }),
+      caret({ block: 'x'.repeat(2000), at: 1 }),
+      JSON.stringify({ ...editing, file: 'x'.repeat(2000) }),
+      JSON.stringify({ type: 'editing', path: '/' }),
+    ]) {
+      expect(relay(suggester, raw, { throttle: new CaretThrottle() })).toBeNull()
     }
   })
 })
@@ -127,6 +196,29 @@ describe('POST /api/sites/:name/live', () => {
     expect(
       admitTicket(env.config.secrets.sessionSecret, body.ticket, env.deps.clock.now())
     ).toEqual({ siteId: site?.id, siteName: 'hello', name: 'Alice', colour: expect.any(String) })
+  })
+
+  it('says the peer may suggest only when policy lets them suggest edits to the site', async () => {
+    const { env, alice, bob } = await twoUsers(LIVE)
+    const admitted = async (key: string) => {
+      const body = await json(await api(env, key, 'POST', '/api/sites/hello/live'))
+      return admitTicket(env.config.secrets.sessionSecret, body.ticket, env.deps.clock.now())
+    }
+    expect(await admitted(bob.key)).not.toHaveProperty('suggest')
+    expect(await admitted(alice.key)).not.toHaveProperty('suggest')
+    const patched = await api(env, alice.key, 'PATCH', '/api/sites/hello', {
+      suggest: { level: 'people', emails: ['bob@example.test'] },
+    })
+    expect(patched.status).toBe(200)
+    expect(await admitted(bob.key)).toMatchObject({ suggest: true })
+    const off = await twoUsers({ ...LIVE, suggestions: false })
+    await api(off.env, off.alice.key, 'PATCH', '/api/sites/hello', {
+      suggest: { level: 'everyone' },
+    })
+    const body = await json(await api(off.env, off.bob.key, 'POST', '/api/sites/hello/live'))
+    expect(
+      admitTicket(off.env.config.secrets.sessionSecret, body.ticket, off.env.deps.clock.now())
+    ).not.toHaveProperty('suggest')
   })
 
   it('is a 404 for a site nobody holds, and when live rooms are off; 401 signed out', async () => {

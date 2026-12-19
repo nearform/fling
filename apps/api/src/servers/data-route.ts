@@ -69,7 +69,7 @@ const str = (v: unknown) => v as string
 const opts = <T>(v: unknown) => (v ?? {}) as T
 
 /** Every operation a server may call, by name: what the core returns is the result. */
-const OPS: Record<string, Handler> = {
+const HANDLERS: Record<string, Handler> = {
   get: ({ data }, a) => data().get(str(a.collection), str(a.id)),
   put: ({ data }, a) =>
     data()
@@ -105,6 +105,9 @@ const OPS: Record<string, Handler> = {
   },
   'files.usage': ({ files }) => files().usage(),
 }
+
+/** The handlers by name, in a Map: a name every object inherits (`constructor`) is no operation. */
+const OPS = new Map(Object.entries(HANDLERS))
 
 /** The operations that take or give bytes rather than JSON. */
 const RAW_OPS = new Set(['files.put', 'files.get'])
@@ -236,7 +239,8 @@ export async function handleSiteData(
   if (request.method !== 'POST') return failure(405, 'method_not_allowed', 'POST only')
   const url = new URL(request.url)
   const op = decodeURIComponent(url.pathname.slice(url.pathname.lastIndexOf('/') + 1))
-  if (!OPS[op] && !RAW_OPS.has(op)) return failure(404, 'unknown_operation', `No operation ${op}`)
+  const handler = OPS.get(op)
+  if (!handler && !RAW_OPS.has(op)) return failure(404, 'unknown_operation', `No operation ${op}`)
 
   const found = await siteFor(deps, siteId)
   if (found instanceof Response) return found
@@ -274,8 +278,7 @@ export async function handleSiteData(
       const args = await argsOf(request)
       if (!args) throw new ApiError(400, 'bad_request', 'The arguments are a JSON object')
       if (typeof args.collection === 'string') what = args.collection
-      const handler = OPS[op] as Handler
-      res = json({ result: (await handler(ctx, args)) ?? null })
+      res = json({ result: (await (handler as Handler)(ctx, args)) ?? null })
     }
   } catch (err) {
     if (err instanceof ApiError) {

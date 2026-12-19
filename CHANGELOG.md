@@ -13,6 +13,8 @@ Up to 0.6.0, each release was the CLI's alone (tagged `cli-v<version>`).
 
 ## Unreleased
 
+## 0.29.0 (2026-12-19)
+
 - **Admins can end one person's access.** Admin → Users → **End access** signs the person out everywhere (browser sessions, CLI and CI keys, connected apps, site cookies) and keeps them out, even where the email policy, `ADMIN_EMAILS` or an invitation admits them, until **Restore access**. Their sites and data stay. Both are audited (`access.end`, `access.restore`), need the admin's browser session, and Restore lets them sign in afresh while everything issued before the end stays ended. `GET /api/admin/users` gains `denied`.
 - **API keys lapse when unused.** A key unused for `API_KEY_IDLE_DAYS` (default 90) stops working; `fling login` makes a new one. Keys in use never lapse. Upgrade note: keys idle for longer than that stop working when you upgrade.
 - **Sign-in and site cookies resist other sites.** The sign-in flow's cookie is `__Host-fling_oauth` on the app origin (over https), so a site's script can't plant one; signing in while the release deploys may need starting again. A request that carries two `fling_site` or two `fling_pass` cookies counts as carrying none, on every platform, so the visitor signs in again. A site server's response can't set a cookie named `fling_*` or one with a `Domain`: those `Set-Cookie` headers are dropped, the server's own host-only cookies still pass. While an admin impersonates someone, signing in, starting and stopping all leave the admin's own site cookie.

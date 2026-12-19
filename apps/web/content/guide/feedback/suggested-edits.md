@@ -5,7 +5,7 @@ order: 15
 summary: Let reviewers change a page's text, lists and tables in place; you choose what to take in.
 requires: [suggestEdits]
 sources: [apps/api/src/suggestion-service.ts, apps/api/src/suggestions.ts, apps/api/src/pull.ts, apps/api/src/policy.ts, packages/shared/src/suggest*.ts, packages/doc/src/html/**, apps/web/src/pages/Review.tsx, apps/web/src/components/review/**, apps/web/src/components/site/SiteSuggest.tsx, apps/web/src/components/site/VersionCredit.tsx, apps/web/src/lib/suggest*.ts, apps/web/src/review-shell-main.ts, apps/cli/src/commands/suggestions*, apps/cli/src/commands/pull.ts, packages/shared/src/mcp-tools.ts, packages/shared/src/mcp/**]
-verified: 3a78aac
+verified: a9fee33
 ---
 
 On an HTML site, the people you choose can change a page's text, lists and tables right on the

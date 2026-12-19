@@ -858,6 +858,17 @@ Durable Object per site on Cloudflare, API Gateway WebSockets with live connecti
 its **Watch**ers, who are no peers: the hub's `ping(siteId, rooms, change)` reaches them. Every hub
 passes `liveHubConformance`.
 
+**Suggesting with others** — Suggest mode in a live room. A live ticket says whether its peer may
+suggest edits (`suggest`, from `site.suggest`), and the room passes on only such a peer's
+`editing` (the block of a file they are in, or none) and `caret` (their caret or selection in it,
+as character offsets into the block's text), stamped with the sender and each peer's carets
+throttled (`relay`, `CaretThrottle`); the room keeps nothing, so a client says it again to each
+newcomer. The review shell draws the others in a page's blocks, their outline, name, caret and
+tinted selection in their colour (`@fling/doc/html/editor`'s `presence.ts`), and the room's
+`suggestions` ping lands their suggestions near-live. A block someone else is in is an **advisory
+lock**: entering it asks first (Cancel, or Suggest anyway); nothing arbitrates, the latest
+suggestion wins and the earlier one shows its author as replaced.
+
 **Live fan-out** — how the processes of one instance share their live rooms (`LiveFanout`,
 `apps/api/src/live-memory.ts`): each `MemoryLiveHub` tells the fan-out every room event (a join, a
 message, a leave, a publish) and hears the others', keeping the peers of other processes as

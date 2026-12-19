@@ -146,3 +146,29 @@ export const VersionSuggestionCountsSchema = z.object({
   by: z.array(z.string()),
 })
 export type VersionSuggestionCounts = z.infer<typeof VersionSuggestionCountsSchema>
+
+/**
+ * The file a page of the version comes from, as the sites router serves it (`routeSiteRequest`):
+ * a folder's page is its `index.html`, a path with an extension is that file. Null for a path the
+ * router would redirect (no extension, no trailing slash) or that isn't an HTML file. `path` is
+ * the review page's page path (`normalizeCommentPath`), never URL-encoded twice.
+ */
+export function fileForPath(path: string): string | null {
+  let p = path.split(/[?#]/, 1)[0] ?? ''
+  try {
+    p = decodeURIComponent(p)
+  } catch (_e) {
+    return null
+  }
+  if (!p.startsWith('/')) return null
+  if (p.endsWith('/')) p += 'index.html'
+  else if (!p.slice(p.lastIndexOf('/') + 1).includes('.')) return null
+  const file = p.slice(1)
+  return /\.html?$/i.test(file) ? file : null
+}
+
+/** The page path a version's file is served at: `notes/index.html` is `/notes/`. */
+export function pathForFile(file: string): string {
+  const p = `/${file}`
+  return /(^|\/)index\.html$/i.test(p) ? p.replace(/index\.html$/i, '') : p
+}

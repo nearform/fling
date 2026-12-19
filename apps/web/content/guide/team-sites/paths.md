@@ -5,7 +5,7 @@ order: 10
 summary: Publish a folder per ticket into one team site, each with its own versions and owners.
 requires: [paths]
 sources: [apps/api/src/paths.ts, apps/api/src/publication.ts, packages/shared/src/publish-path.ts, packages/shared/src/limits.ts, apps/cli/src/commands/paths.ts, apps/web/src/pages/Path.tsx, apps/web/src/components/site/Path*.tsx, apps/web/src/components/site/SitePaths.tsx, packages/shared/src/mcp-tools.ts, packages/shared/src/mcp/**, apps/web/src/lib/site-tabs.ts, packages/shared/src/deletion.ts, apps/api/src/target.ts, apps/api/src/deletion.ts]
-verified: e205059
+verified: 04c5651
 ---
 
 A team site holds many pieces of work in one place: a plan per ticket, a report per week. Each
@@ -72,6 +72,11 @@ Click a Path's folder to open its own page. There you can:
   owners and publishers, and archive or delete it. Rolling back an archived Path keeps it archived:
   only its owners take it out of the archive.
 - The site's publishers can make new Paths, but can't publish to a Path someone else owns.
+<!-- requires: suggestEdits -->
+- Who can [suggest edits](/guide/feedback/suggested-edits) is the site's: a Path has no setting
+  of its own. The suggestions on a Path's pages go to the Path's owners and publishers to take in, and the
+  site's owners.
+<!-- /requires -->
 
 ## When it goes wrong
 

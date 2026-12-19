@@ -5,7 +5,7 @@ order: 10
 summary: Reviewers comment on a site's pages beside the site itself; you act on them and resolve them.
 requires: [comments]
 sources: [apps/api/src/comments.ts, packages/shared/src/comments.ts, apps/api/src/policy.ts, apps/web/src/pages/Review.tsx, apps/web/src/components/review/**, apps/web/src/lib/review*.ts, apps/web/src/components/SiteButtons.tsx, apps/cli/src/commands/comments.ts, packages/shared/src/mcp-tools.ts, packages/shared/src/mcp/**]
-verified: 38336c8
+verified: 04c5651
 ---
 
 Every site has a review page, `{{instance:origin}}/review/<name>`, that shows the site with its
@@ -14,6 +14,10 @@ like. You, or your assistant, read them, fix the site, and resolve the threads.
 
 When you publish, the result gives the review link first: it is the link to send when you want
 feedback. Reviewers sign in to use it.
+<!-- requires: suggestEdits -->
+Where a site's owners let them, reviewers can also [suggest edits](/guide/feedback/suggested-edits)
+to its pages in place, on the same review page.
+<!-- /requires -->
 
 ## Who can comment
 
@@ -45,7 +49,7 @@ up to {{fact:mentions-max}} people.
 Mentions show as chips with the person's name (their address is the tooltip), and the ones of you
 stand out. A mention of someone who can't open the site stays plain text, so you can tell it
 reached nobody. The comment itself holds the address, so `fling comment`, your assistant and the
-emails show `@` and the address. **Filter** can show only the threads that
+emails show `@` and the address. The filter icon can show only the threads that
 mention you.
 
 ## Reacting
@@ -92,12 +96,24 @@ shows each comment's reactions under it. The names are `+1`, `heart`, `tada`, `e
 
 ## In the web app
 
-Press **Review** on a site's card or its page. The review page shows the site in a frame, with
-**Comments** beside it. Use the **Comments** button in the header to show or hide them; on a narrow
-screen they slide up over the site, and you drag the bar at their top to make them taller or
-shorter. Beside the site, drag their edge to make them wider; your browser remembers the width.
+Press **Review** on a site's card or its page. The review page shows the site in a frame, with the
+review panel beside it. The **Review** button in the header, with its count of open comments<!-- requires: suggestEdits --> and suggestions
+waiting<!-- /requires -->, shows
+or hides the panel; on a narrow screen it slides up over the site, and you drag the bar at its top
+to make it taller or shorter. Beside the site, drag its edge to make it wider; your browser
+remembers the width. The panel's tabs are **Comments**<!-- requires: suggestEdits -->,
+**Suggestions** (for people who can suggest edits, and for the site's owners and publishers while
+there are suggestions)<!-- /requires -->
+and, where the site has forms for its pages, [the form's own tab](/guide/feedback/forms).
 
-- Press **Comment** (or the C key), then click a spot, drag a box, or select some text in the page.
+<!-- requires: suggestEdits -->
+Where the instance has [suggested edits](/guide/feedback/suggested-edits), the header has a
+**Comment | Suggest** switch. Comment is for pins and threads; Suggest, where the site's owners let
+you, changes the page's text in place. **Show suggestions** lays the suggestions over the page in
+either mode.
+<!-- /requires -->
+
+- Press **Add comment** (or the C key), then click a spot, drag a box, or select some text in the page.
   Each pinned comment gets a numbered pin. Without comment mode, hold Alt (⌥) and click or drag, or
   just select text. Selected text goes into the new comment, ready to type; Ctrl+C (⌘C) still
   copies it, and Esc unselects it and cancels the comment while you haven't typed anything.
@@ -113,10 +129,11 @@ shorter. Beside the site, drag their edge to make them wider; your browser remem
 - For a comment about the whole page, type in **Add a comment…** and choose **Note**. Post it with
   the round send button beside it, or Enter; Shift+Enter starts a new line, and ✕ or Esc cancels.
   Page notes are listed at the top of their page, with a page icon instead of a number.
-- **This page** and **All pages** choose which comments you see; **All pages** groups them under
-  each page's address. **Filter** shows open, resolved or all threads, only yours (threads you
-  started or replied in) or only those that mention you, and sorts them by where they are on the page, newest first, or unread
-  first. The eye button in the header hides the pins.
+- The filter icon at the end of the panel's tabs chooses which comments you see: **This page** or
+  **All pages** (grouped under each page's address); open, resolved or all threads; only yours
+  (threads you started or replied in) or only those that mention you. It also sorts them by where
+  they are on the page, newest first, or unread first. The icon takes the accent colour while it
+  shows other than this page's open threads. The eye button in the header hides the pins.
 - Each thread starts with its pin's number, then who wrote it and how long ago (point at the time
   for the date). Click a thread to open it: its replies and a
   **Reply…** box appear. The check at its top right resolves it, or reopens it once resolved. The
@@ -131,11 +148,11 @@ shorter. Beside the site, drag their edge to make them wider; your browser remem
 - Pointing at a thread raises its pin in the page, and pointing at a pin marks its thread. When
   pins are scrolled out of view, a count at the top or bottom of the page takes you to the nearest.
 - A dot marks what others wrote since you last had the review page open in this browser.
-- **Hand to your agent** copies a prompt for your AI assistant. Paste it where Fling is connected:
+- **Hand to your agent**, the sparkles button beside the filter, copies a prompt for your AI assistant. Paste it where Fling is connected:
   the assistant reads the open comments, fixes the site, replies to each thread and resolves it.
 - Press **?** (or the help button in the header) for every keyboard shortcut: J and K move between
   threads, R replies, E resolves, C starts a comment, Shift+C shows or hides the pins and Esc
-  leaves comment mode. They work whenever you aren't typing. In a comment or a reply, Enter posts
+  leaves comment mode<!-- requires: suggestEdits -->; S switches to Suggest<!-- /requires -->. They work whenever you aren't typing. In a comment or a reply, Enter posts
   it and Shift+Enter starts a new line.
 
 <!-- requires: live -->

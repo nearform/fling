@@ -5,7 +5,7 @@ order: 50
 summary: Start from what is live, change some files, and publish only what changed.
 requires: [pull]
 sources: [apps/cli/src/commands/pull.ts, apps/cli/src/pull.ts, apps/cli/src/commands/deploy.ts, apps/api/src/pull.ts, apps/api/src/publication.ts, apps/api/src/mcp/read-files.ts, apps/web/src/components/site/SiteOverview.tsx]
-verified: e205059
+verified: 04c5651
 ---
 
 To fix a typo, update a page or act on review comments, start from the files that are live, not
@@ -49,6 +49,14 @@ fling deploy ./pay-412
 
 Owners and publishers can pull an earlier version with `--version-id <id>` (ids from `fling
 versions my-app`).
+
+<!-- requires: suggestEdits -->
+When an owner or publisher pulls the version being served, the site's open
+[suggested edits](/guide/feedback/suggested-edits) come spliced into its HTML files, and the pull
+lists each one. Check them against your source; deploying the folder takes them in and credits
+them to the new version. To reject one, undo its change in the folder and run `fling suggestions
+my-app --reject <id>`. `--no-suggestions` pulls the files as they were published.
+<!-- /requires -->
 
 <!-- requires: servers -->
 For its owners and publishers, a site with a [server](/guide/servers/what-is-a-site-server) comes

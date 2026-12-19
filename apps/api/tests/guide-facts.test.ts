@@ -1,5 +1,6 @@
 // The Guide's facts the API owns are pinned in @fling/shared (it cannot import the API): they
 // match the constants that decide them.
+import { MAX_AFTER_BYTES } from '@fling/doc/html'
 import { PINNED_GUIDE_FACTS } from '@fling/shared'
 import { describe, expect, it } from 'vitest'
 import { AUDIT_TTL_DAYS } from '../src/audit.ts'
@@ -9,6 +10,7 @@ import { loadBaseConfig } from '../src/config.ts'
 import { SUPPRESSION_MS } from '../src/notifications/drain.ts'
 import { MAX_COUNTED_BYTES, MAX_COUNTED_PAGES } from '../src/rendering.ts'
 import { DOCUMENT_MAX_BYTES } from '../src/servers/site-data/store.ts'
+import { SUGGESTIONS_PER_TARGET_MAX } from '../src/suggestion-service.ts'
 
 const DAY = 24 * 60 * 60
 
@@ -24,6 +26,10 @@ describe('the Guide facts pinned from the API', () => {
       `${MAX_COUNTED_BYTES / 1024 / 1024} MB`
     )
     expect(PINNED_GUIDE_FACTS['site-document-max']).toBe(`${DOCUMENT_MAX_BYTES / 1024} KB`)
+    expect(PINNED_GUIDE_FACTS['suggestion-max']).toBe(`${MAX_AFTER_BYTES / 1024} KB`)
+    expect(PINNED_GUIDE_FACTS['suggestions-max']).toBe(
+      SUGGESTIONS_PER_TARGET_MAX.toLocaleString('en-GB')
+    )
   })
 
   it('match the default an instance gets when it configures nothing', () => {

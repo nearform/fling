@@ -2,7 +2,7 @@
  * The instance's admins (ADMIN_EMAILS): the users list, every site's listing (the site
  * directory; policy still decides what an admin may open), the audit log, the mail page
  * (notifications/mail-admin.ts), the settings (configuration, secrets by name only), the
- * invitations (invitations.ts) and impersonation. Policy (`canInstance`, `impersonationRefusal` in
+ * invitations (invitations.ts), ending one person's access, and impersonation. Policy (`canInstance`, `impersonationRefusal` in
  * policy.ts) decides; this does it and keeps the record.
  * To anyone who isn't an admin, none of it exists (404).
  *
@@ -13,6 +13,7 @@
  * happens.
  */
 import {
+  type AdminEndAccessResult,
   type AdminInvitation,
   type AdminInviteResult,
   type AdminSettings,
@@ -38,6 +39,7 @@ import {
   impersonationRefusal,
   type Principal,
 } from './policy.ts'
+import { revokeSiteCookies } from './revocations.ts'
 import { roleSites } from './sites.ts'
 import { directoryOf, type SiteDirectoryRecord, type User } from './store/types.ts'
 import type { Deps } from './types.ts'
@@ -78,6 +80,7 @@ const SESSION_ONLY: Partial<Record<InstanceAction, string>> = {
   'admin.impersonate': 'Impersonation',
   'admin.mail.test': 'Sending a test email',
   'admin.invitations.manage': 'Inviting and revoking',
+  'admin.access.end': "Ending or restoring someone's access",
   'admin.deleted.restore': 'Restoring a deleted site',
   'admin.deleted.purge': 'Deleting a deleted site for good',
   'admin.archive.write': 'Turning the archive policy live or back to dry run',
@@ -112,6 +115,7 @@ export async function listUsers(
     admin: isAdminEmail(deps.config, u.email),
     // Read only for users the configuration doesn't admit, and only with invitations on.
     guest: await invitations.isInvitedGuest(deps, u.email),
+    denied: Boolean(u.accessDeniedAt),
   }))
   return { users, cursor: page.cursor ?? null }
 }
@@ -215,6 +219,59 @@ export function revokeInvitation(
 ): Promise<AdminInvitation> {
   ensure(p, 'admin.invitations.manage')
   return invitations.revokeInvitation(deps, p.email, email)
+}
+
+/**
+ * End `email`'s access now: they are denied (standing `none`, auth/standing.ts) until an admin
+ * restores them, whatever the email policy, ADMIN_EMAILS or an invitation says; every session,
+ * API key and app connection they hold, and their site cookies (the revocation list), stop
+ * working, and stay dead after a restore. On the record before anything changes. Their sites,
+ * groups and data stay.
+ */
+export async function endAccess(
+  deps: Deps,
+  p: Principal,
+  email: string
+): Promise<AdminEndAccessResult> {
+  ensure(p, 'admin.access.end')
+  const target = email.trim().toLowerCase()
+  if (target === p.email) {
+    throw new ApiError(400, 'end_access_self', 'You cannot end your own access: sign out instead')
+  }
+  if (!(await deps.store.getUser(target))) throw notFound('No such user')
+  const now = deps.clock.now()
+  await audit(deps, { action: 'access.end', actor: p.email, target })
+  // The deny first: it ends every credential at once, whatever the deletes below reach.
+  await deps.store.endUserAccess(target, now.toISOString())
+  const [keys, grants] = await Promise.all([
+    deps.store.listApiKeys(target),
+    deps.store.listGrants(target),
+  ])
+  await mapLimit(keys, USER_CONCURRENCY, k => deps.store.deleteApiKey(target, k.id))
+  await mapLimit(grants, USER_CONCURRENCY, g => deps.store.deleteGrant(target, g.id))
+  await revokeSiteCookies(deps, target, now)
+  return {
+    email: target,
+    endedAt: now.toISOString(),
+    keys: keys.length,
+    connections: grants.length,
+  }
+}
+
+/**
+ * Lift the deny on `email` (an ended access): they can sign in again as their standing allows.
+ * What was ended stays ended (`accessEndedAt`): they sign in afresh. On the record first.
+ */
+export async function restoreAccess(deps: Deps, p: Principal, email: string): Promise<void> {
+  ensure(p, 'admin.access.end')
+  const target = email.trim().toLowerCase()
+  const user = await deps.store.getUser(target)
+  if (!user) throw notFound('No such user')
+  if (!user.accessDeniedAt) {
+    throw new ApiError(409, 'not_denied', `${target} has not had their access ended`)
+  }
+  await audit(deps, { action: 'access.restore', actor: p.email, target })
+  await deps.store.restoreUserAccess(target)
 }
 
 /** Send a test email to `to`, any address (at most MAIL_TESTS_PER_HOUR an hour per admin). */

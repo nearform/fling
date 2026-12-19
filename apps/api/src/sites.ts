@@ -128,7 +128,14 @@ import {
 } from './policy.ts'
 import { syncRoutes } from './route-sync.ts'
 import { serverDataOn } from './servers/data-route.ts'
-import { limitsOf, publicServerMessage, serverSite, serversOn } from './servers/index.ts'
+import {
+  limitsOf,
+  publicServerMessage,
+  renewOnRoleChange,
+  serverSite,
+  serversOn,
+  tokenHoldersOf,
+} from './servers/index.ts'
 import {
   accessOfSite,
   firstOwner,
@@ -483,7 +490,8 @@ export interface SiteWrite {
  * longer applies) is asked of the newer copy, and `change` is applied to that. So a change is
  * always made to the site as it is now, never written over one it did not see. `change` returns
  * false when it leaves nothing to write. Afterwards `site` is the copy written, or the newest one
- * read. 404 when the site was deleted meanwhile, 409 `site_changed` when it keeps changing.
+ * read. 404 when the site was deleted meanwhile or is being deleted (`deleting`), 409
+ * `site_changed` when it keeps changing.
  */
 export async function writeSite(
   deps: Deps,
@@ -498,8 +506,12 @@ export async function writeSite(
       becomes(site, fresh)
       await opts.recheck?.(site)
     }
+    // A site being deleted takes no more saves: nothing written now would outlive the delete.
+    if (site.deleting) throw notFound(`No site named "${site.name}"`)
     const oldShareToken = site.shareToken ?? undefined
+    const holders = tokenHoldersOf(site)
     if ((await change(site)) === false) return false
+    await renewOnRoleChange(deps, site, holders)
     if (opts.touch !== false) site.updatedAt = deps.clock.now().toISOString()
     try {
       await deps.store.putSite(

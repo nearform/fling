@@ -9,6 +9,7 @@ import {
 } from '../src/components/SideNav'
 import {
   ADMIN_USERS_PATH,
+  accessActionOf,
   allSitesOf,
   impersonateBlocked,
   impersonationNotice,
@@ -40,6 +41,7 @@ const user = (over: Partial<AdminUser> = {}): AdminUser => ({
   lastSignInAt: null,
   admin: false,
   guest: false,
+  denied: false,
   ...over,
 })
 
@@ -102,6 +104,14 @@ describe('the users list', () => {
     expect(impersonateBlocked(boss, user({ email: 'other@example.test', admin: true }))).toBe(
       'Admin'
     )
+  })
+
+  it('offers End access on everyone but yourself, other admins too, and Restore once ended', () => {
+    const boss = me({ admin: true })
+    expect(accessActionOf(boss, user())).toBe('end')
+    expect(accessActionOf(boss, user({ email: 'other@example.test', admin: true }))).toBe('end')
+    expect(accessActionOf(boss, user({ denied: true }))).toBe('restore')
+    expect(accessActionOf(boss, user({ email: boss.email, admin: true }))).toBeNull()
   })
 })
 

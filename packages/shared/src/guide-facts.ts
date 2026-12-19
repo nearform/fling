@@ -15,7 +15,7 @@ import {
   RESPONSES_PER_SITE_MAX,
 } from './comments.ts'
 import { CLI_PACKAGE, REPO_SLUG, REPO_URL, WHY_SITE_NAME } from './distribution.ts'
-import { FORMS_MAX } from './forms.ts'
+import { FORM_PATTERN_MAX, FORM_PATTERN_TEXT_MAX, FORMS_MAX } from './forms.ts'
 import { GROUP_MEMBERS_MAX } from './groups.ts'
 import {
   MAX_DEPLOY_BYTES,
@@ -56,6 +56,8 @@ export const PINNED_GUIDE_FACTS = {
   'audit-days': '180 days',
   /** how long an admin's impersonation lasts (`IMPERSONATION_TTL_SECONDS`) */
   'impersonation-ttl': 'an hour',
+  /** how long an API key may go unused, unless the instance says otherwise (`API_KEY_IDLE_DAYS`) */
+  'api-key-idle': '90 days',
   /** how long an invitation's sign-in link works (`INVITATION_LINK_TTL_SECONDS`) */
   'invite-link-ttl': '7 days',
   /** new outside addresses one person may invite a day, unless the instance says otherwise (`INVITES_PER_DAY`) */
@@ -84,6 +86,10 @@ export const PINNED_GUIDE_FACTS = {
   'suggestion-max': '64 KB',
   /** the suggestions a site or Path keeps waiting at once (`SUGGESTIONS_PER_TARGET_MAX`) */
   'suggestions-max': '500',
+  /** the suggestions one person keeps waiting on a site or Path (`SUGGESTIONS_PER_AUTHOR_MAX`) */
+  'suggestions-per-person-max': '100',
+  /** what a site's or Path's suggestions weigh together (`SUGGESTIONS_BYTES_PER_TARGET_MAX`) */
+  'suggestions-size-max': '4 MB',
 } as const
 
 export const GUIDE_FACTS: Readonly<Record<string, string>> = {
@@ -117,6 +123,8 @@ export const GUIDE_FACTS: Readonly<Record<string, string>> = {
   reactions: REACTIONS.join(' '),
   'reactions-max': count(REACTIONS_PER_COMMENT_MAX),
   'forms-max': count(FORMS_MAX),
+  'form-pattern-max': count(FORM_PATTERN_MAX),
+  'form-pattern-text-max': count(FORM_PATTERN_TEXT_MAX),
   'responses-max': count(RESPONSES_PER_SITE_MAX),
   'cli-package': CLI_PACKAGE,
   'repo-slug': REPO_SLUG,

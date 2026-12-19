@@ -198,7 +198,8 @@ moves it on 31 days for this process (a Worker isolate under `wrangler dev`) unt
 `GET /dev/clock` says where it is. The outbox moves with it: what was waiting is sent first, and
 mail sent after the jump goes with the next drain. `POST /dev/maintain` runs maintenance at once, as the platforms'
 schedulers do. Sessions are signed against the same clock, so a browser session may need signing in
-again after a big jump; API keys don't expire. Turn the policy on with `ARCHIVE_INACTIVE_DAYS` (and
+again after a big jump, and an API key unused for `API_KEY_IDLE_DAYS` (90 by default) stops
+working, so set it higher for long jumps or run `fling login` again. Turn the policy on with `ARCHIVE_INACTIVE_DAYS` (and
 `DELETE_ARCHIVED_DAYS`, `PURGE_DELETED_DAYS`) and go live on Admin → Archive policy.
 
 **The CLI against local.** Run `pnpm cli login http://fling.lvh.me:47100` (with the UI dev server running), then

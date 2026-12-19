@@ -276,9 +276,12 @@ const INSTANCE_EXPECTED: Record<InstanceAction, string> = {
   'admin.routes.write': 'a',
   'admin.usage.write': 'a',
   'admin.invitations.manage': 'a',
+  // Ending someone's access locks them out: a browser session's admin only.
+  'admin.access.end': 'a',
   'account.site.create': 'atiu',
   'account.group.create': 'atiu',
   'account.groups.read': 'atiu',
+  'admin.groups.reserved': 'at',
   'account.invite': 'atu',
   'account.key.create': 'atu',
   'account.oauth.approve': 'atu',
@@ -706,6 +709,20 @@ describe('canGroup', () => {
       .map(([letter]) => letter)
       .join('')
     expect(got).toBe(GROUP_EXPECTED[action])
+  })
+
+  it('a group SERVERS names is deleted by an admin only, owner or not; the rest is as for any group', () => {
+    const reserved = { owner: OWNER, reserved: true }
+    const admin: Actor = { kind: 'user', email: 'boss@example.test', admin: 'session' }
+    const adminToken: Actor = { kind: 'user', email: 'boss@example.test', admin: 'token' }
+    expect(canGroup(actors.o as Actor, 'group.delete', reserved)).toBe(false)
+    expect(canGroup(actors.m as Actor, 'group.delete', reserved)).toBe(false)
+    expect(canGroup(admin, 'group.delete', reserved)).toBe(true)
+    expect(canGroup(adminToken, 'group.delete', reserved)).toBe(true)
+    expect(canGroup(admin, 'group.delete', group)).toBe(false)
+    expect(canGroup(admin, 'group.manage', reserved)).toBe(false)
+    expect(canGroup(actors.o as Actor, 'group.manage', reserved)).toBe(true)
+    expect(canGroup(actorFor.guest, 'group.delete', reserved)).toBe(false)
   })
 
   it('guests, share-link holders and anonymous visitors get nothing, even a group a guest owns', () => {

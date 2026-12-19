@@ -530,17 +530,24 @@ export function canSeeResponse(
  * Making a group needs a signed-in user who isn't a guest (`account.group.create`; its maker
  * becomes the owner), and listing them `account.groups.read`. A guest may be a member of groups
  * but reads none: an audience naming one is all they see of it. There are no co-managers, and
- * admins get no rights over groups: they act on one only by impersonating its owner.
+ * admins get no rights over groups: they act on one only by impersonating its owner. The one
+ * exception is a reserved group, one whose slug `SERVERS` names (being in it lets people publish
+ * site servers): only an admin, owner or not, deletes it, and only an admin makes one
+ * (`admin.groups.reserved`), so no member can claim the slug for themselves.
  */
 export const GROUP_ACTIONS = ['group.read', 'group.manage', 'group.delete'] as const
 
 export type GroupAction = (typeof GROUP_ACTIONS)[number]
 
 /** What policy needs to know about a group. */
-export type PolicyGroup = Pick<GroupRecord, 'owner'>
+export type PolicyGroup = Pick<GroupRecord, 'owner'> & {
+  /** its slug is one `SERVERS` names (`groups:<slug>`) */
+  reserved?: boolean
+}
 
 export function canGroup(actor: Actor, action: GroupAction, group: PolicyGroup): boolean {
   if (actor.kind !== 'user' || actor.guest) return false
+  if (action === 'group.delete' && group.reserved) return actor.admin !== undefined
   return action === 'group.read' || actor.email === group.owner
 }
 
@@ -596,9 +603,15 @@ export const PRINCIPAL_ROLES: readonly PrincipalRole[] = [
  *   admin.invitations.manage POST /api/admin/invitations (invite an address as a member) and
  *                            DELETE /api/admin/invitations/:email (revoke): browser session only,
  *                            an invitation lets someone in
+ *   admin.access.end         POST /api/admin/users/:email/end-access: deny someone and end their
+ *                            sessions, API keys and app connections, and …/restore-access: lift
+ *                            the deny; browser session only, a leaked key or token must not be
+ *                            able to lock people out or let them back in
  *   account.site.create      claim a new site name (a first deploy: publication.ts)
  *   account.group.create     POST /api/groups, fling_group_create
  *   account.groups.read      GET /api/groups[/:slug], fling_groups, fling_group_show
+ *   admin.groups.reserved    POST /api/groups, fling_group_create, for a slug `SERVERS` names
+ *                            (`groups:<slug>`): an admin, with any credential
  *   account.invite           invite an outside address as a guest by naming it in an audience or
  *                            a group
  *   account.key.create       GET /auth/cli: mint an API key (`fling login`)
@@ -646,6 +659,7 @@ export const INSTANCE_ACTIONS = [
   'admin.impersonate.stop',
   'admin.invitations.read',
   'admin.invitations.manage',
+  'admin.access.end',
   'admin.routes.read',
   'admin.routes.write',
   'admin.usage.read',
@@ -653,6 +667,7 @@ export const INSTANCE_ACTIONS = [
   'account.site.create',
   'account.group.create',
   'account.groups.read',
+  'admin.groups.reserved',
   'account.invite',
   'account.key.create',
   'account.oauth.approve',
@@ -688,6 +703,7 @@ const INSTANCE_RULES: Record<InstanceAction, (role: PrincipalRole) => boolean> =
   'admin.impersonate.stop': role => role === 'impersonating',
   'admin.invitations.read': isAdminRole,
   'admin.invitations.manage': role => role === 'admin',
+  'admin.access.end': role => role === 'admin',
   'admin.routes.read': isAdminRole,
   'admin.usage.read': isAdminRole,
   // Choosing the format rewrites every site's routes: a browser session's admin only.
@@ -697,6 +713,8 @@ const INSTANCE_RULES: Record<InstanceAction, (role: PrincipalRole) => boolean> =
   'account.site.create': notGuest,
   'account.group.create': notGuest,
   'account.groups.read': notGuest,
+  // A group SERVERS names lets its members publish site servers: only an admin makes one.
+  'admin.groups.reserved': isAdminRole,
   'account.invite': ownMember,
   'account.key.create': ownMember,
   'account.oauth.approve': ownMember,

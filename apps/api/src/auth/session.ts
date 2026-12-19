@@ -7,11 +7,12 @@
  *    a guest's says so (`g: 1`).
  *
  * Claims: `sub` is who signed in, `iat`/`exp` the session. An admin impersonating someone has the
- * same session (same `sub` and `exp`: starting and stopping never extend it) plus `imp` (whom
+ * same session (same `sub`, `iat` and `exp`: starting and stopping never extend it) plus `imp` (whom
  * they act as) and `impx` (epoch seconds when that lapses; IMPERSONATION_TTL_SECONDS after it
  * started, never pushed out). Sessions from before impersonation have neither and are unchanged;
  * code from before reads an impersonating session as the admin's own (`sub`), never as the
  * target's. Whether `imp` is honoured is decided per request (resolveSession in middleware.ts).
+ * A session signed in at or before an admin ended its signer's access (`accessEndedAt`) is dead.
  */
 import {
   SITE_COOKIE_NAME,
@@ -33,6 +34,8 @@ export interface SessionClaims {
   email: string
   /** when the session ends (epoch seconds) */
   exp: number
+  /** when it was signed in (epoch seconds; kept by reissuing) */
+  iat: number
   /** an admin acting as another user, until `until` (epoch seconds) */
   impersonating?: { email: string; until: number }
 }
@@ -47,9 +50,9 @@ export async function signSession(
   email: string,
   secret: string,
   now: Date,
-  opts: { exp?: number; impersonating?: { email: string; until: number } } = {}
+  opts: { exp?: number; iat?: number; impersonating?: { email: string; until: number } } = {}
 ): Promise<string> {
-  const iat = Math.floor(now.getTime() / 1000)
+  const iat = opts.iat ?? Math.floor(now.getTime() / 1000)
   const imp = opts.impersonating
   return new SignJWT(imp ? { imp: imp.email, impx: imp.until } : {})
     .setProtectedHeader({ alg: 'HS256' })
@@ -71,11 +74,18 @@ export async function readSession(
       algorithms: ['HS256'],
       currentDate: now,
     })
-    if (typeof payload.sub !== 'string' || typeof payload.exp !== 'number') return null
+    if (
+      typeof payload.sub !== 'string' ||
+      typeof payload.exp !== 'number' ||
+      typeof payload.iat !== 'number'
+    ) {
+      return null
+    }
     const { imp, impx } = payload
     return {
       email: payload.sub,
       exp: payload.exp,
+      iat: payload.iat,
       ...(typeof imp === 'string' && typeof impx === 'number'
         ? { impersonating: { email: imp, until: impx } }
         : {}),
@@ -134,8 +144,10 @@ export async function startSession(c: Context<AppEnv>, user: SiteCookieUser) {
 }
 
 /**
- * The same session (who signed in, and when it ends), now impersonating someone or, without
- * `impersonating`, no longer. The site cookie stays: it only says "signed in".
+ * The same session (who signed in, when, and when it ends), now impersonating someone or, without
+ * `impersonating`, no longer. The site cookie is set afresh for whoever signed in (an admin is a
+ * member), so starting or stopping leaves the browser holding the admin's own `fling_site`, never
+ * one in the name of the person they acted as.
  */
 export async function reissueSession(
   c: Context<AppEnv>,
@@ -146,9 +158,11 @@ export async function reissueSession(
   const now = clock.now()
   const token = await signSession(session.email, config.secrets.sessionSecret, now, {
     exp: session.exp,
+    iat: session.iat,
     ...(impersonating ? { impersonating } : {}),
   })
   setSessionCookie(c, token, Math.max(0, session.exp - Math.floor(now.getTime() / 1000)))
+  setSiteCookie(c, { email: session.email })
 }
 
 export function endSession(c: Context<AppEnv>) {

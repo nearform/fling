@@ -643,6 +643,7 @@ const summaryOf = (user: User): UserSummary => ({
   userSlug: user.userSlug,
   createdAt: user.createdAt,
   lastSignInAt: user.lastSignInAt ?? null,
+  ...(user.accessDeniedAt ? { accessDeniedAt: user.accessDeniedAt } : {}),
 })
 
 /** Whether `a` (absent: never) falls on the same UTC day as `b`. */
@@ -770,6 +771,39 @@ export class Records implements Store {
       }
     }
     throw new Error('Could not allocate a unique user slug')
+  }
+
+  async endUserAccess(email: string, at: string) {
+    const { pk, sk } = key.user(email)
+    if (
+      !(await unless(
+        this.table.update(pk, sk, { set: { accessEndedAt: at, accessDeniedAt: at } }, ifExists)
+      ))
+    ) {
+      return false
+    }
+    await this.markUserIndexDenied(email, at)
+    return true
+  }
+
+  async restoreUserAccess(email: string) {
+    const { pk, sk } = key.user(email)
+    if (
+      !(await unless(this.table.update(pk, sk, { set: { accessDeniedAt: undefined } }, ifExists)))
+    ) {
+      return false
+    }
+    await this.markUserIndexDenied(email, undefined)
+    return true
+  }
+
+  /**
+   * The users index's copy of the deny, for the admins' list only: the user record decides, so
+   * this is written after it, and an index item that is missing is left so.
+   */
+  private async markUserIndexDenied(email: string, at: string | undefined) {
+    const { pk, sk } = key.userIndex(email)
+    await unless(this.table.update(pk, sk, { set: { accessDeniedAt: at } }, ifExists))
   }
 
   async listUsers(opts: { prefix?: string; limit: number; cursor?: string }) {
@@ -1747,7 +1781,7 @@ export class Records implements Store {
     await this.table.put(encode('uploadfile', key.uploadFile(file.uploadId, file.path), file))
   }
 
-  async appendUploadPart(file: Omit<UploadFileRecord, 'parts'>) {
+  async appendUploadPart(file: Omit<UploadFileRecord, 'parts' | 'bytes'>, bytes = 0) {
     const k = key.uploadFile(file.uploadId, file.path)
     for (;;) {
       // Common case: the file exists with this encoding; count the part atomically.
@@ -1755,7 +1789,7 @@ export class Records implements Store {
         const item = await this.table.update(
           k.pk,
           k.sk,
-          { add: { parts: 1 }, set: { ...file, type: 'uploadfile' } },
+          { add: { parts: 1, bytes }, set: { ...file, type: 'uploadfile' } },
           fieldEquals('encoding', file.encoding)
         )
         return Number(item.parts)
@@ -1766,7 +1800,7 @@ export class Records implements Store {
       if (existing && existing.encoding !== file.encoding) return null
       if (existing) continue // created meanwhile by a concurrent append
       // Absent: create it at one part. Losing that race to another append means it exists now.
-      const created = { ...file, parts: 1 } satisfies UploadFileRecord
+      const created = { ...file, parts: 1, bytes } satisfies UploadFileRecord
       if (await unless(this.table.put(encode('uploadfile', k, created), ifAbsent))) return 1
     }
   }

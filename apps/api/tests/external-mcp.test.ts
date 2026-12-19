@@ -18,7 +18,7 @@ const fakeFetch = (async (input: string | URL | Request) => {
 }) as typeof fetch
 
 const token = (claims: Record<string, unknown> = {}, opts: { aud?: string; iss?: string } = {}) =>
-  new SignJWT({ email: 'alice@example.test', ...claims })
+  new SignJWT({ email: 'alice@example.test', email_verified: true, ...claims })
     .setProtectedHeader({ alg: 'ES256', typ: 'at+jwt', kid: 'k1' })
     .setIssuer(opts.iss ?? AS)
     .setAudience(opts.aud ?? `${APP_ORIGIN}/mcp`)
@@ -60,6 +60,25 @@ describe('/mcp with an outside authorization server', () => {
     const res = await rpc(env, await token({ email: 'mallory@outside.test' }), 'tools/list')
     expect(res.status).toBe(401)
     expect(await env.store.getUser('mallory@outside.test')).toBeNull()
+  })
+
+  it('refuses an email the outside server does not say is verified, as OIDC sign-in does', async () => {
+    for (const t of [
+      await token({ email_verified: false }),
+      await token({ email_verified: undefined }),
+      await token({ email_verified: 'true' }),
+    ]) {
+      expect((await rpc(env, t, 'tools/list')).status).toBe(401)
+    }
+    expect(await env.store.getUser('alice@example.test')).toBeNull()
+  })
+
+  it('takes a missing email_verified as verified only with OIDC_ASSUME_EMAIL_VERIFIED', async () => {
+    env.config.oidc = { ...env.config.oidc, assumeEmailVerified: true }
+    expect((await rpc(env, await token({ email_verified: undefined }), 'tools/list')).status).toBe(
+      200
+    )
+    expect((await rpc(env, await token({ email_verified: false }), 'tools/list')).status).toBe(401)
   })
 
   it('accepts nothing from outside when no outside server is set', async () => {

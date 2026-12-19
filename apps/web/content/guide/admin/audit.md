@@ -5,7 +5,7 @@ order: 25
 summary: See what admins did, and the archive policy: impersonations, invitations, changes to other people's sites.
 audience: admin
 sources: [apps/web/src/pages/AdminAudit.tsx, apps/web/src/lib/archive-policy.ts, apps/api/src/audit.ts, apps/api/src/admin.ts, apps/api/src/archive-policy.ts]
-verified: 04c5651
+verified: 3a78aac
 ---
 
 {{instance:name}} records what admins do beyond their own sites, and what its archive policy does,
@@ -17,6 +17,8 @@ Open **Admin → Audit**. The newest entries come first:
 
 - every impersonation's start and stop;
 - every invitation made or revoked, and how it came about;
+- every person whose access an admin ended or restored
+  ([Users](/guide/admin/users-and-invitations#end-someones-access));
 - what admins changed on other people's sites, and what they opened of restricted ones;<!-- requires: servers -->
 - each site server published, and each viewer id an admin looked up;<!-- /requires --><!-- requires: siteData -->
 - each time an admin read or changed a site's [data and files](/guide/servers/data);<!-- /requires --><!-- requires: viewCounts -->

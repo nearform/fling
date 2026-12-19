@@ -14,7 +14,7 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { type Context, Hono } from 'hono'
 import { API_KEY_PREFIX, validateApiKey } from '../auth/api-keys.ts'
 import { principalOf } from '../auth/middleware.ts'
-import { asRequestUser, withStanding } from '../auth/standing.ts'
+import { accessEndedSince, asRequestUser, withStanding } from '../auth/standing.ts'
 import { createRemoteMcpServer } from '../mcp/server.ts'
 import { verifyExternalToken } from '../oauth/external.ts'
 import { resourceMetadataUrl, SCOPE, verifyAccessToken } from '../oauth/tokens.ts'
@@ -54,7 +54,7 @@ async function authenticate(c: Context<AppEnv>): Promise<User | Response> {
     challenge(c, { code: 'invalid_token', description: 'The access token is invalid or expired' })
 
   if (token.startsWith(API_KEY_PREFIX)) {
-    const result = await validateApiKey(store, token, clock.now())
+    const result = await validateApiKey({ store, config }, token, clock.now())
     const user = result ? await withStanding({ config, store }, result.user) : null
     if (!user) return invalid()
     c.set('via', 'api_key')
@@ -64,10 +64,8 @@ async function authenticate(c: Context<AppEnv>): Promise<User | Response> {
   if (!claims) {
     const external = await verifyExternalToken(c.get('deps'), token, clock.now())
     if (!external) return invalid()
-    // The outside server vouches for who it is; standing still decides whether they may use
-    // Fling, and someone who never signed in here becomes a user, as a sign-in would make them.
-    const known = await withStanding({ config, store }, { email: external.email })
-    if (!known) return invalid()
+    // The outside server vouches for who it is and standing admitted them (oauth/external.ts);
+    // someone who never signed in here becomes a user, as a sign-in would make them.
     const stored =
       (await store.getUser(external.email)) ??
       (await store.upsertUser(
@@ -79,6 +77,9 @@ async function authenticate(c: Context<AppEnv>): Promise<User | Response> {
         },
         clock.now().toISOString()
       ))
+    if (external.issuedAt !== undefined && accessEndedSince(stored, external.issuedAt)) {
+      return invalid()
+    }
     const user = await withStanding({ config, store }, stored)
     if (!user) return invalid()
     c.set('via', 'oauth')
@@ -90,7 +91,8 @@ async function authenticate(c: Context<AppEnv>): Promise<User | Response> {
     return challenge(c, { code: 'invalid_token', description: 'This connection was revoked' })
   }
   const stored = await store.getUser(claims.email)
-  const user = stored ? await withStanding({ config, store }, stored) : null
+  const live = stored && !accessEndedSince(stored, Date.parse(grant.createdAt)) ? stored : null
+  const user = live ? await withStanding({ config, store }, live) : null
   if (!user) return invalid()
   const now = clock.now()
   if (!grant.lastUsedAt || now.getTime() - Date.parse(grant.lastUsedAt) > TOUCH_INTERVAL_MS) {

@@ -1,8 +1,8 @@
 /**
  * Admin → Audit (`/admin/audit`; admins only, the API answers 404 to anyone else): the
- * latest entries of the audit log (audit.ts), newest first: impersonations, invitations, admins'
- * changes to other people's sites and what they opened of restricted ones, the route table
- * format chosen, every site or Path deleted and restored, and what the archive policy did and
+ * latest entries of the audit log (audit.ts), newest first: impersonations, invitations, ended
+ * access, admins' changes to other people's sites and what they opened of restricted ones, the
+ * route table format chosen, every site or Path deleted and restored, and what the archive policy did and
  * who turned it live or back to dry run.
  */
 import type { AuditEntry } from '@fling/shared'
@@ -22,6 +22,8 @@ const ACTION_LABEL: Record<AuditEntry['action'], string> = {
   'impersonation.stop': 'stopped impersonating',
   'invitation.create': 'invited',
   'invitation.revoke': 'revoked the invitation of',
+  'access.end': 'ended the access of',
+  'access.restore': 'restored the access of',
   'site.change': 'changed',
   'site.open': 'opened',
   'site.server_published': 'published a site server on',

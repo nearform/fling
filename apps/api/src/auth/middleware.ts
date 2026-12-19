@@ -20,7 +20,7 @@ import type { User } from '../store/types.ts'
 import type { AppEnv } from '../types.ts'
 import { validateApiKey } from './api-keys.ts'
 import { readSession, readSessionToken, type SessionClaims } from './session.ts'
-import { asRequestUser, withStanding } from './standing.ts'
+import { accessEndedSince, asRequestUser, withStanding } from './standing.ts'
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 
@@ -43,6 +43,8 @@ export async function resolveSession(c: Context<AppEnv>): Promise<ResolvedSessio
   const now = clock.now()
   const claims = await readSession(readSessionToken(c), config.secrets.sessionSecret, now)
   if (!claims) return null
+  // A session signed in at or before an admin ended the signer's access is dead.
+  const ended = (u: User | null) => u !== null && accessEndedSince(u, claims.iat * 1000)
   const imp = claims.impersonating
   if (
     imp &&
@@ -55,9 +57,11 @@ export async function resolveSession(c: Context<AppEnv>): Promise<ResolvedSessio
       store.getUser(imp.email),
     ])
     const standing = target ? await withStanding({ config, store }, target) : null
+    if (ended(admin)) return null
     if (admin && standing) return { user: standing, impersonator: claims.email, claims }
   }
   const stored = await store.getUser(claims.email)
+  if (ended(stored)) return null
   const user = stored ? await withStanding({ config, store }, stored) : null
   return user ? { user, claims } : null
 }
@@ -67,7 +71,9 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
   const header = c.req.header('authorization')
   if (header) {
     const match = /^Bearer\s+(\S+)$/i.exec(header)
-    const result = match?.[1] ? await validateApiKey(store, match[1], clock.now()) : null
+    const result = match?.[1]
+      ? await validateApiKey({ store, config }, match[1], clock.now())
+      : null
     const user = result ? await withStanding({ config, store }, result.user) : null
     if (!user) throw unauthorized('Invalid API key')
     c.set('user', asRequestUser(config, user, 'token'))

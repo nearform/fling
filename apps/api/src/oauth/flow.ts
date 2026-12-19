@@ -3,7 +3,7 @@
  * authorize → consent (SPA, /authorize?request=<id>) → code → token, refresh with rotation and
  * reuse detection, revocation. Grants are the user's "connections" (Connections page).
  */
-import { standingOf } from '../auth/standing.ts'
+import { accessEndedSince, standingOf } from '../auth/standing.ts'
 import { newId } from '../lib/ids.ts'
 import type { GrantRecord, OAuthRequestRecord, RefreshTokenRecord, User } from '../store/types.ts'
 import type { Deps } from '../types.ts'
@@ -289,6 +289,10 @@ export async function exchangeCode(
   }
   const user = await deps.store.getUser(code.email)
   if (!user) throw new OAuthError('invalid_grant', 'Unknown user')
+  // A code approved at or before an admin ended the user's access makes no connection.
+  if (accessEndedSince(user, Date.parse(code.expiresAt) - AUTH_CODE_TTL_SECONDS * 1000)) {
+    throw new OAuthError('invalid_grant', 'This account may no longer sign in')
+  }
   if ((await standingOf(deps, code.email)) === 'none') {
     throw new OAuthError('invalid_grant', 'This account may no longer sign in')
   }
@@ -341,8 +345,14 @@ export async function refresh(
   if (p.client_id !== undefined && p.client_id !== grant.clientId) {
     throw new OAuthError('invalid_grant', 'The refresh token was issued to another client')
   }
-  // A user without standing (a domain removed, an invitation revoked) gets no new tokens.
-  if ((await standingOf(deps, grant.email)) === 'none') {
+  // A user without standing (a domain removed, an invitation revoked), or whose access an admin
+  // ended after this connection was made, gets no new tokens.
+  const user = await deps.store.getUser(grant.email)
+  if (
+    !user ||
+    accessEndedSince(user, Date.parse(grant.createdAt)) ||
+    (await standingOf(deps, grant.email)) === 'none'
+  ) {
     throw new OAuthError('invalid_grant', 'This account may no longer sign in')
   }
   if (p.resource !== undefined && !isOurResource(deps, p.resource)) {

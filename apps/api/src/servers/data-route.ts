@@ -5,9 +5,12 @@
  * (`Deps.serverData`):
  *
  * - over HTTP, `POST SITE_DATA_PATH/<op>` on the app host (`siteDataRoute`), with
- *   `Authorization: Bearer <FLING_DATA_TOKEN>`: the site's id and an HMAC of it under SITE_DATA_KEY
- *   (`siteDataToken`), given to the server as its environment with `FLING_DATA_URL` (AWS with egress
- *   open, the Node runtimes);
+ *   `Authorization: Bearer <FLING_DATA_TOKEN>`: the site's id and an HMAC of it and the site's
+ *   token generation under SITE_DATA_KEY (`siteDataToken`), given to the server as its environment
+ *   with `FLING_DATA_URL` (AWS with egress open, the Node runtimes). The generation moves on each
+ *   time a server version goes live and each time the site's owners or publishers change (a
+ *   group's member leaving included), and the live server is given the new token, so whoever read
+ *   a token before then can't use it after;
  * - Cloudflare's `SiteData` entrypoint, handed to the server's isolate as `env.FLING_DATA` with the site
  *   in its props, which the isolate can't forge: no token.
  *
@@ -121,20 +124,46 @@ const json = (body: unknown, status = 200) =>
 const failure = (status: number, code: string, message: string, extra?: object) =>
   json({ error: { code, message, ...extra } }, status)
 
-/** A server's token for its site: `<siteId>.<HMAC of the site id under SITE_DATA_KEY>`. */
-export function siteDataToken(key: string, siteId: string): string {
-  const mac = createHmac('sha256', key).update(`${TOKEN_LABEL}\n${siteId}`).digest('base64url')
-  return `${siteId}.${mac}`
+/** The generation of a site's data token (`SiteServerState.dataGen`): absent is 0. */
+export const dataGenOf = (site: Pick<SiteRecord, 'server'>) => site.server?.dataGen ?? 0
+
+/**
+ * A server's token for its site: `<siteId>.<gen>.<mac>`, the HMAC under SITE_DATA_KEY of the site
+ * id and the generation `gen` (`dataGenOf`), so a token stops working once the site's generation
+ * moves on. Generation 0 is `<siteId>.<mac>`, the HMAC of the site id alone: the token of a server
+ * that went live before tokens had a generation, until its site's first change.
+ */
+export function siteDataToken(key: string, siteId: string, gen = 0): string {
+  const signed = gen === 0 ? `${TOKEN_LABEL}\n${siteId}` : `${TOKEN_LABEL}\n${siteId}\n${gen}`
+  const mac = createHmac('sha256', key).update(signed).digest('base64url')
+  return gen === 0 ? `${siteId}.${mac}` : `${siteId}.${gen}.${mac}`
 }
 
-/** The site a token was made for, or null when it isn't one of this key's. */
-export function siteOfToken(key: string, token: string): string | null {
-  const dot = token.lastIndexOf('.')
-  if (dot < 1) return null
-  const siteId = token.slice(0, dot)
-  const want = Buffer.from(siteDataToken(key, siteId))
+/**
+ * The site and generation a token was made for, or null when it isn't one of this key's. Whether
+ * the generation is still the site's is `siteFor`'s to check.
+ */
+export function siteOfToken(key: string, token: string): { siteId: string; gen: number } | null {
+  const parts = token.split('.')
+  if (parts.length !== 2 && parts.length !== 3) return null
+  const siteId = parts[0] as string
+  if (!siteId) return null
+  let gen = 0
+  if (parts.length === 3) {
+    if (!/^[1-9]\d{0,8}$/.test(parts[1] as string)) return null
+    gen = Number(parts[1])
+  }
+  const want = Buffer.from(siteDataToken(key, siteId, gen))
   const got = Buffer.from(token)
-  return want.length === got.length && timingSafeEqual(want, got) ? siteId : null
+  return want.length === got.length && timingSafeEqual(want, got) ? { siteId, gen } : null
+}
+
+/**
+ * The site's data token moves to its next generation (see `siteDataToken`): on the site as it is
+ * about to be saved. The live server, if any, needs its environment again (`reconfigureLive`).
+ */
+export function renewDataToken(site: SiteRecord) {
+  if (site.server) site.server = { ...site.server, dataGen: dataGenOf(site) + 1 }
 }
 
 /**
@@ -156,16 +185,24 @@ export function siteRealtimeOn(deps: Deps): boolean {
 }
 
 /**
- * The environment a site's server is given to reach its data over HTTP (`ServerOptions.env`):
- * the route and its token. Empty where the platform hands it a binding, or there is no way in.
+ * Servers here are given a site data token: site data is on, over HTTP. Where it is through a
+ * binding (Cloudflare), there is no token, and its generation changes nothing.
  */
-export function serverDataEnv(deps: Deps, siteId: string): Record<string, string> {
+export function dataTokensOn(deps: Deps): boolean {
+  return serverDataOn(deps) && deps.serverData?.origin !== undefined
+}
+
+/**
+ * The environment a site's server is given to reach its data over HTTP (`ServerOptions.env`):
+ * the route and its token for the generation `gen`. Empty where the platform hands it a binding, or there is no way in.
+ */
+export function serverDataEnv(deps: Deps, siteId: string, gen = 0): Record<string, string> {
   const way = deps.serverData
   const key = deps.config.secrets.siteDataKey
-  if (!serverDataOn(deps) || way?.origin === undefined || !key) return {}
+  if (!dataTokensOn(deps) || way?.origin === undefined || !key) return {}
   return {
     [DATA_URL_ENV]: `${way.origin.replace(/\/+$/, '')}${SITE_DATA_PATH}`,
-    [DATA_TOKEN_ENV]: siteDataToken(key, siteId),
+    [DATA_TOKEN_ENV]: siteDataToken(key, siteId, gen),
   }
 }
 
@@ -193,10 +230,16 @@ function admitted(deps: Deps, site: SiteRecord): boolean {
   return w.calls <= DATA_CALLS_PER_INVOKE * Math.max(1, limitsOf(deps, site).rps)
 }
 
-/** The site, if its server may call: else the refusal. */
-async function siteFor(deps: Deps, siteId: string): Promise<SiteRecord | Response> {
+/**
+ * The site, if its server may call: else the refusal. `gen`, a token's generation, must still be
+ * the site's (401 as for a forged token: the token is no longer one the site's server was given).
+ */
+async function siteFor(deps: Deps, siteId: string, gen?: number): Promise<SiteRecord | Response> {
   const site = await deps.store.getSiteById(siteId)
   if (!site) return failure(404, 'not_found', 'No such site')
+  if (gen !== undefined && gen !== dataGenOf(site)) {
+    return failure(401, 'unauthenticated', 'Not a site data token')
+  }
   if (site.archived) {
     return failure(403, 'site_archived', 'The site is archived: its data is read-only to admins')
   }
@@ -224,13 +267,15 @@ const argsOf = async (request: Request): Promise<Record<string, unknown> | null>
 
 /**
  * A server's call for `siteId`, already known to be that site's (a token checked, or the
- * entrypoint's props): `POST …/<op>`, the last segment of the path.
+ * entrypoint's props): `POST …/<op>`, the last segment of the path. `gen`, over HTTP: the token's
+ * generation, which must still be the site's. The binding way has none: its props are made for
+ * the server's isolate and never leave it.
  */
 export async function handleSiteData(
   deps: Deps,
   siteId: string,
   request: Request,
-  opts: { later?: (work: Promise<unknown>) => unknown } = {}
+  opts: { later?: (work: Promise<unknown>) => unknown; gen?: number } = {}
 ): Promise<Response> {
   const way = deps.serverData
   if (!way || !serverDataOn(deps)) {
@@ -242,7 +287,7 @@ export async function handleSiteData(
   const handler = OPS.get(op)
   if (!handler && !RAW_OPS.has(op)) return failure(404, 'unknown_operation', `No operation ${op}`)
 
-  const found = await siteFor(deps, siteId)
+  const found = await siteFor(deps, siteId, opts.gen)
   if (found instanceof Response) return found
   const site = found
   if (!admitted(deps, site)) {
@@ -356,8 +401,9 @@ async function logCall(
 }
 
 /**
- * The HTTP way in (`POST SITE_DATA_PATH/<op>`): the token names the site, and must be one
- * SITE_DATA_KEY signed. A missing or forged one is 401, the same for every site.
+ * The HTTP way in (`POST SITE_DATA_PATH/<op>`): the token names the site and its generation, and
+ * must be one SITE_DATA_KEY signed for the site's current generation. A missing, forged or
+ * outdated one is 401, the same for every site.
  */
 export async function siteDataRoute(deps: Deps, request: Request): Promise<Response> {
   const key = deps.config.secrets.siteDataKey
@@ -366,7 +412,7 @@ export async function siteDataRoute(deps: Deps, request: Request): Promise<Respo
   }
   const auth = request.headers.get('authorization') ?? ''
   const token = auth.startsWith('Bearer ') ? auth.slice('Bearer '.length).trim() : ''
-  const siteId = token ? siteOfToken(key, token) : null
-  if (!siteId) return failure(401, 'unauthenticated', 'Not a site data token')
-  return handleSiteData(deps, siteId, request)
+  const signed = token ? siteOfToken(key, token) : null
+  if (!signed) return failure(401, 'unauthenticated', 'Not a site data token')
+  return handleSiteData(deps, signed.siteId, request, { gen: signed.gen })
 }

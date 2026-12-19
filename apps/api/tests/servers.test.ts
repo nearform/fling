@@ -141,20 +141,56 @@ describe('who may publish one', () => {
     expect((await deploy(boss.key, 'boss-srv', site())).status).toBe(200)
   })
 
-  it('members of the groups SERVERS names', async () => {
+  it('members of the groups SERVERS names, which only an admin makes or deletes', async () => {
     start({}, { kind: 'groups', slugs: ['builders'] })
     const alice = await createUser(env, ALICE)
     const bob = await createUser(env, BOB)
-    await api(env, alice.key, 'POST', '/api/groups', {
-      name: 'Builders',
-      slug: 'builders',
-      members: [ALICE],
-    })
+    const boss = await createUser(env, BOSS)
+    const builders = { name: 'Builders', slug: 'builders', members: [ALICE] }
+    const claimed = await api(env, alice.key, 'POST', '/api/groups', builders)
+    expect(claimed.status).toBe(403)
+    expect((await json(claimed)).error.code).toBe('group_reserved')
+    expect(await env.store.findGroup('builders')).toBeNull()
+    expect((await json(await deploy(alice.key, 'alice-srv', site()))).error.code).toBe(
+      'servers_not_allowed'
+    )
+    // Other slugs are anyone's, as ever.
+    expect(
+      (await api(env, alice.key, 'POST', '/api/groups', { ...builders, slug: 'b2' })).status
+    ).toBe(201)
+
+    expect((await api(env, boss.key, 'POST', '/api/groups', builders)).status).toBe(201)
     expect((await json(await deploy(bob.key, 'bob-srv', site()))).error.code).toBe(
       'servers_not_allowed'
     )
     const res = await deploy(alice.key, 'alice-srv', site())
     expect(res.status, await res.clone().text()).toBe(200)
+  })
+
+  it('a group SERVERS names that a member made keeps working, and only an admin deletes it', async () => {
+    start({}, { kind: 'groups', slugs: ['builders'] })
+    const alice = await createUser(env, ALICE)
+    const boss = await createUser(env, BOSS)
+    const now = env.deps.clock.now().toISOString()
+    await env.store.createGroup(
+      {
+        id: 'g-builders',
+        slug: 'builders',
+        name: 'Builders',
+        owner: ALICE,
+        size: 1,
+        createdAt: now,
+        updatedAt: now,
+      },
+      [ALICE]
+    )
+    expect((await deploy(alice.key, 'alice-srv', site())).status).toBe(200)
+    const kept = await api(env, alice.key, 'DELETE', '/api/groups/builders')
+    expect(kept.status).toBe(403)
+    expect((await json(kept)).error.code).toBe('group_reserved')
+    expect(await env.store.findGroup('builders')).not.toBeNull()
+    expect((await api(env, boss.key, 'DELETE', '/api/groups/builders')).status).toBeLessThan(300)
+    expect(await env.store.findGroup('builders')).toBeNull()
   })
 })
 

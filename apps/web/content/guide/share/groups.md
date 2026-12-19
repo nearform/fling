@@ -5,7 +5,7 @@ order: 30
 summary: Named lists of people, such as a team, to open sites to or make owners and publishers.
 requires: [groups]
 sources: [packages/shared/src/groups.ts, apps/api/src/groups.ts, apps/api/src/policy.ts, apps/cli/src/commands/groups.ts, apps/web/src/pages/Groups.tsx, apps/web/src/components/GroupEditor.tsx, packages/shared/src/mcp-tools.ts, packages/shared/src/mcp/**]
-verified: 04c5651
+verified: 3a78aac
 ---
 
 A group is a named list of people, such as a team. Name the group once instead of listing
@@ -60,6 +60,10 @@ You can also make a group from a site's **Access** section, with **Save these pe
 - **You can't change a group**: only its owner can. Ask them, or make your own group.
 - **The slug is refused**: a slug is lowercase letters, digits and single hyphens, and must be
   unused on {{instance:name}}.
+<!-- requires: servers -->
+- **`group_reserved`**: {{instance:name}} lets the members of this group publish site servers,
+  so only an admin can make the group or delete it. Ask an admin.
+<!-- /requires -->
 - **Someone you took out can still open a site**: access is checked again within
   {{fact:access-revoke-delay}}.
 

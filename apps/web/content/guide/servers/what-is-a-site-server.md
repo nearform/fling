@@ -5,7 +5,7 @@ order: 10
 summary: A small backend inside a site, run for /api/* at the site's own address.
 requires: [servers]
 sources: [packages/shared/src/site-server.ts, packages/shared/src/server-template.ts, apps/cli/src/server-build.ts, apps/cli/src/server/**, apps/api/src/servers/index.ts, apps/api/src/policy.ts, apps/api/src/instance.ts, packages/shared/src/mcp-tools.ts, packages/shared/src/mcp/handlers.ts]
-verified: 04c5651
+verified: 3a78aac
 ---
 
 A site server is a small backend that ships inside a site. Put a `server.ts` (or `server.js`) next
@@ -36,7 +36,8 @@ somewhere else.<!-- requires: siteData --> On {{instance:name}} that can be the 
 ## Who can publish one
 
 {{instance:name}} decides who may publish a server: nobody, its admins, named groups, or every
-member (never guests). If you aren't allowed, a publish with a server is refused with `servers_not_allowed`,
+member (never guests). Only an admin can make or delete a group it names, so nobody can add
+themselves by making that group first. If you aren't allowed, a publish with a server is refused with `servers_not_allowed`,
 and you can still publish the files without it.
 
 It also decides what servers may reach. Where servers may use the internet, one can call another

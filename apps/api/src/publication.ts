@@ -207,6 +207,7 @@ import {
   noteLive,
   principalOfUser,
   SERVER_PATH_FOLDER,
+  type StartedServer,
   serverSite,
   startServer,
 } from './servers/index.ts'
@@ -1337,7 +1338,7 @@ export async function goLive(deps: Deps, target: Target, opts: GoLive): Promise<
     (as === 'start' || site.currentVersionId !== version.id)
   // Kept files first: the bundle read back may be one of them.
   if (pending && layer) await copyKept(deps, target.storage, version.id, layer)
-  let started: string | null = null
+  let started: StartedServer | null = null
   if (starts) {
     if (pending) {
       const bundle = await read(SERVER_BUNDLE)
@@ -1515,7 +1516,7 @@ async function saveLiveSite(
   deps: Deps,
   target: Target,
   version: VersionRecord,
-  started: string | null,
+  started: StartedServer | null,
   opts: GoLive & { layer: Layer | null; restores: boolean; routes: boolean; counting: boolean }
 ): Promise<Actor> {
   const { site } = target
@@ -1531,7 +1532,7 @@ async function saveLiveSite(
     s.currentVersionId = version.id
     if (opts.restores) unarchive(s, deps.clock.now().toISOString())
     if (opts.settings) applySettings(s, opts.settings(s, a))
-    applyServer(s, version, started ?? s.server?.target ?? null)
+    applyServer(s, version, started)
     return true
   }
   const write = {

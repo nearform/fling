@@ -87,6 +87,13 @@ export const SuggestionListSchema = z.object({
   site: z.object({ name: z.string(), url: z.string() }),
   /** the version being served, which suggestions are checked against */
   versionId: z.string().nullable(),
+  /**
+   * The version each target listed is serving: the site's (no `pathFolder`) and each live Path's.
+   * A suggestion is made on, and published from, its own target's version.
+   */
+  targets: z.array(
+    z.object({ pathFolder: z.string().optional(), versionId: z.string().nullable() })
+  ),
   can: z.object({
     /** may make suggestions */
     suggest: z.boolean(),
@@ -246,4 +253,18 @@ export function describeDeployTakeIn(result: {
   const n = result.took.length
   const skipped = result.skipped.length
   return `Took in ${n} suggestion${n === 1 ? '' : 's'}${skipped ? ` (${skipped} skipped: rejected or dropped since the pull, or the block changed; their changes are in this version all the same)` : ''}`
+}
+
+/**
+ * The target a page's file belongs to: a live Path's when the file's first folder is one, else the
+ * site's (`pathFolder` absent), with the version it is serving. Null when the list names neither.
+ */
+export function targetForFile(
+  list: Pick<SuggestionList, 'targets'>,
+  file: string
+): { pathFolder?: string; versionId: string | null } | null {
+  const slash = file.indexOf('/')
+  const folder = slash === -1 ? null : file.slice(0, slash)
+  const path = folder === null ? undefined : list.targets.find(t => t.pathFolder === folder)
+  return path ?? list.targets.find(t => t.pathFolder === undefined) ?? null
 }

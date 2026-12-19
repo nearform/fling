@@ -1479,7 +1479,7 @@ export function mcpToolsFor(w: McpWording) {
         'changed since, so it is left out). To take them in: fling_pull the site (it splices the open ones into ' +
         "the files it writes and lists them), check each against the site's source and make the same change " +
         'there, then fling_deploy on the pulled base, which credits them to the new version. Reject any you ' +
-        'disagree with (fling_suggestion_reject). Only owners and publishers see what others suggested.',
+        'disagree with (fling_suggestion_reject). Only people who can suggest on the site, or take suggestions in, see them.',
       inputSchema: {
         name: siteName,
         path: z

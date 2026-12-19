@@ -228,6 +228,10 @@ export async function listSuggestions(
       url: siteUrl(siteLabel(site.name), deps.config.sitesDomain, `${deps.config.siteScheme}:`),
     },
     versionId: main.current,
+    targets: targets.map(t => ({
+      ...(t.path ? { pathFolder: t.path.folder } : {}),
+      versionId: t.current,
+    })),
     can: { suggest: canSuggest, take: canTake },
     ...(canSuggest ? {} : { blocked: blockedOn(site) }),
     suggestions: listed.map(l => toView(l.s, l.target, l.status, user.email, l.take, names)),

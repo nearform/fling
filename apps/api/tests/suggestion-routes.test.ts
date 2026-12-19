@@ -5,7 +5,7 @@
  * credited), taking in on a deploy after a pull, stale suggestions, and the publish hint.
  */
 import { blockInFile, hash } from '@fling/doc/html'
-import { siteObjectKey } from '@fling/shared'
+import { siteObjectKey, targetForFile } from '@fling/shared'
 import { describe, expect, it } from 'vitest'
 import { api, createUser, type Env, file, json, setup, upload } from './helpers.ts'
 
@@ -315,7 +315,17 @@ describe('taking suggestions in', () => {
       await api(env, alice.key, 'GET', '/api/sites/team/suggestions?path=docs')
     )
     expect(pathList.suggestions.map((x: { id: string }) => x.id)).toEqual([made.id])
-    expect((await list(alice.key)).suggestions.map((x: { id: string }) => x.id)).toEqual([made.id])
+    const whole = await list(alice.key)
+    expect(whole.suggestions.map((x: { id: string }) => x.id)).toEqual([made.id])
+    // the review page suggests and publishes on each target's own version, not the site's
+    const site = await env.store.findSite('team')
+    expect(whole.targets).toContainEqual({ versionId: site?.currentVersionId })
+    expect(whole.targets).toContainEqual({
+      pathFolder: 'docs',
+      versionId: path?.currentVersionId,
+    })
+    expect(targetForFile(whole, 'docs/index.html')?.versionId).toBe(path?.currentVersionId)
+    expect(targetForFile(whole, 'index.html')?.versionId).toBe(site?.currentVersionId)
     const res = await json(
       await api(env, alice.key, 'POST', '/api/sites/team/suggestions/publish', {
         ids: [made.id],

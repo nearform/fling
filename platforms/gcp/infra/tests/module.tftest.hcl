@@ -129,8 +129,8 @@ run "defaults" {
   }
 
   assert {
-    condition     = google_iam_workload_identity_pool_provider.github.attribute_condition == "assertion.repository_owner_id == '1000001' && assertion.repository_id == '2000002' && assertion.environment == 'gcp'"
-    error_message = "Only the repository's gcp environment may deploy."
+    condition     = google_iam_workload_identity_pool_provider.github.attribute_condition == "assertion.repository_owner_id == '1000001' && assertion.repository_id == '2000002' && assertion.environment == 'gcp' && assertion.ref == 'refs/heads/main'"
+    error_message = "Only the repository's gcp environment, in a workflow dispatched from main, may deploy."
   }
 }
 

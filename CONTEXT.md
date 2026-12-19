@@ -47,6 +47,13 @@ plain Node server. Who may publish one is `SERVERS` (the `servers` capability); 
 one carries its **server mark** (`VersionRecord.server`: the secrets its `fling.json` declares, its
 health path) and the site's route value says `f`. Only at a site's root, never in a Path.
 
+**Site data token** — `FLING_DATA_TOKEN`, how a server reaches its site's data and files over HTTP
+(`siteDataToken`, `apps/api/src/servers/data-route.ts`): the site's id and its **token
+generation** (`SiteServerState.dataGen`, absent is 0), signed with `SITE_DATA_KEY`. The generation
+moves on when a server version goes live and when the site's owners or publishers change (a group
+holding a role losing a member included), and the live server is given the new token, so an
+earlier one stops working. Cloudflare's binding needs none.
+
 **Invoke** — the routing decision's answer for `/api/*` on a site with a server
 (`packages/shared/src/site-routing.ts`): the request goes on to the version's server without the
 browser's cookies, with the **viewer** (`x-fling-viewer`: id, email, guest; null on a public site
@@ -477,7 +484,9 @@ instance (a claim, `GROUPNAME#<slug>`), a display name, an **owner** (who made i
 members, each an address the email policy admits or, while `INVITES` is on, one from outside that
 adding invites as a guest (marked as one in the group's detail). Every member of the instance lists groups, sees
 who is in one and uses it in their sites' audiences; only the owner renames it, changes its members
-or deletes it (`canGroup` in `policy.ts`; no co-managers, and admins get nothing extra). Each
+or deletes it (`canGroup` in `policy.ts`; no co-managers, and admins get nothing extra), except a
+**reserved group**, one whose slug `SERVERS` names (`groups:<slug>`): only an admin makes one
+(`admin.groups.reserved`) or deletes it, owner or not (`reservedSlugs`, `groups.ts`). Each
 member has a **membership** item (`USER#<email>/GROUP#<id>`), what policy reads for a restricted
 site. Deleting a group never widens who sees a site: it leaves the audiences that name others too,
 and where it was the only entry its id stays, matching nobody, so the site is its owners' and
@@ -534,19 +543,22 @@ them, "Email me a sign-in link". A user is their email, whichever provider they 
 
 **Outside authorization server** — an OAuth server, named by `MCP_AUTHORIZATION_SERVER`, that
 MCP clients sign in at instead of Fling's own (`apps/api/src/oauth/external.ts`). `/mcp` accepts
-its JWT access tokens bound to `<APP_ORIGIN>/mcp`, for the person its `email` names; standing still
-decides whether they may use Fling.
+its JWT access tokens bound to `<APP_ORIGIN>/mcp`, for the person its `email` names, admitted as
+an OIDC sign-in is (`admitIdentity`): `email_verified` must be true (a missing claim counts only
+with `OIDC_ASSUME_EMAIL_VERIFIED`), and standing decides whether they may use Fling.
 
 **Standing** — whether someone may be signed in, and as what (`standingOf`,
 `apps/api/src/auth/standing.ts`): `member` when the email policy admits them, they are an admin
 or they hold a live member invitation; `guest` with a live guest invitation while some audience
 still names them (a direct grant or a group membership); else `none`. Invitations count only
 while `INVITES` is on: with it off, standing is the configuration alone. Every sign-in admits by it
-and every request rechecks it (session, API key, OAuth and MCP tokens, refresh): with `none` the
+and every request rechecks it (session, API key, OAuth and MCP tokens, refresh); an address an
+admin denied (**ending access**) is `none` whatever else admits it. With `none` the
 request is a 401, so removing a domain or revoking an invitation cuts access at once. The edge
 holds no standing, so revoking also puts the person on the **revocation list**; removing a domain
 from the configuration does not, and a member's `fling_site` from before it keeps opening
-members-level sites until it expires (7 days). An address the policy admits costs no store read.
+members-level sites until it expires (7 days). A request's user is already read, so the policy
+admitting them costs no further read; a bare address costs one (its user record, for the deny).
 
 **Revocation list** — how revoking an invitation reaches the sites' edge
 (`apps/api/src/revocations.ts`): a route-table key `revoked:<mac>` (the HMAC of the email under the
@@ -614,9 +626,25 @@ page tells an admin whose site it is. They may **impersonate** a user: from a br
 only, they act as that user, with that user's rights alone, for at most 60 minutes, with a banner
 on every page, and stop to return to their own session. While impersonating they can create
 nothing that outlives the session (no API keys or `fling login`, no OAuth approvals, no further
-impersonation). Every start and stop is audited.
+impersonation). Every start and stop is audited. Starting and stopping set the admin's own
+`fling_site`, never one in the user's name.
 
-**Audit log** — what admins did (impersonations, invitations and revocations, changes to other
+**Ending access** — an admin's way to sign one person out everywhere and keep them out
+(`endAccess`, `apps/api/src/admin.ts`, Admin → Users; browser session only, audited as
+`access.end` first). It denies them (`accessDeniedAt` on the user: their standing is `none`
+whatever the email policy, `ADMIN_EMAILS` or an invitation says, so every sign-in and credential is
+refused), stamps `accessEndedAt` (every session, API key, app connection and outside token issued
+at or before it is dead for good), deletes their API keys and app connections, and puts them on
+the revocation list. Their sites and data stay. **Restoring access** (`restoreAccess`, audited as
+`access.restore`) lifts the deny; what ended stays ended, so they sign in afresh.
+
+**API key idle timeout** — an API key unused for `API_KEY_IDLE_DAYS` (default 90) stops working,
+counted from its `lastUsedAt` (stamped at most every 5 minutes) or, never used, its creation
+(`apps/api/src/auth/api-keys.ts`). App connections lapse the same way: a refresh token lasts 30
+days from the last refresh.
+
+**Audit log** — what admins did (impersonations, invitations and revocations, ending someone's
+access and restoring it, changes to other
 people's sites, opening restricted ones, restoring deleted sites), every site or Path deleted, by
 anyone, and every invitation made by sharing
 (`apps/api/src/audit.ts`): an `AUDIT` item per entry, time-ordered and kept 180 days, and a log
@@ -726,11 +754,19 @@ new Path at an old folder starts with none), folded into what is open, replaced 
 publish goes live with it: Publish accepted on the review page (`POST …/suggestions/publish`), or
 a deploy on a pulled base that names it (`DeployRequest.suggestions`, from `fling pull`, which
 splices the open suggestions into the files it writes); both splice with `applySuggestions` in
-`@fling/doc`, so every byte outside the suggested elements stays as the author wrote it.
+`@fling/doc`, so every byte outside the suggested elements stays as the author wrote it. A target
+holds at most 500 suggestions, 100 from one person and 4 MB of them in all
+(`SUGGESTIONS_PER_TARGET_MAX`, `SUGGESTIONS_PER_AUTHOR_MAX`, `SUGGESTIONS_BYTES_PER_TARGET_MAX` in
+`apps/api/src/suggestion-service.ts`), checked and appended in one step (`DocLog.append` with
+`ifLast`), and a new suggestion compacts the log when it holds much more than the fold needs.
 
 **Block** — the unit a suggestion changes: an element of a page's file that holds only text and
-inline elements (a paragraph, heading, list item, cell), a whole simple list, or a table once a
-row or column changes (`analyse` in `packages/doc/src/html/editor/analyse.ts`). It is named by its
+inline elements (a paragraph, heading, list item, cell: one of `TEXT_BLOCKS`), a whole simple
+list, or a table once a row or column changes (`analyse` in
+`packages/doc/src/html/editor/analyse.ts`). Nothing in or under code, raw text, media, form
+controls, embedded documents, SVG, MathML or a custom element is a block (`NOT_BLOCKS`), and
+`takesSuggestion` (`packages/doc/src/html/clean-rules.ts`) refuses a suggestion anywhere else, or
+in a shape its block doesn't take, wherever one is accepted, cleaned or taken in. It is named by its
 **chain**, the tag and position among same-tag siblings at each level from `<body>` (`Chain`,
 `chainKey` in `packages/doc/src/html/source.ts`), which means the same in the browser's DOM and in
 parse5's tree of the file. Only a block that is in the file with the same text takes suggestions;
@@ -954,7 +990,7 @@ limit).
 `RouteFormat`; `apps/api/src/route-format.ts`, read by `routeFormat` in
 `apps/api/src/route-sync.ts`): `json`, which every release's edge reads, or
 `compact` (`~<id>|<v>|<flags>…`, about a third of the size, a share link as a pointer `>` to its
-site's value), for a store with a size limit (CloudFront KeyValueStore: 5 MB). The edge reads both
+site's value that names the site's id, `><label>|<id>`), for a store with a size limit (CloudFront KeyValueStore: 5 MB). The edge reads both
 (`parseRoute` in `site-routing.ts`). An admin chooses it in Admin → Routes (`ROUTES/FORMAT`);
 route writes take it at once and maintenance rewrites every site's routes into it. Before a
 rollback to a release before 0.16.0, `json` and its rewrite finished.
@@ -998,7 +1034,10 @@ as 0). `putSite` writes the next one only while the stored record still has the 
 read at, else nothing is written and it throws `SiteChanged` (`apps/api/src/store/records.ts`). A
 change to a site goes through `writeSite` or `changeSite` (`apps/api/src/sites.ts`): on
 `SiteChanged` they read the site again, ask policy again, and make the change to the newer copy, so
-a request in flight never undoes a change made meanwhile.
+a request in flight never undoes a change made meanwhile. A delete marks the site first with a
+save of its own (`SiteRecord.deleting`, `markDeleting` in `apps/api/src/deletion.ts`), after which
+every save is refused (404) and its routes stay gone, so nothing saved while it runs (a new share
+link, a publish) outlives the delete.
 
 **Migration** — a one-off rewrite of stored data, written once against Table
 (`apps/api/src/migrations/NNNN-*.ts`), idempotent and resumable, with its checkpoint and lock in

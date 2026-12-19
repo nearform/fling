@@ -5,7 +5,7 @@ order: 20
 summary: Ask reviewers for labels, ratings, scores or a choice, and get their answers back as data.
 requires: [forms]
 sources: [packages/shared/src/forms.ts, packages/shared/src/forms-templates.ts, apps/api/src/forms.ts, apps/api/src/comments.ts, apps/cli/src/forms.ts, apps/cli/src/commands/forms.ts, apps/web/src/pages/Responses.tsx, apps/web/src/components/review/Forms.tsx, packages/shared/src/mcp-tools.ts, packages/shared/src/mcp/**]
-verified: 04c5651
+verified: 3a78aac
 ---
 
 A form asks reviewers the same questions on each page: a verdict, a score from 1 to 5, A or B, a
@@ -67,6 +67,17 @@ the site's page. It shows each form as pages against reviewers, and downloads th
 
 - **The deploy stops on the forms file**: `fling forms check` lists each error and where it is.
   Fix them and deploy again.
+- **A `pattern` is refused**: a question's pattern may be at most {{fact:form-pattern-max}}
+  characters, must not nest repeats (such as `(a+)+`), and may have at most two open-ended repeats
+  (`*`, `+`, `{2,}`), counting one more unless it starts with `^` and has no `|`. Others can take a
+  server minutes to check against one answer. Anchor it with `^`, use fewer repeats, or use a
+  `format` such as `"email"`. For the same reason a form can't refer back to itself with `$ref`,
+  nor build up a very large schema from many `$ref`s.
+- **An answer is refused as too long**: on a form whose questions have a pattern, each answer may
+  be at most {{fact:form-pattern-text-max}} characters.
+- **Answers to a form are refused with "The form's schema can't be used"**: the live forms file
+  was published before Fling refused what it holds. Fix it as `fling forms check` says and deploy
+  again.
 - **A form matches no pages**: its page patterns (`paths`) match none of the site's pages. Check
   them with `fling forms check`.
 - **The forms disappeared**: deploying a whole site without `fling.forms.json` removes its forms.

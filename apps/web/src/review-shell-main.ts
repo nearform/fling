@@ -108,6 +108,7 @@ import {
 import { isTyping, SHORTCUT_KEYS } from './lib/review-shortcuts'
 import {
   commitFor,
+  elementAtChain,
   layChanges,
   layKey,
   peerIn,
@@ -500,7 +501,7 @@ frame.addEventListener('load', () => {
   }
   attach(win)
   report()
-  void applySuggest()
+  void applySuggest().then(focusBlock)
   if (countsView(preview, win.document.scripts)) {
     try {
       navigator.sendBeacon(SITE_SEEN_PATH)
@@ -524,6 +525,26 @@ function cancelLeavingRefresh(win: Window): string | null {
 }
 
 // --- suggested edits ----------------------------------------------------------------------------
+
+/** The block a suggestion picked in the panel is on, to show once the frame is on its page. */
+let pendingBlock: { path: string; chain: [string, number][] } | null = null
+
+/** Scroll the picked suggestion's block into view and flash it; kept until its page is loaded. */
+function focusBlock() {
+  const win = site()
+  if (!pendingBlock || !win || pagePath(win) !== pendingBlock.path) return
+  const el = elementAtChain(win.document.body, pendingBlock.chain) as HTMLElement | null
+  pendingBlock = null
+  if (!el) return
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  el.animate(
+    [
+      { outline: '3px solid rgb(245 158 11 / 0.9)', outlineOffset: '4px' },
+      { outline: '3px solid rgb(245 158 11 / 0)', outlineOffset: '10px' },
+    ],
+    { duration: 900, iterations: 2, easing: 'ease-out' }
+  )
+}
 
 /**
  * What the review page last asked for, and what the shell has on the frame's page: the file it
@@ -1350,6 +1371,11 @@ window.addEventListener('message', e => {
       break
     case 'capture':
       if (preview) void capture(m.versionId)
+      break
+    case 'focusSuggestion':
+      if (preview) break
+      pendingBlock = { path: m.path, chain: m.chain }
+      focusBlock()
       break
     case 'suggestMode':
       if (preview) break

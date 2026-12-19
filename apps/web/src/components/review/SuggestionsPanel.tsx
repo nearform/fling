@@ -139,7 +139,8 @@ export function SuggestionsPanel({
   me,
   unticked,
   onTick,
-  onGo,
+  onShow,
+  selected,
   onRemove,
   onCopy,
   busy,
@@ -152,7 +153,10 @@ export function SuggestionsPanel({
   /** the waiting suggestions the author unticked, which Publish accepted leaves out */
   unticked: ReadonlySet<string>
   onTick: (id: string, accept: boolean) => void
-  onGo: (path: string) => void
+  /** a suggestion picked: go to its page and show its block */
+  onShow: (s: Suggestion) => void
+  /** the suggestion last picked */
+  selected: string | null
   /** drop (the reader's own) or reject (an author's) */
   onRemove: (s: Suggestion, how: 'drop' | 'reject' | 'dismiss') => void
   onCopy: (text: string) => void
@@ -200,7 +204,8 @@ export function SuggestionsPanel({
           me={me}
           accepted={!unticked.has(s.id)}
           onTick={on => onTick(s.id, on)}
-          onGo={onGo}
+          onShow={() => onShow(s)}
+          selected={selected === s.id}
           onRemove={how => onRemove(s, how)}
           busy={busy}
         />
@@ -226,7 +231,8 @@ function SuggestionItem({
   me,
   accepted,
   onTick,
-  onGo,
+  onShow,
+  selected,
   onRemove,
   busy,
 }: {
@@ -234,7 +240,8 @@ function SuggestionItem({
   me: string | undefined
   accepted: boolean
   onTick: (on: boolean) => void
-  onGo: (path: string) => void
+  onShow: () => void
+  selected: boolean
   onRemove: (how: 'drop' | 'reject') => void
   busy: boolean
 }) {
@@ -243,7 +250,16 @@ function SuggestionItem({
   const card = suggestionCard(s)
   const decide = s.canDecide && !stale
   return (
-    <li className="suggestion-card" data-stale={stale || undefined}>
+    // A click anywhere but its controls shows the block on its page; the page chip is the
+    // keyboard's way to the same.
+    <li
+      className="suggestion-card"
+      data-stale={stale || undefined}
+      data-selected={selected || undefined}
+      onClick={e => {
+        if (!(e.target as Element).closest('button, input, label, a, summary')) onShow()
+      }}
+    >
       <div className="suggestion-head">
         <SuggesterAvatar email={s.by} name={suggesterName(s)} />
         <b>{name}</b>
@@ -255,8 +271,8 @@ function SuggestionItem({
         <button
           type="button"
           className="suggestion-page"
-          title={`Go to ${s.path}`}
-          onClick={() => onGo(s.path)}
+          title={`Show it on ${s.path}`}
+          onClick={onShow}
         >
           {s.path}
         </button>

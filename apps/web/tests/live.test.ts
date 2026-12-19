@@ -79,6 +79,30 @@ describe('live room helpers', () => {
     expect(s.peers.map(p => p.id)).toEqual(['a', 'early'])
   })
 
+  it('keeps where peers are when they say so before this connection’s welcome', () => {
+    const at = { path: '/', file: 'index.html' }
+    // the room repeats everyone's whereabouts as this connection joins, before its welcome
+    let s = applyLiveMessage(EMPTY_LIVE, { type: 'editing', from: 'a', ...at, block: 'h1:1' })
+    s = applyLiveMessage(s, { type: 'caret', from: 'a', caret: { block: 'h1:1', at: 3 } })
+    s = applyLiveMessage(s, {
+      type: 'cursor',
+      peerId: 'b',
+      path: '/',
+      hash: '',
+      anchor: { x: 1, y: 2 },
+    })
+    expect(s.peers).toEqual([])
+    s = applyLiveMessage(s, { type: 'welcome', you: peer('me'), peers: [peer('a'), peer('b')] })
+    expect(suggestersOf(s.peers)).toMatchObject([{ id: 'a', block: 'h1:1', caret: { at: 3 } }])
+    expect(s.peers.find(p => p.id === 'b')?.cursor?.anchor).toEqual({ x: 1, y: 2 })
+    expect(s.early).toBeUndefined()
+    // one known through `join` before the welcome keeps where it is too
+    let t = applyLiveMessage(EMPTY_LIVE, { type: 'join', peer: peer('a') })
+    t = applyLiveMessage(t, { type: 'editing', from: 'a', ...at, block: 'h1:1' })
+    t = applyLiveMessage(t, { type: 'welcome', you: peer('me'), peers: [peer('a')] })
+    expect(suggestersOf(t.peers)).toMatchObject([{ id: 'a', block: 'h1:1' }])
+  })
+
   it('tracks the block each is suggesting in and their caret there; a leave takes both', () => {
     let s = applyLiveMessage(EMPTY_LIVE, {
       type: 'welcome',

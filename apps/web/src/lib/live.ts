@@ -51,21 +51,45 @@ export interface LivePresence extends LivePeer {
   caret: LiveCaret | null
 }
 
+type Whereabouts = Pick<LivePresence, 'cursor' | 'page' | 'editing' | 'caret'>
+
 export interface LiveState {
   you: LivePeer | null
   /** the others, in the order they arrived */
   peers: LivePresence[]
+  /**
+   * Where peers not yet known are. Everyone in the room repeats their pointer, block and caret
+   * when someone joins, and that can reach the newcomer before its `welcome` names them.
+   */
+  early?: Record<string, Whereabouts>
 }
 
 export const EMPTY_LIVE: LiveState = { you: null, peers: [] }
 
-const present = (p: LivePeer): LivePresence => ({
-  ...p,
-  cursor: null,
-  page: null,
-  editing: null,
-  caret: null,
-})
+const NOWHERE: Whereabouts = { cursor: null, page: null, editing: null, caret: null }
+
+const present = (p: LivePeer, at: Whereabouts = NOWHERE): LivePresence => ({ ...p, ...at })
+
+/** Applies `change` to peer `id`, or keeps it for when the peer is known. */
+function whereabouts(
+  state: LiveState,
+  id: string,
+  change: (at: Whereabouts) => Whereabouts
+): LiveState {
+  if (state.peers.some(p => p.id === id)) {
+    return { ...state, peers: state.peers.map(p => (p.id === id ? { ...p, ...change(p) } : p)) }
+  }
+  if (id === state.you?.id) return state
+  return { ...state, early: { ...state.early, [id]: change(state.early?.[id] ?? NOWHERE) } }
+}
+
+/** The state with `id`'s early whereabouts taken out. */
+function withoutEarly(early: LiveState['early'], ids: readonly string[]): LiveState['early'] {
+  if (!early) return early
+  const rest = { ...early }
+  for (const id of ids) delete rest[id]
+  return Object.keys(rest).length ? rest : undefined
+}
 
 /**
  * The room after a message. A `join` may arrive before this connection's `welcome`; the welcome
@@ -75,47 +99,52 @@ const present = (p: LivePeer): LivePresence => ({
 export function applyLiveMessage(state: LiveState, m: LiveServerMessage): LiveState {
   switch (m.type) {
     case 'welcome': {
-      const peers = m.peers.filter(p => p.id !== m.you.id).map(present)
+      // a peer already known (it joined before this welcome) keeps where it is
+      const peers = m.peers
+        .filter(p => p.id !== m.you.id)
+        .map(p => {
+          const known = state.peers.find(k => k.id === p.id)
+          return known ? { ...known, ...p } : present(p, state.early?.[p.id])
+        })
       for (const early of state.peers) {
         if (early.id !== m.you.id && !peers.some(p => p.id === early.id)) peers.push(early)
       }
-      return { you: m.you, peers }
+      const early = withoutEarly(state.early, [m.you.id, ...peers.map(p => p.id)])
+      return { you: m.you, peers, ...(early ? { early } : {}) }
     }
-    case 'join':
+    case 'join': {
       if (m.peer.id === state.you?.id || state.peers.some(p => p.id === m.peer.id)) return state
-      return { ...state, peers: [...state.peers, present(m.peer)] }
-    case 'leave':
-      return { ...state, peers: state.peers.filter(p => p.id !== m.peerId) }
+      const early = withoutEarly(state.early, [m.peer.id])
+      return {
+        you: state.you,
+        peers: [...state.peers, present(m.peer, state.early?.[m.peer.id])],
+        ...(early ? { early } : {}),
+      }
+    }
+    case 'leave': {
+      const early = withoutEarly(state.early, [m.peerId])
+      return {
+        you: state.you,
+        peers: state.peers.filter(p => p.id !== m.peerId),
+        ...(early ? { early } : {}),
+      }
+    }
     case 'cursor':
-      return {
-        ...state,
-        peers: state.peers.map(p =>
-          p.id === m.peerId
-            ? {
-                ...p,
-                cursor: m.anchor ? { path: m.path, hash: m.hash, anchor: m.anchor } : null,
-                page: m.path,
-              }
-            : p
-        ),
-      }
+      return whereabouts(state, m.peerId, at => ({
+        ...at,
+        cursor: m.anchor ? { path: m.path, hash: m.hash, anchor: m.anchor } : null,
+        page: m.path,
+      }))
     case 'editing':
-      return {
-        ...state,
-        peers: state.peers.map(p => {
-          if (p.id !== m.from) return p
-          const editing = m.block ? { path: m.path, file: m.file, block: m.block } : null
-          const same = editing && p.editing && editing.block === p.editing.block
-          return { ...p, editing, caret: same ? p.caret : null, page: m.path }
-        }),
-      }
+      return whereabouts(state, m.from, at => {
+        const editing = m.block ? { path: m.path, file: m.file, block: m.block } : null
+        const same = editing && at.editing && editing.block === at.editing.block
+        return { ...at, editing, caret: same ? at.caret : null, page: m.path }
+      })
     case 'caret':
-      return {
-        ...state,
-        peers: state.peers.map(p =>
-          p.id === m.from && p.editing?.block === m.caret.block ? { ...p, caret: m.caret } : p
-        ),
-      }
+      return whereabouts(state, m.from, at =>
+        at.editing?.block === m.caret.block ? { ...at, caret: m.caret } : at
+      )
     default:
       return state
   }

@@ -96,3 +96,19 @@ export async function commitFor(
     after: html,
   }
 }
+
+/**
+ * The element at `chain` under `body` (tag and position among same-tag siblings at each level),
+ * as the page shows it now; null when the page has none there.
+ */
+export function elementAtChain(
+  body: Element,
+  chain: readonly (readonly [string, number])[]
+): Element | null {
+  let node: Element | null = body
+  for (const [tag, n] of chain) {
+    if (!node) return null
+    node = [...node.children].filter(c => c.localName === tag)[n - 1] ?? null
+  }
+  return node
+}

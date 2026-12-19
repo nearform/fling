@@ -1137,6 +1137,12 @@
     color: var(--text-primary);
     box-shadow: 0 1px 2px oklch(0% 0 none / 0.08), 0 0 0 1px var(--border-subtle);
   }
+  .review-mode [role="radio"][data-placing] {
+    color: var(--color-primary);
+    box-shadow:
+      0 0 0 1.5px color-mix(in oklch, var(--color-primary) 55%, transparent),
+      0 1px 2px rgb(0 0 0 / 0.06);
+  }
   .review-mode [role="radio"][aria-disabled="true"] {
     opacity: 0.55;
     cursor: not-allowed;
@@ -1166,23 +1172,78 @@
     visibility: visible;
     opacity: 1;
   }
-  .review-show {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.375rem;
-    padding: 0.25rem;
-    border-radius: 0.4375rem;
-    color: var(--text-muted);
-    font-size: 0.8125rem;
-    cursor: pointer;
-    user-select: none;
+  /* Show: an eye with a menu of what the page shows (comment pins, suggestions); struck through
+     when nothing is shown, with a dot when only one is. */
+  .review-show-menu {
+    position: relative;
   }
-  .review-show-icon {
-    display: none;
+  .review-show-button {
+    position: relative;
+    gap: 0.375rem;
+  }
+  .review-show-button svg {
     inline-size: 1rem;
     block-size: 1rem;
   }
+  .review-show-dot {
+    position: absolute;
+    inset-block-start: 0.3rem;
+    inset-inline-start: 1.45rem;
+    inline-size: 0.4rem;
+    block-size: 0.4rem;
+    border-radius: 999px;
+    background: var(--color-primary);
+    box-shadow: 0 0 0 1.5px var(--surface-panel);
+  }
+  .review-show-items {
+    display: grid;
+    gap: 0.125rem;
+    min-inline-size: 13rem;
+    padding: 0.25rem;
+  }
+  .review-show-item {
+    display: flex;
+    white-space: nowrap;
+    align-items: center;
+    gap: 0.625rem;
+    padding: 0.4375rem 0.5rem;
+    border-radius: 0.4375rem;
+    font-size: 0.8125rem;
+    cursor: pointer;
+  }
+  .review-show-item:hover {
+    background: color-mix(in oklch, var(--text-primary) 5%, var(--surface-panel));
+  }
+  .review-show-keys {
+    display: inline-flex;
+    gap: 0.1875rem;
+    margin-inline-start: auto;
+    padding-inline-start: 1rem;
+  }
+  .review-show-keys kbd {
+    display: inline-grid;
+    place-items: center;
+    min-inline-size: 1.25rem;
+    block-size: 1.25rem;
+    padding-inline: 0.25rem;
+    border: 1px solid var(--border-default);
+    border-block-end-width: 2px;
+    border-radius: 0.3125rem;
+    background: var(--surface-panel);
+    color: var(--text-muted);
+    font: 500 0.6875rem/1 var(--font-sans, system-ui), sans-serif;
+  }
   .review-presence-folded {
+    display: none;
+  }
+  /* Help, the theme and the account sit at the far right in every mode, after the Review toggle;
+     on a phone help and the theme fold into the tools with the rest. */
+  .review-header-row > .review-end {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+  }
+  .review-end-folded {
     display: none;
   }
   /* Narrower than the full header: labels go, icons stay, presence folds into the tools. */
@@ -1190,9 +1251,6 @@
     .review-add-comment-label,
     .review-show-label {
       display: none;
-    }
-    .review-show-icon {
-      display: inline;
     }
     .review-header-row > .review-presence-header {
       display: none;
@@ -1214,14 +1272,8 @@
     .review-header-row > .review-tools-button {
       margin-inline-start: auto;
     }
-    .review-show {
-      padding: 0.375rem;
-    }
-    .review-show:has(input:checked) {
-      color: var(--color-primary);
-    }
-    .review-show:has(input:focus-visible) {
-      outline: 2px solid var(--color-primary);
+    .review-end-folded {
+      display: contents;
     }
   }
   @container review-header (width < 26rem) {
@@ -1243,6 +1295,23 @@
     color: oklch(100% 0 none);
     font-size: 0.78125rem;
     pointer-events: none;
+  }
+  .review-frame-hint[data-fades] {
+    animation: review-hint-fade 4s ease-in forwards;
+  }
+  @keyframes review-hint-fade {
+    0%,
+    75% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .review-frame-hint[data-fades] {
+      animation-timing-function: steps(1, end);
+    }
   }
   /* On a phone, Add comment floats above the bottom sheet, in Comment mode only. */
   .review-fab {
@@ -1280,6 +1349,16 @@
     border: 1px solid var(--rp-line);
     border-radius: 0.625rem;
     background: var(--rp-hover);
+  }
+  .suggestion-card:not([data-replaced]) {
+    cursor: pointer;
+  }
+  .suggestion-card:not([data-replaced]):hover {
+    border-color: color-mix(in oklch, var(--color-primary) 25%, var(--rp-line));
+  }
+  .suggestion-card[data-selected] {
+    border-color: color-mix(in oklch, var(--color-primary) 45%, var(--surface-panel));
+    background: var(--rp-sel);
   }
   .suggestion-card[data-stale] {
     opacity: 0.72;
@@ -2108,17 +2187,11 @@
     display: inline-flex;
   }
 }
-/* Add comment and the Show suggestions toggle are daisyUI controls: on a phone the floating button
-   takes Add comment's place, and Show suggestions is its eye alone, tinted while on. */
+/* Add comment, help and the theme are daisyUI controls: on a phone the floating button takes Add
+   comment's place, and help and the theme fold into the tools. */
 @container review-header (width < 34rem) {
   .review-header-row > .review-add-comment,
-  .review-show .toggle {
-    position: absolute;
-    inline-size: 1px;
-    block-size: 1px;
-    opacity: 0;
-  }
-  .review-header-row > .review-add-comment {
+  .review-header-row > .review-end > :not(:last-child) {
     display: none;
   }
 }

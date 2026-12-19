@@ -17,6 +17,7 @@ export type ShortcutAction =
   | 'comment'
   | 'suggest'
   | 'togglePins'
+  | 'toggleSuggestions'
   | 'reply'
   | 'resolve'
 
@@ -64,7 +65,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     action: 'togglePins',
     key: 'C',
     keys: ['Shift', 'C'],
-    label: 'Show or hide the pins',
+    label: 'Show or hide the comment pins',
     group: 'Comment',
   },
   { keys: ['Enter'], label: 'Post the comment or reply, or save an edit', group: 'Comment' },
@@ -74,6 +75,14 @@ export const SHORTCUTS: readonly Shortcut[] = [
     key: 's',
     keys: ['S'],
     label: 'Suggest: change text, lists and tables in place',
+    group: 'Suggest',
+    suggest: true,
+  },
+  {
+    action: 'toggleSuggestions',
+    key: 'S',
+    keys: ['Shift', 'S'],
+    label: 'Show or hide the suggestions on the page',
     group: 'Suggest',
     suggest: true,
   },

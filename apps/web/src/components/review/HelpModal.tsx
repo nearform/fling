@@ -38,7 +38,7 @@ export function HelpModal({
           <h4 id="review-help-how">How review mode works</h4>
           <ul>
             <li>
-              Press <strong>Add comment</strong> (or <kbd>C</kbd>), then click a spot, drag a box or
+              Press <strong>Comment</strong> (or <kbd>C</kbd>), then click a spot, drag a box or
               select text in the page. Without comment mode, hold <kbd>{apple ? '⌥' : 'Alt'}</kbd>{' '}
               and click or drag, or just select text. Drag your box or pin to move it, or a corner
               to resize it.
@@ -48,7 +48,8 @@ export function HelpModal({
                 Where the site's owners let you, switch to <strong>Suggest</strong> (or <kbd>S</kbd>
                 ) and click a highlighted block to change its text, a list or a table in place.
                 Nothing reaches the site until its owners take your suggestions in.{' '}
-                <strong>Show suggestions</strong> shows everyone's on the page in either mode.
+                <strong>Show</strong> (or <kbd>Shift</kbd> <kbd>S</kbd>) turns everyone's on the
+                page on and off, in either mode.
               </li>
             )}
             <li>

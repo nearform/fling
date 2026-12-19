@@ -10,7 +10,11 @@ import { loadBaseConfig } from '../src/config.ts'
 import { SUPPRESSION_MS } from '../src/notifications/drain.ts'
 import { MAX_COUNTED_BYTES, MAX_COUNTED_PAGES } from '../src/rendering.ts'
 import { DOCUMENT_MAX_BYTES } from '../src/servers/site-data/store.ts'
-import { SUGGESTIONS_PER_TARGET_MAX } from '../src/suggestion-service.ts'
+import {
+  SUGGESTIONS_BYTES_PER_TARGET_MAX,
+  SUGGESTIONS_PER_AUTHOR_MAX,
+  SUGGESTIONS_PER_TARGET_MAX,
+} from '../src/suggestion-service.ts'
 
 const DAY = 24 * 60 * 60
 
@@ -30,10 +34,17 @@ describe('the Guide facts pinned from the API', () => {
     expect(PINNED_GUIDE_FACTS['suggestions-max']).toBe(
       SUGGESTIONS_PER_TARGET_MAX.toLocaleString('en-GB')
     )
+    expect(PINNED_GUIDE_FACTS['suggestions-per-person-max']).toBe(
+      SUGGESTIONS_PER_AUTHOR_MAX.toLocaleString('en-GB')
+    )
+    expect(PINNED_GUIDE_FACTS['suggestions-size-max']).toBe(
+      `${SUGGESTIONS_BYTES_PER_TARGET_MAX / 1024 / 1024} MB`
+    )
   })
 
   it('match the default an instance gets when it configures nothing', () => {
     expect(PINNED_GUIDE_FACTS['invites-per-day']).toBe(String(loadBaseConfig({}).invitesPerDay))
+    expect(PINNED_GUIDE_FACTS['api-key-idle']).toBe(`${loadBaseConfig({}).apiKeyIdleDays} days`)
     const { limits } = loadBaseConfig({}).servers
     expect(PINNED_GUIDE_FACTS['server-timeout']).toBe(`${limits.timeoutSeconds} seconds`)
     expect(PINNED_GUIDE_FACTS['server-body-max']).toBe(`${limits.bodyBytes / 1024 / 1024} MB`)

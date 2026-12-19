@@ -629,6 +629,8 @@ export const AdminUserSchema = z.object({
   admin: z.boolean(),
   /** outside the email policy, on a live guest invitation (see GET /api/admin/invitations) */
   guest: z.boolean(),
+  /** an admin ended their access and hasn't restored it: they can't sign in */
+  denied: z.boolean(),
 })
 export type AdminUser = z.infer<typeof AdminUserSchema>
 export const AdminUserListSchema = z.object({
@@ -637,6 +639,20 @@ export const AdminUserListSchema = z.object({
   cursor: z.string().nullable(),
 })
 export type AdminUserList = z.infer<typeof AdminUserListSchema>
+
+/**
+ * POST /api/admin/users/:email/end-access (browser session, an admin): they are denied until an
+ * admin restores them, and their sessions, API keys, app connections and site cookies stop
+ * working for good; `keys` and `connections` say how many went. POST
+ * /api/admin/users/:email/restore-access lifts the deny (204); what ended stays ended.
+ */
+export const AdminEndAccessResultSchema = z.object({
+  email: z.string(),
+  endedAt: z.string(),
+  keys: z.number().int().nonnegative(),
+  connections: z.number().int().nonnegative(),
+})
+export type AdminEndAccessResult = z.infer<typeof AdminEndAccessResultSchema>
 
 /**
  * GET /api/admin/sites?q=<name prefix>&owner=<email>&after=&limit= — one page of every site on the
@@ -809,6 +825,8 @@ export const AuditEntrySchema = z.object({
     'impersonation.stop',
     'invitation.create',
     'invitation.revoke',
+    'access.end',
+    'access.restore',
     'site.change',
     'site.open',
     'site.server_published',

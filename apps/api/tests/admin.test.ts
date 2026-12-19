@@ -3,6 +3,8 @@
  * (its rules, what it may not do, its expiry, stopping it), and administering other people's
  * sites (reading with any credential, changing from the browser session, on the record).
  */
+import { revokedKvsKey } from '@fling/shared'
+import { revocationMac, SITE_COOKIE_NAME, verifySiteCookie } from '@fling/shared/site-cookie'
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest'
 import * as admin from '../src/admin.ts'
 import type { SiteRecord } from '../src/store/types.ts'
@@ -20,10 +22,13 @@ import {
 import {
   authorizeUrl,
   CLAUDE_CALLBACK,
+  connect,
   pkce,
   RESOURCE,
   register,
+  rpc,
   SESSION,
+  token,
 } from './oauth-helpers.ts'
 
 const BOSS = 'boss@example.test'
@@ -95,6 +100,14 @@ async function world() {
   return { boss, other, member, bossCookie: cookieOf(boss.session) }
 }
 
+/** Whom the `fling_site` a response set is for (null: none set, or not valid). */
+function siteCookieFor(res: Response): string | null {
+  const set = cookiesOf(res)[SITE_COOKIE_NAME]
+  if (!set) return null
+  const now = Math.floor(env.deps.clock.now().getTime() / 1000)
+  return verifySiteCookie(set.value, env.config.secrets.siteHmacKey, now)?.e ?? null
+}
+
 async function impersonate(cookie: string, email = MEMBER) {
   const res = await browser(cookie, 'POST', '/api/admin/impersonate', { email })
   expect(res.status).toBe(200)
@@ -132,6 +145,7 @@ describe('the users list', () => {
         lastSignInAt: '2026-01-01T00:01:00.000Z',
         admin: false,
         guest: false,
+        denied: false,
       },
       expect.objectContaining({ email: OTHER_ADMIN, admin: true }),
     ])
@@ -447,6 +461,15 @@ describe('impersonation', () => {
     expect(latest?.expiresAt).toBe('2026-06-30T00:05:00.000Z')
   })
 
+  it("starting and stopping leave the admin's own site cookie, never the user's", async () => {
+    const { bossCookie } = await world()
+    const { res, cookie } = await impersonate(bossCookie)
+    expect(siteCookieFor(res)).toBe(BOSS)
+    const stop = await browser(cookie, 'POST', '/api/admin/impersonate/stop')
+    expect(stop.status).toBe(200)
+    expect(siteCookieFor(stop)).toBe(BOSS)
+  })
+
   it('lapses after 60 minutes, back to the admin; never extends the session', async () => {
     const { bossCookie } = await world()
     const { cookie } = await impersonate(bossCookie)
@@ -645,5 +668,129 @@ describe("administering other people's sites", () => {
       'https://open.fling.test/'
     )
     expect(await siteAudit()).toHaveLength(1)
+  })
+})
+
+describe("ending someone's access", () => {
+  const endAccess = (cookie: string, email = MEMBER) =>
+    browser(cookie, 'POST', `/api/admin/users/${encodeURIComponent(email)}/end-access`)
+
+  it('ends their sessions, API keys, app connections and site cookies; keeps their sites', async () => {
+    const { bossCookie, member } = await world()
+    const app = await connect(env, MEMBER)
+    const memberCookie = cookieOf(member.session)
+    expect((await api(env, member.key, 'GET', '/api/me')).status).toBe(200)
+    expect((await rpc(env, app.accessToken, 'tools/list')).status).toBe(200)
+
+    env.advance(60_000)
+    const res = await endAccess(bossCookie, MEMBER.toUpperCase())
+    expect(res.status).toBe(200)
+    expect(await json(res)).toEqual({
+      email: MEMBER,
+      endedAt: '2026-01-01T00:01:00.000Z',
+      keys: 2,
+      connections: 1,
+    })
+
+    expect((await api(env, member.key, 'GET', '/api/me')).status).toBe(401)
+    expect((await browser(memberCookie, 'GET', '/api/me')).status).toBe(401)
+    expect((await rpc(env, app.accessToken, 'tools/list')).status).toBe(401)
+    const refresh = await token(env, {
+      grant_type: 'refresh_token',
+      refresh_token: app.refreshToken,
+      client_id: app.clientId,
+    })
+    expect([refresh.status, (await json(refresh)).error]).toEqual([400, 'invalid_grant'])
+    expect(await env.store.listApiKeys(MEMBER)).toEqual([])
+    expect(await env.store.listGrants(MEMBER)).toEqual([])
+    // Their site cookies: on the revocation list from now.
+    const mac = revocationMac(MEMBER, env.config.secrets.siteHmacKey)
+    expect(await env.routeTable.get(revokedKvsKey(mac))).toBeTruthy()
+    // Their sites stay, and so does their account.
+    expect(await env.store.findSite('member-site')).not.toBeNull()
+    expect(await env.store.getUser(MEMBER)).not.toBeNull()
+
+    const [entry] = await env.store.listAuditEntries(1)
+    expect(entry).toMatchObject({ action: 'access.end', actor: BOSS, target: MEMBER })
+
+    // Denied: though the email policy admits them, nothing they hold or get later works, and the
+    // users list says so.
+    env.advance(1000)
+    const later = await createUser(env, MEMBER)
+    expect((await api(env, later.key, 'GET', '/api/me')).status).toBe(401)
+    expect((await browser(cookieOf(later.session), 'GET', '/api/me')).status).toBe(401)
+    const list = await json(await browser(bossCookie, 'GET', '/api/admin/users'))
+    const denied = (email: string) =>
+      list.users.find((u: { email: string }) => u.email === email)?.denied
+    expect([denied(MEMBER), denied(OTHER_ADMIN)]).toEqual([true, false])
+  })
+
+  it('restoring lets them sign in afresh; what was ended stays ended', async () => {
+    const { bossCookie, member } = await world()
+    await endAccess(bossCookie)
+    env.advance(1000)
+    const restore = await browser(bossCookie, 'POST', `/api/admin/users/${MEMBER}/restore-access`)
+    expect(restore.status).toBe(204)
+    expect((await api(env, member.key, 'GET', '/api/me')).status).toBe(401)
+    expect((await browser(cookieOf(member.session), 'GET', '/api/me')).status).toBe(401)
+    env.advance(1000)
+    const again = await createUser(env, MEMBER)
+    expect((await api(env, again.key, 'GET', '/api/me')).status).toBe(200)
+    expect((await browser(cookieOf(again.session), 'GET', '/api/me')).status).toBe(200)
+    const users = await json(await browser(bossCookie, 'GET', '/api/admin/users'))
+    expect(users.users.find((u: { email: string }) => u.email === MEMBER).denied).toBe(false)
+    expect((await env.store.listAuditEntries(2)).map(e => e.action).sort()).toEqual([
+      'access.end',
+      'access.restore',
+    ])
+    // Nothing to restore now; and only from an admin's browser session.
+    const twice = await browser(bossCookie, 'POST', `/api/admin/users/${MEMBER}/restore-access`)
+    expect([twice.status, (await json(twice)).error.code]).toEqual([409, 'not_denied'])
+    const boss = await createUser(env, BOSS)
+    const viaKey = await api(env, boss.key, 'POST', `/api/admin/users/${MEMBER}/restore-access`)
+    expect(viaKey.status).toBe(403)
+  })
+
+  it('denies an admin too, whatever ADMIN_EMAILS says', async () => {
+    const { bossCookie, other } = await world()
+    expect((await endAccess(bossCookie, OTHER_ADMIN)).status).toBe(200)
+    env.advance(1000)
+    const later = await createUser(env, OTHER_ADMIN)
+    expect((await api(env, later.key, 'GET', '/api/admin/users')).status).toBe(401)
+    expect((await api(env, other.key, 'GET', '/api/me')).status).toBe(401)
+  })
+
+  it('is on the record before anything changes', async () => {
+    const { bossCookie, member } = await world()
+    vi.spyOn(env.store, 'addAuditEntry').mockRejectedValueOnce(new Error('table down'))
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const res = await endAccess(bossCookie)
+    error.mockRestore()
+    expect(res.status).toBe(500)
+    expect((await api(env, member.key, 'GET', '/api/me')).status).toBe(200)
+  })
+
+  it("needs an admin's browser session: never a key, an impersonation or a non-admin", async () => {
+    const { boss, bossCookie, member } = await world()
+    const viaKey = await api(env, boss.key, 'POST', `/api/admin/users/${MEMBER}/end-access`)
+    expect([viaKey.status, (await json(viaKey)).error.code]).toEqual([403, 'session_required'])
+    const csrf = await browser(
+      bossCookie,
+      'POST',
+      `/api/admin/users/${MEMBER}/end-access`,
+      undefined,
+      null
+    )
+    expect(csrf.status).toBe(403)
+    const { cookie } = await impersonate(bossCookie)
+    expect((await endAccess(cookie, OTHER_ADMIN)).status).toBe(403)
+    expect((await endAccess(cookieOf(member.session), BOSS)).status).toBe(404)
+    const self = await endAccess(bossCookie, BOSS)
+    expect([self.status, (await json(self)).error.code]).toEqual([400, 'end_access_self'])
+    expect((await endAccess(bossCookie, 'nobody@example.test')).status).toBe(404)
+    expect((await env.store.listAuditEntries(10)).map(e => e.action)).toEqual([
+      'impersonation.start',
+    ])
+    expect((await api(env, member.key, 'GET', '/api/me')).status).toBe(200)
   })
 })

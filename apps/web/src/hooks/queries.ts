@@ -886,6 +886,29 @@ export function useInvitationActions() {
   }
 }
 
+/** Admins: end one person's access, and restore it; both refresh the users list and the audit log. */
+export function useAccessActions() {
+  const queryClient = useQueryClient()
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ['admin', 'users'] })
+    queryClient.invalidateQueries({ queryKey: queryKeys.adminAudit })
+  }
+  return {
+    end: useMutation({
+      mutationFn: api.endAccess,
+      onSuccess: r => showToast(`${r.email} is signed out everywhere and can't sign in`),
+      onError: error => showToast(errorMessage(error), 'error'),
+      onSettled: refresh,
+    }),
+    restore: useMutation({
+      mutationFn: api.restoreAccess,
+      onSuccess: (_, email) => showToast(`${email} can sign in again`),
+      onError: error => showToast(errorMessage(error), 'error'),
+      onSettled: refresh,
+    }),
+  }
+}
+
 export function useAdminAudit() {
   return useQuery({
     queryKey: queryKeys.adminAudit,

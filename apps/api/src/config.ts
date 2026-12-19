@@ -188,6 +188,8 @@ const envSchema = z.object({
     z.preprocess(blank, z.enum(['soft', 'hard']).default('soft'))
   ),
   INVITES_PER_DAY: z.preprocess(blank, z.coerce.number().int().positive().default(20)),
+  /** An API key unused for this many days stops working (auth/api-keys.ts): 1 to 3650. */
+  API_KEY_IDLE_DAYS: z.preprocess(blank, z.coerce.number().int().min(1).max(3650).default(90)),
   VERSION_RETENTION: z.preprocess(blank, z.coerce.number().int().min(0).max(10_000).default(0)),
   /** The archive policy (archive-policy.ts), in days: 0 is off, and off unless set. */
   ARCHIVE_INACTIVE_DAYS: days(0),
@@ -278,6 +280,7 @@ export const SETTING_GROUP: Record<EnvKey, SettingGroup> = {
   OIDC_DISPLAY_NAME: 'sign_in',
   OIDC_SCOPES: 'sign_in',
   OIDC_ASSUME_EMAIL_VERIFIED: 'sign_in',
+  API_KEY_IDLE_DAYS: 'sign_in',
   OAUTH_REDIRECT_ALLOWLIST: 'sign_in',
   MCP_AUTHORIZATION_SERVER: 'sign_in',
   DEV_LOGIN: 'sign_in',
@@ -728,6 +731,8 @@ export interface Config {
   siteDelete: 'soft' | 'hard'
   /** New outside addresses one person may invite a day (`INVITES_PER_DAY`, default 20). */
   invitesPerDay: number
+  /** An API key unused for this many days stops working (`API_KEY_IDLE_DAYS`, default 90). */
+  apiKeyIdleDays: number
   /**
    * How many complete versions of each site and Path to keep besides its current one
    * (`VERSION_RETENTION`, default 0: every version kept); maintenance.ts deletes the rest.
@@ -865,6 +870,7 @@ export function loadBaseConfig(env: Record<string, string | undefined> = process
     }),
     invites: e.INVITES,
     invitesPerDay: e.INVITES_PER_DAY,
+    apiKeyIdleDays: e.API_KEY_IDLE_DAYS,
     viewCounts: e.SITE_VIEW_COUNTS,
     siteDelete: e.SITE_DELETE,
     versionRetention: e.VERSION_RETENTION,

@@ -41,7 +41,14 @@ let alice: Awaited<ReturnType<typeof createUser>>
 let boss: Awaited<ReturnType<typeof createUser>>
 
 async function start(overrides: Partial<Config> = {}) {
-  env = setup({ adminEmails: [BOSS], mail: MAIL, archivePolicy: POLICY, ...overrides })
+  // The clock jumps months between requests: the keys must not lapse for being idle.
+  env = setup({
+    adminEmails: [BOSS],
+    mail: MAIL,
+    archivePolicy: POLICY,
+    apiKeyIdleDays: 3650,
+    ...overrides,
+  })
   alice = await createUser(env, ALICE)
   boss = await createUser(env, BOSS)
 }

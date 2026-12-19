@@ -5,7 +5,7 @@ order: 30
 summary: See how the instance is configured; changing it is a deploy.
 audience: admin
 sources: [apps/web/src/pages/AdminSettings.tsx, apps/web/src/lib/admin.ts, apps/api/src/config.ts, apps/api/src/admin.ts]
-verified: 04c5651
+verified: 3a78aac
 ---
 
 The **Settings** page shows how {{instance:name}} is configured as it runs: who may sign in, its
@@ -19,7 +19,7 @@ Open **Admin → Settings**. The values are in groups:
 
 | Group | What it holds |
 |---|---|
-| **Sign-in** | The email domains and addresses that may sign in, the admins, and the sign-in provider |
+| **Sign-in** | The email domains and addresses that may sign in, the admins, the sign-in provider, and how long an API key may go unused |
 | **Sites** | The app's address, the sites' domain, who can open a new site by default, and how many live Paths one site may have |
 | **Branding** | The instance's name, the install command it shows, its logo, favicon and colours |
 | **Features** | Comments, suggested edits, live review, outside invitations and their daily limit, whether sites count their views, how many versions of each site are kept, what a delete keeps, the archive policy's days, site servers: who may publish one, what they may reach, their limits, and the quotas of their site data and files, and the Slack app's secrets for link previews in Slack |
@@ -41,6 +41,7 @@ do day to day is elsewhere:
 | You want to | Where |
 |---|---|
 | Help someone by seeing what they see | [Users](/guide/admin/users-and-invitations#impersonate-someone) |
+| Sign someone out everywhere and keep them out, or let them back | [Users](/guide/admin/users-and-invitations#end-someones-access) |
 | Let someone from outside in, or take their access away, where invitations are on | [Invitations](/guide/admin/users-and-invitations) |
 | Change who can open a site, or delete it | The site's own page, as an admin |
 | Restore a deleted site or Path, or delete it for good | [Deleted sites](/guide/admin/deleted) |

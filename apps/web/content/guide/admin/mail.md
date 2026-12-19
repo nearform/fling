@@ -6,7 +6,7 @@ summary: Check how the instance sends email, send a test, and see how sending we
 audience: admin
 requires: [email]
 sources: [apps/web/src/pages/AdminMail.tsx, apps/api/src/notifications/mail-admin.ts, apps/api/src/notifications/drain.ts, apps/api/src/policy.ts, apps/api/src/config.ts]
-verified: 04c5651
+verified: 3a78aac
 ---
 
 {{instance:name}} sends email: notifications when someone shares a site or comments<!-- requires: archivePolicy --> or a

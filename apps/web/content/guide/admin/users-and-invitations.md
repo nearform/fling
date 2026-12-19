@@ -4,8 +4,8 @@ part: admin
 order: 10
 summary: See who has signed in, act as someone to help them, and invite people from outside.
 audience: admin
-sources: [apps/web/src/pages/AdminUsers.tsx, apps/web/src/pages/AdminInvitations.tsx, apps/web/src/components/ImpersonationBanner.tsx, apps/web/src/lib/admin.ts, apps/api/src/admin.ts, apps/api/src/invitations.ts, apps/api/src/policy.ts, apps/api/src/audit.ts, apps/api/src/config.ts]
-verified: 04c5651
+sources: [apps/web/src/pages/AdminUsers.tsx, apps/web/src/pages/AdminInvitations.tsx, apps/web/src/components/ImpersonationBanner.tsx, apps/web/src/lib/admin.ts, apps/api/src/admin.ts, apps/api/src/invitations.ts, apps/api/src/policy.ts, apps/api/src/audit.ts, apps/api/src/config.ts, apps/api/src/auth/api-keys.ts, apps/api/src/auth/session.ts]
+verified: 3a78aac
 ---
 
 As an admin of {{instance:name}} you can see everyone who has signed in, and act as one of them to
@@ -37,6 +37,10 @@ an admin gives you more than the Admin pages:
   owners and publishers, its share link; roll it back, archive it, delete it, and delete any
   comment.
 - You never publish to someone else's site. Only its owners and publishers do.
+<!-- requires: servers -->
+- Where site servers are open to the members of named groups, only an admin can make or delete
+  one of those groups ([Groups](/guide/share/groups#when-it-goes-wrong)).
+<!-- /requires -->
 
 Whatever you do to someone else's site only because you are an admin is recorded, with your email.
 From the CLI or a connected assistant, an admin can open and read any site but changes nothing on
@@ -56,7 +60,8 @@ a **Guest** badge: they review only what is shared with them.<!-- /requires -->
 Type the start of an email address in the search box to find someone. **Load more** shows the
 next page.
 
-Every impersonation and invitation is recorded on [Audit](/guide/admin/audit).
+Every impersonation, invitation, ended access and restored access is recorded on
+[Audit](/guide/admin/audit). Someone whose access you ended carries an **Access ended** badge.
 
 ### Impersonate someone
 
@@ -79,7 +84,36 @@ While it lasts you can't:
 - use the Admin pages.
 
 There is no **Impersonate** button on your own row or on another admin's: admins can't be
-impersonated.
+impersonated. Starting or stopping leaves your browser with your own pass to members' sites, never
+one in their name.
+
+### End someone's access
+
+When someone leaves, or a laptop with their CLI login goes missing, you can sign them out
+everywhere at once and keep them out.
+
+1. On **Admin → Users**, find them and choose **End access**.
+2. Read the confirmation and choose **End access** again.
+
+Their browser sessions, API keys and connected apps stop working at once, and so do their passes to
+members' sites; a restricted site they already had open stays open to them for up to
+{{fact:access-revoke-delay}}. Their keys and app connections are deleted. They can't sign in
+again, even though {{instance:name}} admits their address<!-- requires: invites --> or they hold
+an invitation<!-- /requires -->, until an admin restores their access. Their sites, groups and data
+stay as they are.
+
+To let them back, choose **Restore access** on their row, which takes the place of **End access**,
+and confirm. They sign in afresh: the sessions, API keys and connected apps they had before stay ended.
+
+You can end anyone's access but your own, another admin's too. Ending and restoring need your
+browser session: the CLI and assistants can't do either.
+
+### API keys that go unused
+
+An API key, from `fling login` or one made for CI, stops working after {{fact:api-key-idle}} without
+use, unless whoever runs {{instance:name}} sets another limit. Someone who uses the CLI now and then
+never notices; someone who stopped runs `fling login` again, and a CI job that runs rarely needs a
+fresh key.
 
 <!-- requires: invites -->
 ### Invitations
@@ -124,6 +158,7 @@ page offers **Email me a sign-in link** for their later visits.
 | "Stop impersonating to get back to the admin pages." | You are acting as someone else. | Choose **Stop** in the bar at the top. |
 | "Admins cannot be impersonated" | The person is an admin too. | Ask them to share their screen instead. |
 | "Impersonation needs your browser session" | You tried from the CLI or an assistant. | Use the web app. |
+| Someone says they can't sign in, and their row says **Access ended** | An admin ended their access. | Choose **Restore access** if they should be back. |
 
 <!-- requires: invites -->
 | What you see | What it means | What to do |

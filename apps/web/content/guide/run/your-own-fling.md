@@ -4,7 +4,7 @@ part: run
 order: 10
 summary: What an instance is, on AWS, Cloudflare, Google Cloud, Azure, DigitalOcean or your own machines, and how its name, sign-in and brand are set.
 sources: [platforms/aws/DEPLOY.md, platforms/cloudflare/DEPLOY.md, platforms/gcp/DEPLOY.md, platforms/azure/DEPLOY.md, platforms/digitalocean/DEPLOY.md, platforms/node/DEPLOY.md, apps/api/src/config.ts, apps/api/src/instance.ts]
-verified: 04c5651
+verified: 3a78aac
 ---
 
 Fling is open source. Anyone can run their own, on their own cloud account or machines, under their own
@@ -52,7 +52,9 @@ The deploy guides list current costs for each.
   yourself: a machine with Docker, or a Kubernetes cluster with a Postgres and an S3-compatible
   bucket.
 - **A domain** whose DNS you control, for the web app and the sites. The sites' domain must sit
-  under the same registrable domain as the app's (`example.com`, say).
+  under the same registrable domain as the app's (`example.com`, say). On Cloudflare the sites
+  sit under the app's own address (`fling.example.com` and `*.fling.example.com`), unless the
+  zone serves nothing but Fling.
 - **A sign-in provider**: an OpenID Connect client you register, or a Google OAuth client.
 - **The repository**: clone it, or fork it to deploy from your own copy.
 - **For email (optional)**: a sending domain set up with Amazon SES, Cloudflare Email Service,
@@ -70,6 +72,7 @@ deploy. The main ones:
 | Name | `INSTANCE_NAME` |
 | Who may sign in | `ALLOWED_EMAIL_DOMAINS` (whole domains) and `ALLOWED_EMAILS` (single addresses); at least one |
 | Admins | `ADMIN_EMAILS`, each an address that may sign in |
+| Unused API keys | `API_KEY_IDLE_DAYS`: an API key unused for this many days stops working ({{fact:api-key-idle}} unless set) |
 | Sign-in provider | `OIDC_ISSUER` and `OIDC_CLIENT_ID`, or a Google client |
 | Brand | `BRAND_PRIMARY`, `BRAND_ACCENT`, `BRAND_LOGO_URL` and the other `BRAND_*` values |
 | Who can open a new site | `SITE_DEFAULT_ACCESS`: its owner alone, or everyone signed in |

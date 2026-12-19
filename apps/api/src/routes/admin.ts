@@ -2,12 +2,13 @@
  * `/api/admin/*` (behind requireAuth, so cookie requests that change something carry the Origin
  * check): the users list, every site's listing, the audit log, the mail page (settings, health
  * and a test email), the instance's settings, the invitations (list, invite, revoke), a site
- * server's kill switch and limits, resolving a viewer id, the deleted sites kept, restoring them
+ * server's kill switch and limits, ending one person's access, resolving a viewer id, the deleted sites kept, restoring them
  * and deleting them for good (deletion.ts), the archive policy and its switch (archive-policy.ts),
  * and starting and stopping an impersonation. admin.ts
  * decides and audits; this turns the result into the session cookie.
  */
 import {
+  AdminEndAccessResultSchema,
   AdminInvitationListSchema,
   AdminInvitationSchema,
   AdminInviteResultSchema,
@@ -57,6 +58,16 @@ adminRoutes.get('/users', async c => {
     limit: limit ? Number(limit) || undefined : undefined,
   })
   return c.json(AdminUserListSchema.parse(list))
+})
+
+adminRoutes.post('/users/:email/end-access', async c => {
+  const result = await admin.endAccess(c.get('deps'), principalOf(c), c.req.param('email'))
+  return c.json(AdminEndAccessResultSchema.parse(result))
+})
+
+adminRoutes.post('/users/:email/restore-access', async c => {
+  await admin.restoreAccess(c.get('deps'), principalOf(c), c.req.param('email'))
+  return c.body(null, 204)
 })
 
 adminRoutes.get('/sites', async c => {

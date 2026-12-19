@@ -30,6 +30,17 @@ export interface User {
   /** every sign-in sets it (upsertUser); absent on users who haven't signed in since it exists */
   lastSignInAt?: string
   /**
+   * When an admin last ended this person's access (`endAccess`, admin.ts): every session, API key
+   * and app connection made at or before it stays dead, even after access is restored.
+   */
+  accessEndedAt?: string
+  /**
+   * Set while an admin has denied this person (`endAccess`): their standing is `none` whatever the
+   * email policy or an invitation says, so they can't sign in or use any credential. Restoring
+   * access removes it.
+   */
+  accessDeniedAt?: string
+  /**
    * Never stored: set on the signed-in user of a request whose standing is `guest`
    * (auth/standing.ts), so policy (`userActor`, `principalOf`) sees it wherever the user goes.
    */
@@ -54,6 +65,8 @@ export interface UserSummary {
   createdAt: string | null
   /** to the day: the first sign-in of the UTC day of the last one (the user record is exact) */
   lastSignInAt: string | null
+  /** a copy of the user's `accessDeniedAt`, for the list (the user record decides) */
+  accessDeniedAt?: string
 }
 
 export type AuditAction =
@@ -61,6 +74,10 @@ export type AuditAction =
   | 'impersonation.stop'
   | 'invitation.create'
   | 'invitation.revoke'
+  /** an admin ended someone's access: their sessions, keys and app connections (`target`) */
+  | 'access.end'
+  /** an admin restored someone's access after ending it (`target`) */
+  | 'access.restore'
   | 'site.change'
   | 'site.open'
   /** a version with a site server went live (publication, rollback): who, which site and version */
@@ -400,6 +417,13 @@ export interface SiteRecord {
    * last saved by code without revisions.
    */
   revision?: number
+  /**
+   * When a delete of the site began (deletion.ts `removeTarget`): from then on every save is
+   * refused (`writeSite`, sites.ts) and its routes are kept gone (route-sync.ts), so nothing
+   * written while the delete runs outlives it. Set by the delete's own save, never cleared: the
+   * record goes with the delete, and a restore creates the site without it.
+   */
+  deleting?: string
   createdAt: string
   updatedAt: string
 }
@@ -435,6 +459,12 @@ export interface SiteServerState {
    * live, ends the wait.
    */
   awaiting?: { versionId: string; secrets: string[] }
+  /**
+   * The generation of the server's site data token (`FLING_DATA_TOKEN`, servers/data-route.ts):
+   * one more each time a server version goes live and each time the site's owners or publishers
+   * change, so a token read before then stops working. Absent counts as 0.
+   */
+  dataGen?: number
 }
 
 /**
@@ -846,6 +876,8 @@ export interface UploadFileRecord {
   encoding: 'utf8' | 'base64'
   /** parts 0..parts-1 are at uploadPartKey(uploadId, path, n) */
   parts: number
+  /** the bytes of its parts, as sent (absent: none counted) */
+  bytes?: number
   expiresAt: string
 }
 
@@ -916,6 +948,10 @@ export interface Store extends NotificationStore {
     limit: number
     cursor?: string
   }): Promise<{ users: UserSummary[]; cursor?: string }>
+  /** Deny the user from `at` (`accessEndedAt`, `accessDeniedAt`); false when there is no such user. */
+  endUserAccess(email: string, at: string): Promise<boolean>
+  /** Lift the deny (removes `accessDeniedAt`), keeping `accessEndedAt`; false when no such user. */
+  restoreUserAccess(email: string): Promise<boolean>
 
   // --- audit (admin actions) ---
   /** The site secrets of a site, by name. */
@@ -1342,10 +1378,14 @@ export interface Store extends NotificationStore {
   /** Start (or restart) a file: parts = 1. */
   putUploadFile(file: UploadFileRecord): Promise<void>
   /**
-   * Reserve the next part of a file (creating it when absent). Returns the new part count (the
-   * part to write is count-1), or null when the file exists with a different encoding.
+   * Reserve the next part of a file (creating it when absent), adding its `bytes` to the file's.
+   * Returns the new part count (the part to write is count-1), or null when the file exists with a
+   * different encoding.
    */
-  appendUploadPart(file: Omit<UploadFileRecord, 'parts'>): Promise<number | null>
+  appendUploadPart(
+    file: Omit<UploadFileRecord, 'parts' | 'bytes'>,
+    bytes?: number
+  ): Promise<number | null>
   listUploadFiles(uploadId: string): Promise<UploadFileRecord[]>
 }
 

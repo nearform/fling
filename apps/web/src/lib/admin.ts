@@ -33,6 +33,15 @@ export function impersonateBlocked(me: Me, user: AdminUser): string | null {
   return null
 }
 
+/**
+ * What Admin → Users offers for `user`'s access: End access, Restore access while it is ended, or
+ * nothing on your own row.
+ */
+export function accessActionOf(me: Me, user: AdminUser): 'end' | 'restore' | null {
+  if (user.email === me.email) return null
+  return user.denied ? 'restore' : 'end'
+}
+
 /** Where the Admin item and the end of an impersonation lead. */
 export const ADMIN_USERS_PATH = '/admin/users'
 

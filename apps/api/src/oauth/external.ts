@@ -5,13 +5,19 @@
  *
  * A token is accepted when it is a JWT (`typ: at+jwt`, ES256 or RS256) signed by a key from the
  * server's JWKS (`jwks_uri` in its RFC 8414 metadata), with `iss` = the server and `aud` = this
- * resource, and names the person by `email`. Who may then use Fling is still decided by standing.
+ * resource, and names the person by a verified `email`. The person is then admitted exactly as an
+ * OIDC sign-in would be (`admitIdentity`, auth/identity.ts): `email_verified` must be true (a
+ * missing claim counts only with OIDC_ASSUME_EMAIL_VERIFIED), an `hd` claim must match the email's
+ * domain, and standing decides.
  *
  * The keys are cached and re-read when a token names a key the cache lacks (a rotation), at most
  * once a minute.
  */
 import { createLocalJWKSet, type JSONWebKeySet, jwtVerify } from 'jose'
+import { admitIdentity } from '../auth/identity.ts'
+import { standingOf } from '../auth/standing.ts'
 import type { Config } from '../config.ts'
+import type { Store } from '../store/types.ts'
 import { mcpResource } from './tokens.ts'
 
 const KEYS_TTL_MS = 60 * 60 * 1000
@@ -57,12 +63,19 @@ async function keysFor(doFetch: Fetch, issuer: string, refresh: boolean) {
   return (cached as CachedKeys).jwks
 }
 
-/** Who the token is for, or null when it isn't a valid token from the outside server. */
+/**
+ * Who the token is for and when it was issued (epoch ms, when it says), or null when it isn't a
+ * valid token from the outside server or names no one admitted here.
+ */
 export async function verifyExternalToken(
-  deps: { config: Config; fetch?: Fetch },
+  deps: {
+    config: Config
+    store: Pick<Store, 'getInvitation' | 'isNamedAnywhere' | 'getUser'>
+    fetch?: Fetch
+  },
   token: string,
   now: Date
-): Promise<{ email: string } | null> {
+): Promise<{ email: string; issuedAt?: number } | null> {
   const issuer = deps.config.mcpAuthorizationServer
   if (!issuer) return null
   const doFetch = deps.fetch ?? fetch
@@ -85,9 +98,25 @@ export async function verifyExternalToken(
       if ((err as { code?: string }).code !== 'ERR_JWKS_NO_MATCHING_KEY') throw err
       result = await verify(true)
     }
-    const email = result.payload.email
+    const { email, email_verified, hd, sub, iat } = result.payload
     if (typeof email !== 'string' || !email.includes('@')) return null
-    return { email: email.toLowerCase() }
+    const { config } = deps
+    const admitted = admitIdentity(
+      {
+        subject: typeof sub === 'string' ? sub : '',
+        email,
+        ...(typeof email_verified === 'boolean' ? { emailVerified: email_verified } : {}),
+        ...(typeof hd === 'string' ? { hd } : {}),
+      },
+      {
+        allowedDomains: config.allowedEmailDomains,
+        allowedEmails: config.allowedEmails,
+        assumeEmailVerified: config.oidc.assumeEmailVerified,
+      },
+      await standingOf(deps, email.trim().toLowerCase())
+    )
+    if (!admitted.ok) return null
+    return { email: admitted.email, ...(typeof iat === 'number' ? { issuedAt: iat * 1000 } : {}) }
   } catch (err) {
     const code = (err as { code?: string }).code
     if (!code?.startsWith('ERR_J')) {

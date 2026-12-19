@@ -5,6 +5,8 @@
  */
 import {
   type AccessLevel,
+  type AdminEndAccessResult,
+  AdminEndAccessResultSchema,
   type AdminInvitation,
   type AdminInvitationList,
   AdminInvitationListSchema,
@@ -644,6 +646,18 @@ export const api = {
   revokeInvitation: (email: string): Promise<AdminInvitation> =>
     request(`/api/admin/invitations/${encodeURIComponent(email)}`, AdminInvitationSchema, {
       method: 'DELETE',
+    }),
+  /** End `email`'s access: their sessions, API keys, app connections and site cookies. */
+  endAccess: (email: string): Promise<AdminEndAccessResult> =>
+    request(
+      `/api/admin/users/${encodeURIComponent(email)}/end-access`,
+      AdminEndAccessResultSchema,
+      { method: 'POST' }
+    ),
+  /** Lift the deny on `email`: they can sign in again; what ended stays ended. */
+  restoreAccess: (email: string): Promise<void> =>
+    request(`/api/admin/users/${encodeURIComponent(email)}/restore-access`, ignoreBody, {
+      method: 'POST',
     }),
   async adminAudit(): Promise<AuditEntry[]> {
     const { entries } = await request('/api/admin/audit', AuditListSchema)

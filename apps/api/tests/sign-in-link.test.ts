@@ -84,6 +84,19 @@ async function linkFor(env: Env, email: string, ret?: string) {
 }
 
 describe('asking for a link', () => {
+  it('answers a denied address as any other, and mails nothing, though it is invited', async () => {
+    const env = world()
+    await invite(env, PAT)
+    await env.store.upsertUser(
+      { email: PAT, name: 'Pat', picture: null, preferredSlug: 'pat' },
+      env.deps.clock.now().toISOString()
+    )
+    await env.store.endUserAccess(PAT, env.deps.clock.now().toISOString())
+    const res = await ask(env, { email: PAT })
+    expect([res.status, await res.text()]).toEqual([202, ''])
+    expect(env.mailer.sent).toHaveLength(0)
+  })
+
   it('is on with INVITES, and advertised as the invites capability', async () => {
     const on = await (await world().app.request(INSTANCE_METADATA_PATH)).json()
     expect(on.capabilities.invites).toBe(true)

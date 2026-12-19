@@ -133,6 +133,20 @@ describe('standingOf', () => {
   })
 })
 
+describe('a denied address', () => {
+  it('has no standing whatever admits it: the policy, ADMIN_EMAILS or an invitation', async () => {
+    const env = setup({ ...INVITES, adminEmails: ['boss@example.test'] })
+    await invite(env, OUTSIDER, 'member')
+    for (const email of ['anyone@example.test', 'boss@example.test', OUTSIDER]) {
+      await createUser(env, email)
+      await env.store.endUserAccess(email, env.deps.clock.now().toISOString())
+      expect(await standingOf(env.deps, email)).toBe('none')
+      await env.store.restoreUserAccess(email)
+      expect(await standingOf(env.deps, email)).toBe('member')
+    }
+  })
+})
+
 describe('with invitations off', () => {
   it('admits by the configuration alone: an invitation is no standing', async () => {
     const env = setup({ invites: false })

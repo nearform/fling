@@ -1,19 +1,28 @@
 /**
  * Admin → Users (admins only; the API answers 404 to anyone else): every user of the instance, by
  * email, searched by email prefix and paged with "Load more"; Impersonate (with a confirmation)
- * on everyone but yourself and other admins; guests marked (invited from outside by a share or a
- * group). Each user's Sites link opens All sites narrowed to the sites they own or publish. The
+ * on everyone but yourself and other admins; End access (with a confirmation) on everyone but
+ * yourself, which signs them out everywhere (sessions, API keys, app connections, site cookies)
+ * and keeps them out until Restore access, shown in its place, lets them back; their sites stay.
+ * Guests are marked (invited from outside by a share or a group), and so is ended access. Each
+ * user's Sites link opens All sites narrowed to the sites they own or publish. The
  * last sign-in is to the day: the users index is written once a day per user, not on every sign-in
  * (store/records.ts `upsertUser`). What admins did is on Admin → Audit.
  */
 import type { AdminUser } from '@fling/shared'
-import { EyeIcon, MagnifyingGlassIcon, UsersIcon } from '@heroicons/react/24/outline'
+import {
+  ArrowUturnLeftIcon,
+  EyeIcon,
+  MagnifyingGlassIcon,
+  NoSymbolIcon,
+  UsersIcon,
+} from '@heroicons/react/24/outline'
 import { useDeferredValue, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ConfirmModal } from '../components/ConfirmModal'
 import { PageHeader } from '../components/PageHeader'
-import { useAdminUsers, useImpersonation, useMe } from '../hooks/queries'
-import { allSitesOf, impersonateBlocked, showsAdmin } from '../lib/admin'
+import { useAccessActions, useAdminUsers, useImpersonation, useMe } from '../hooks/queries'
+import { accessActionOf, allSitesOf, impersonateBlocked, showsAdmin } from '../lib/admin'
 import { errorMessage } from '../lib/api'
 import { daysAgo, fullDate, timeAgo, utcDate } from '../lib/format'
 
@@ -31,11 +40,17 @@ function OnDay({ iso, never }: { iso: string | null; never: string }) {
 function UsersTable({
   users,
   blocked,
+  accessAction,
   onImpersonate,
+  onEndAccess,
+  onRestoreAccess,
 }: {
   users: AdminUser[]
   blocked: (u: AdminUser) => string | null
+  accessAction: (u: AdminUser) => 'end' | 'restore' | null
   onImpersonate: (u: AdminUser) => void
+  onEndAccess: (u: AdminUser) => void
+  onRestoreAccess: (u: AdminUser) => void
 }) {
   return (
     <div className="overflow-x-auto">
@@ -68,6 +83,14 @@ function UsersTable({
                         Guest
                       </span>
                     )}
+                    {u.denied && (
+                      <span
+                        className="badge badge-sm badge-error badge-outline"
+                        title="An admin ended their access: they can't sign in until it is restored"
+                      >
+                        Access ended
+                      </span>
+                    )}
                   </div>
                   <div className="truncate text-xs text-secondary">{u.email}</div>
                 </td>
@@ -87,18 +110,40 @@ function UsersTable({
                   </Link>
                 </td>
                 <td className="text-right">
-                  {why ? (
-                    <span className="text-xs text-muted">{why}</span>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      onClick={() => onImpersonate(u)}
-                    >
-                      <EyeIcon className="size-4" />
-                      Impersonate
-                    </button>
-                  )}
+                  <div className="flex items-center justify-end gap-1">
+                    {why ? (
+                      <span className="text-xs text-muted">{why}</span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => onImpersonate(u)}
+                      >
+                        <EyeIcon className="size-4" />
+                        Impersonate
+                      </button>
+                    )}
+                    {accessAction(u) === 'end' && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm text-error"
+                        onClick={() => onEndAccess(u)}
+                      >
+                        <NoSymbolIcon className="size-4" />
+                        End access
+                      </button>
+                    )}
+                    {accessAction(u) === 'restore' && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => onRestoreAccess(u)}
+                      >
+                        <ArrowUturnLeftIcon className="size-4" />
+                        Restore access
+                      </button>
+                    )}
+                  </div>
                 </td>
               </tr>
             )
@@ -115,7 +160,10 @@ export default function AdminUsers() {
   const q = useDeferredValue(search.trim().toLowerCase())
   const users = useAdminUsers(q, showsAdmin(me))
   const { start } = useImpersonation()
+  const access = useAccessActions()
   const [pending, setPending] = useState<AdminUser | null>(null)
+  const [ending, setEnding] = useState<AdminUser | null>(null)
+  const [restoring, setRestoring] = useState<AdminUser | null>(null)
 
   if (!me || !showsAdmin(me)) {
     return (
@@ -133,7 +181,7 @@ export default function AdminUsers() {
       <div className="space-y-4">
         <PageHeader
           title="Users"
-          description="Everyone who has signed in to this instance. Impersonate someone to see and do what they do, for up to an hour."
+          description="Everyone who has signed in to this instance. Impersonate someone to see and do what they do, for up to an hour, or end their access to sign them out everywhere and keep them out."
         />
       </div>
 
@@ -164,7 +212,10 @@ export default function AdminUsers() {
             <UsersTable
               users={rows}
               blocked={u => impersonateBlocked(me, u)}
+              accessAction={u => accessActionOf(me, u)}
               onImpersonate={setPending}
+              onEndAccess={setEnding}
+              onRestoreAccess={setRestoring}
             />
           )}
         </div>
@@ -205,6 +256,52 @@ export default function AdminUsers() {
         onCancel={() => setPending(null)}
         onConfirm={() => {
           if (pending) start.mutate(pending.email, { onError: () => setPending(null) })
+        }}
+      />
+
+      <ConfirmModal
+        isOpen={ending !== null}
+        title={`End ${ending?.name ?? ''}'s access?`}
+        message={
+          <div className="space-y-2">
+            <p>
+              <strong>{ending?.email}</strong> is signed out everywhere and can't sign in again
+              until an admin restores their access: their browser sessions, CLI logins and connected
+              apps stop working, and so do their passes to members' sites.
+            </p>
+            <p className="text-sm text-secondary">
+              Their sites, groups and data stay. This is recorded, with your email.
+            </p>
+          </div>
+        }
+        confirmText="End access"
+        confirmButtonClass="btn-error"
+        isLoading={access.end.isPending}
+        onCancel={() => setEnding(null)}
+        onConfirm={() => {
+          if (ending) access.end.mutate(ending.email, { onSettled: () => setEnding(null) })
+        }}
+      />
+
+      <ConfirmModal
+        isOpen={restoring !== null}
+        title={`Restore ${restoring?.name ?? ''}'s access?`}
+        message={
+          <div className="space-y-2">
+            <p>
+              <strong>{restoring?.email}</strong> can sign in again, if the sign-in rules still let
+              them in. Their old sessions, CLI logins and connected apps stay ended: they sign in
+              afresh.
+            </p>
+            <p className="text-sm text-secondary">This is recorded, with your email.</p>
+          </div>
+        }
+        confirmText="Restore access"
+        isLoading={access.restore.isPending}
+        onCancel={() => setRestoring(null)}
+        onConfirm={() => {
+          if (restoring)
+            access.restore.mutate(restoring.email, { onSettled: () => setRestoring(null) })
         }}
       />
     </div>

@@ -8,6 +8,7 @@
  * known-length bodies), and Headers (R2's conditional and range reads) don't cross the proxy.
  */
 import { readdirSync, readFileSync } from 'node:fs'
+import { builtinModules } from 'node:module'
 import { join } from 'node:path'
 import type { D1Database, KVNamespace, R2Bucket } from '@cloudflare/workers-types'
 import { build } from 'esbuild'
@@ -20,7 +21,11 @@ export const COMPATIBILITY = {
   compatibilityFlags: ['nodejs_compat'],
 }
 
-/** Bundle a Worker entry for workerd (`node:*` stays external: nodejs_compat provides it). */
+/**
+ * Bundle a Worker entry for workerd (`node:*` stays external: nodejs_compat provides it). A
+ * dependency that names a Node built-in without the prefix (sanitize-html's postcss: `path`) gets
+ * it with the prefix, as wrangler's own bundling does with nodejs_compat.
+ */
 export async function bundle(entry: string): Promise<string> {
   const out = await build({
     entryPoints: [entry],
@@ -32,6 +37,25 @@ export async function bundle(entry: string): Promise<string> {
     conditions: ['workerd', 'worker', 'import'],
     mainFields: ['module', 'main'],
     external: ['node:*', 'cloudflare:*'],
+    plugins: [
+      {
+        name: 'node-builtins',
+        setup(b) {
+          const bare = new RegExp(`^(${builtinModules.filter(m => !m.includes(':')).join('|')})$`)
+          // A CommonJS require of one becomes an import, which workerd resolves; a dynamic require
+          // of an external module would throw at runtime.
+          b.onResolve({ filter: bare }, args =>
+            args.kind === 'require-call'
+              ? { path: args.path, namespace: 'node-require' }
+              : { path: `node:${args.path}`, external: true }
+          )
+          b.onLoad({ filter: /.*/, namespace: 'node-require' }, args => ({
+            contents: `import * as m from 'node:${args.path}'; module.exports = m.default ?? m`,
+            loader: 'js',
+          }))
+        },
+      },
+    ],
     logLevel: 'silent',
   })
   return out.outputFiles[0]?.text ?? ''

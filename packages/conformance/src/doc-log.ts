@@ -1,13 +1,20 @@
 /**
  * DocLog conformance: the docs' logs (@fling/api/doc-log) over a Table adapter, so a doc's entries
  * behave the same on every backend: appended in order with the next `seq`, read after a cursor,
- * appends racing each other all kept, docs kept apart, a doc dropped, compaction to what `keep` returns with later
+ * appends racing each other all kept, an append only after the entry it was read at (`ifLast`) one
+ * of a race, docs kept apart, a doc dropped, compaction to what `keep` returns with later
  * appends read after it, a cursor older than the snapshot told to start again, and entries near
  * the size limit, several of them in one snapshot. Each test uses new random doc names, so a shared
  * table needs no cleanup.
  */
 import { randomUUID } from 'node:crypto'
-import { APPEND_MAX, type DocLog, type DocLogInput, ENTRY_MAX_BYTES } from '@fling/api/doc-log'
+import {
+  APPEND_MAX,
+  AppendConflict,
+  type DocLog,
+  type DocLogInput,
+  ENTRY_MAX_BYTES,
+} from '@fling/api/doc-log'
 import { TableDocLog } from '@fling/api/doc-log/table'
 import { ApiError } from '@fling/api/errors'
 import type { Table } from '@fling/api/table'
@@ -105,6 +112,30 @@ export function docLogConformance(name: string, factory: () => Table | Promise<T
       for (const i of [1, 3, 5, 7]) {
         expect(bodies.indexOf(`${i}b`)).toBe(bodies.indexOf(`${i}a`) + 1)
       }
+    })
+
+    it('appends ifLast only while that is still the last entry: one of a race lands', async () => {
+      const docs = await log()
+      const doc = newDoc()
+      await docs.append(doc, [entry('a')])
+      const [b] = await docs.append(doc, [entry('b')], { ifLast: 1 })
+      expect(b?.seq).toBe(2)
+      await expect(docs.append(doc, [entry('late')], { ifLast: 1 })).rejects.toBeInstanceOf(
+        AppendConflict
+      )
+      const raced = await Promise.allSettled(
+        Array.from({ length: 4 }, (_, i) => docs.append(doc, [entry(`r${i}`)], { ifLast: 2 }))
+      )
+      expect(raced.filter(r => r.status === 'fulfilled')).toHaveLength(1)
+      for (const r of raced) {
+        if (r.status === 'rejected') expect(r.reason).toBeInstanceOf(AppendConflict)
+      }
+      expect((await docs.read(doc)).entries.map(e => e.seq)).toEqual([1, 2, 3])
+      // a compaction keeps the last seq, so what was read before it can still append
+      await docs.compact(doc, e => e.slice(-1))
+      const [d] = await docs.append(doc, [entry('d')], { ifLast: 3 })
+      expect(d?.seq).toBe(4)
+      expect((await docs.read(doc)).entries.map(e => e.seq)).toEqual([3, 4])
     })
 
     it('refuses too many entries at once, an entry that is too big and a bad doc name', async () => {

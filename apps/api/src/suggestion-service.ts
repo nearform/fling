@@ -18,8 +18,12 @@
  * Making one (`createSuggestion`) checks it against the version being served: the shell's
  * `versionId` must be the target's current one, and the block must be in the file as the shell
  * hashed it (`blockInFile`, `hash`), else 409 `stale`. Its new contents are cleaned again here
- * (`cleanSuggestion`, 400 `invalid_suggestion` when they can't take the block's place), and the
- * summaries the panel and the credit show are made from the file and the cleaned contents.
+ * (`cleanSuggestion`, 400 `invalid_suggestion` when they can't take the block's place: a block the
+ * editor doesn't offer, a <script> or <style> among them), and the summaries the panel and the
+ * credit show are made from the file and the cleaned contents. A target holds so many suggestions,
+ * so many from one person and so many bytes of them (409 `too_many_suggestions`), checked and
+ * appended atomically (`appendWithRoom`), and its log is compacted when it holds much more than
+ * they need.
  *
  * Publishing accepted (`publishSuggestions`) splices the chosen open suggestions into the current
  * version's bytes (`applySuggestions`, bytes outside each block untouched) and publishes just the
@@ -53,6 +57,7 @@ import {
   siteUrl,
   type VersionSuggestions,
 } from '@fling/shared'
+import { AppendConflict } from './doc-log/types.ts'
 import { ApiError, badRequest, conflict, notFound } from './lib/errors.ts'
 import { newId } from './lib/ids.ts'
 import { isLivePath, requireTarget } from './paths.ts'
@@ -62,10 +67,16 @@ import { actorOn, resolveSite } from './sites.ts'
 import type { SiteRecord, User } from './store/types.ts'
 import {
   appendSuggestions,
+  compactSuggestions,
+  entryBytes,
+  ownReplaced,
   planTakeIn,
   readSuggestions,
+  readSuggestionsLog,
   readVersionSuggestions,
+  type SuggestedBody,
   type Suggestion,
+  type SuggestionsLog,
   staleSuggestions,
   suggestEditsOn,
   suggestionsChanged,
@@ -75,8 +86,107 @@ import {
 import { type Target, targetOf } from './target.ts'
 import type { Deps } from './types.ts'
 
-/** The most suggestions a target holds open at once (open, replaced and rejected together). */
+/** The most suggestions a target holds at once (open, replaced and rejected together). */
 export const SUGGESTIONS_PER_TARGET_MAX = 500
+
+/** The most suggestions one person has waiting on a target at once (open and replaced). */
+export const SUGGESTIONS_PER_AUTHOR_MAX = 100
+
+/** The most a target's suggestions weigh together, as the log keeps them (UTF-8 bytes of JSON). */
+export const SUGGESTIONS_BYTES_PER_TARGET_MAX = 4 * 1024 * 1024
+
+/**
+ * How much more than its suggestions need a target's log may hold before a new suggestion compacts
+ * it: entries (each changed or dropped suggestion leaves one), and their bytes.
+ */
+export const SUGGESTIONS_LOG_SLACK = { entries: 100, bytes: 1024 * 1024 }
+
+/** How often a new suggestion that lost a race for the log checks the caps again. */
+const APPEND_ATTEMPTS = 5
+
+const tooMany = (message: string) => new ApiError(409, 'too_many_suggestions', message)
+
+/**
+ * 409 `too_many_suggestions` unless the target has room for `body` from `by`: the suggestions it
+ * would hold (not counting `by`'s own that it replaces) within SUGGESTIONS_PER_TARGET_MAX and
+ * SUGGESTIONS_BYTES_PER_TARGET_MAX, and `by`'s within SUGGESTIONS_PER_AUTHOR_MAX.
+ */
+function checkRoom(target: Target, log: SuggestionsLog, body: SuggestedBody, by: string) {
+  const { fold } = log
+  const replaced = ownReplaced(fold, body, by)
+  const freed = replaced.reduce((n, s) => n + entryBytes(suggestedBody(s)), 0)
+  const held = fold.open.length + fold.replaced.length + fold.rejected.length - replaced.length
+  if (held >= SUGGESTIONS_PER_TARGET_MAX) {
+    throw tooMany(
+      `${target.what} has ${SUGGESTIONS_PER_TARGET_MAX} suggestions waiting, the most it can have: its owners take them in or reject some first`
+    )
+  }
+  if (log.bytes - freed + entryBytes(body) > SUGGESTIONS_BYTES_PER_TARGET_MAX) {
+    throw tooMany(
+      `${target.what} has as much in suggestions waiting as it can hold (${SUGGESTIONS_BYTES_PER_TARGET_MAX / 1024 / 1024} MB): its owners take them in or reject some first`
+    )
+  }
+  const mine = [...fold.open, ...fold.replaced].filter(s => s.by === by).length - replaced.length
+  if (mine >= SUGGESTIONS_PER_AUTHOR_MAX) {
+    throw tooMany(
+      `You have ${SUGGESTIONS_PER_AUTHOR_MAX} suggestions waiting on ${target.what}, the most one person can have: drop some, or wait for its owners to take them in or reject them`
+    )
+  }
+}
+
+/** A suggestion as its `suggested` entry has it, to weigh it as the log does. */
+const suggestedBody = (s: Suggestion): SuggestedBody => ({
+  id: s.id,
+  file: s.file,
+  chain: s.chain,
+  blockKey: s.blockKey,
+  kind: s.kind,
+  table: s.table,
+  beforeHash: s.beforeHash,
+  after: s.after,
+  beforeText: s.beforeText,
+  afterText: s.afterText,
+})
+
+/**
+ * Appends a new suggestion once the target has room for it (`checkRoom`), compacting the log first
+ * when it holds much more than its suggestions need (SUGGESTIONS_LOG_SLACK). The append lands only
+ * if nothing was appended since the caps were checked (`ifLast`), so racing suggestions never take
+ * the target past them; one that loses reads and checks again.
+ */
+async function appendWithRoom(
+  deps: Deps,
+  target: Target,
+  doc: string,
+  by: string,
+  at: string,
+  body: SuggestedBody
+) {
+  for (let attempt = 0; attempt < APPEND_ATTEMPTS; attempt++) {
+    const log = await readSuggestionsLog(deps.docLog, doc)
+    if (
+      log.waste.entries >= SUGGESTIONS_LOG_SLACK.entries ||
+      log.waste.bytes >= SUGGESTIONS_LOG_SLACK.bytes
+    ) {
+      await compactSuggestions(deps.docLog, doc)
+    }
+    checkRoom(target, log, body, by)
+    try {
+      const [logged] = await appendSuggestions(
+        deps.docLog,
+        doc,
+        by,
+        at,
+        [{ kind: 'suggested', body }],
+        { ifLast: log.last }
+      )
+      return logged
+    } catch (err) {
+      if (!(err instanceof AppendConflict)) throw err
+    }
+  }
+  throw new ApiError(429, 'busy', 'Too many changes at once: try again in a moment')
+}
 
 /** 404 unless the instance has suggested edits on. */
 export function requireSuggestEdits(deps: Deps) {
@@ -281,19 +391,8 @@ export async function createSuggestion(
     )
   }
   const doc = suggestionsDoc(target.storage)
-  const fold = await readSuggestions(deps.docLog, doc)
-  if (
-    fold.open.length + fold.replaced.length + fold.rejected.length >=
-    SUGGESTIONS_PER_TARGET_MAX
-  ) {
-    throw new ApiError(
-      409,
-      'too_many_suggestions',
-      `${target.what} has ${SUGGESTIONS_PER_TARGET_MAX} suggestions waiting, the most it can have: its owners take them in or reject some first`
-    )
-  }
   const at = deps.clock.now().toISOString()
-  const body = {
+  const body: SuggestedBody = {
     id: newId(),
     file: s.file,
     chain,
@@ -305,9 +404,7 @@ export async function createSuggestion(
     beforeText: summarise(before, s.table),
     afterText: summarise(after, s.table),
   }
-  const [logged] = await appendSuggestions(deps.docLog, doc, user.email, at, [
-    { kind: 'suggested', body },
-  ])
+  const logged = await appendWithRoom(deps, target, doc, user.email, at, body)
   await suggestionsChanged(deps, site.id)
   const made: Suggestion = {
     ...body,

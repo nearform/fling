@@ -11,6 +11,7 @@
  * as parse5 reports them.
  */
 import { parse } from 'parse5'
+import { mayHoldBlocks, takesSuggestion } from './clean-rules.ts'
 
 /** One level of a chain: the element's tag and its 1-based position among siblings of that tag. */
 export type Step = [tag: string, n: number]
@@ -31,6 +32,7 @@ export const chainKey = (chain: Chain) => chain.map(([tag, n]) => `${tag}:${n}`)
 interface P5Node {
   nodeName: string
   tagName?: string
+  namespaceURI?: string
   childNodes?: P5Node[]
   sourceCodeLocation?: {
     startOffset: number
@@ -52,17 +54,22 @@ function bodyOf(source: string): P5Node | null {
   return body
 }
 
+const HTML_NS = 'http://www.w3.org/1999/xhtml'
+
 /**
  * The range a suggestion of `kind` replaces, or null when the chain names no element the file
  * spells out. Elements the parser implied (a <tbody> the file never wrote, a <body> with no tag)
- * have no start tag in the file, so there is nothing to splice.
+ * have no start tag in the file, so there is nothing to splice. Nor is there a block in, or at,
+ * an element that holds none (`mayHoldBlocks`: code, raw text, media, forms) or anything outside
+ * HTML (an <svg>'s or <math>'s parts): text spliced there would not be text.
  */
 export function range(source: string, chain: Chain, kind: Kind): Range | null {
   let node = bodyOf(source)
   if (!node || chain.length === 0) return null
   for (const [tag, n] of chain) {
+    if (!mayHoldBlocks(tag)) return null
     const next: P5Node | undefined = (node.childNodes ?? []).filter(c => c.tagName === tag)[n - 1]
-    if (!next) return null
+    if (!next || next.namespaceURI !== HTML_NS) return null
     node = next
   }
   const loc = node.sourceCodeLocation
@@ -88,6 +95,8 @@ export async function hash(text: string): Promise<string> {
 export interface Splice {
   chain: Chain
   kind: Kind
+  /** a table's suggestion, holding its contents (absent: whether the chain ends at a <table>) */
+  table?: boolean
   /** hash() of the block as it was in the file when the suggestion was made */
   beforeHash: string
   /** the block's new contents (inner) or the new element (outer), already cleaned */
@@ -123,7 +132,9 @@ const overlaps = (a: Range, b: Range) =>
  * offsets hold. Every character outside the replaced ranges is left as it was.
  *
  * The latest suggestion to a block wins, so when two ranges overlap (a cell's suggestion inside a
- * table's) the one later in `list` is applied and the earlier one is reported stale.
+ * table's) the one later in `list` is applied and the earlier one is reported stale. One to a
+ * block the editor doesn't offer, or in a shape it doesn't take there (`takesSuggestion`), is
+ * stale too, however it was stored.
  */
 export async function applySuggestions<T extends Splice>(
   source: string,
@@ -133,7 +144,9 @@ export async function applySuggestions<T extends Splice>(
   const stale: T[] = []
   const found = await Promise.all(
     list.map(async s => {
-      const r = range(source, s.chain, s.kind)
+      const table = s.table ?? s.chain.at(-1)?.[0] === 'table'
+      const takes = takesSuggestion({ chain: s.chain, kind: s.kind, table })
+      const r = takes ? range(source, s.chain, s.kind) : null
       const ok = r !== null && (await hash(source.slice(r.start, r.end))) === s.beforeHash
       return { s, r: ok ? r : null }
     })

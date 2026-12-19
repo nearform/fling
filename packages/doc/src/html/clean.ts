@@ -23,6 +23,7 @@ import {
   type Shape,
   shapeOf,
   tagsFor,
+  takesSuggestion,
   URL_ATTR,
 } from './clean-rules.ts'
 import type { Chain, Kind } from './source.ts'
@@ -113,7 +114,8 @@ export function cleanCore(html: string, shape: Shape): string {
 }
 
 /**
- * Cleans a suggestion for the file, or null when it can't take the place it names: a suggestion
+ * Cleans a suggestion for the file, or null when it can't take the place it names: a block the
+ * editor doesn't offer, or one it doesn't take in that shape (`takesSuggestion`), and a suggestion
  * that replaces the whole element must be one list and nothing else.
  */
 export function cleanSuggestion(s: {
@@ -122,6 +124,7 @@ export function cleanSuggestion(s: {
   table: boolean
   after: string
 }): string | null {
+  if (!takesSuggestion(s)) return null
   const html = cleanCore(s.after, shapeOf(s))
   if (s.kind === 'inner') return html
   const nodes = parseFragment(html).childNodes

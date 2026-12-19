@@ -5,7 +5,7 @@ order: 15
 summary: Let reviewers change a page's text, lists and tables in place; you choose what to take in.
 requires: [suggestEdits]
 sources: [apps/api/src/suggestion-service.ts, apps/api/src/suggestions.ts, apps/api/src/pull.ts, apps/api/src/policy.ts, packages/shared/src/suggest*.ts, packages/doc/src/html/**, apps/web/src/pages/Review.tsx, apps/web/src/components/review/**, apps/web/src/components/site/SiteSuggest.tsx, apps/web/src/components/site/VersionCredit.tsx, apps/web/src/lib/suggest*.ts, apps/web/src/review-shell-main.ts, apps/cli/src/commands/suggestions*, apps/cli/src/commands/pull.ts, packages/shared/src/mcp-tools.ts, packages/shared/src/mcp/**]
-verified: 04c5651
+verified: 3a78aac
 ---
 
 On an HTML site, the people you choose can change a page's text, lists and tables right on the
@@ -93,10 +93,11 @@ takes you back to Comment.
 
 **Which blocks take suggestions.** Paragraphs, headings, list items, table cells and simple lists.
 A whole table becomes the suggestion once you add or remove a row or column; a table with merged
-cells takes new and deleted rows only. Code, images, forms and embedded pages are left
-alone. Nor does anything the page's script draws or changes after it loads take a suggestion: a
-suggestion changes the page's file, and that isn't in it. In Suggest, such blocks have a grey
-dashed outline, and pointing at one says why it can't take a suggestion. The **Suggestions** tab
+cells takes new and deleted rows only. Code, scripts and styles, images and other media, form
+fields and buttons, drawings (SVG), formulas (MathML) and embedded pages are left alone, and so is
+everything inside them. Nor does anything the page's script draws or changes after it loads take a
+suggestion: a suggestion changes the page's file, and that isn't in it. In Suggest, a text block that can't
+take a suggestion has a grey dashed outline, and pointing at one says why. The **Suggestions** tab
 ends with how many of the page's blocks can.
 
 **See suggestions.** The panel's **Suggestions** tab lists them, oldest first, each with who made
@@ -140,14 +141,19 @@ they typed and **Dismiss**.
   text, lists or tables. Change it in its source, with your agent.
 - **"That block changed since this page loaded"**: someone published since you opened the page.
   Reload it and suggest again.
-- **A suggestion marked Stale**: its block changed in a later publish, so it won't be taken in. Its
-  author can redo it or drop it.
+- **A suggestion marked Stale**: its block changed in a later publish, or it names a block that
+  can't take suggestions, so it won't be taken in. Its author can redo it or drop it.
 - **"Someone published the site since these suggestions were checked"**: **Publish accepted** found
   a newer version. The list has been checked again: look it over and publish.
 - **"None of those suggestions fits the page as it is now"**: every one you chose is stale.
 - **"suggestions waiting, the most it can have"**: a site, or a Path, holds up to
   {{fact:suggestions-max}} suggestions at once, counting those rejected since its last version.
   Publish a version that takes some in.
+- **"as much in suggestions waiting as it can hold"**: a site's, or a Path's, suggestions hold up
+  to {{fact:suggestions-size-max}} in all. Publish a version that takes some in.
+- **"the most one person can have"**: one person keeps up to {{fact:suggestions-per-person-max}}
+  suggestions waiting on a site, or a Path. Drop some of yours, or ask an owner to take them in or
+  reject them. Changing one of yours again still works.
 - **A deploy says some suggestions were skipped**: they were rejected or dropped after you pulled,
   or their block changed. Your files still hold their changes, so the new version has them; only
   the credit leaves them out.

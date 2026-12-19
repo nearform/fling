@@ -15,7 +15,9 @@
  * Appending reads the last entry's `seq` and writes the next ones `ifAbsent`, all in one
  * `transact`; an append that lost a race reads again and writes after the winner. An entry is
  * written at a `seq` only once every lower one exists, so a reader that read up to some `seq`
- * never finds one below it later: cursors are safe.
+ * never finds one below it later: cursors are safe. An append `ifLast` tries once, at the `seq`
+ * after it: it loses when the last entry is another, when its first `seq` is taken, and when a
+ * compaction already covers that `seq` (it deleted the entry there; what landed is deleted again).
  *
  * Compacting writes a new snapshot (its parts under a new `gen`, each at most PART_MAX_BYTES), then
  * puts it in force by writing `H`, conditional on the `gen` it read (`ifAbsent` for the first), so
@@ -47,6 +49,7 @@ import {
 } from '../table/types.ts'
 import {
   APPEND_MAX,
+  AppendConflict,
   DOC_MAX_BYTES,
   type DocLog,
   type DocLogCompaction,
@@ -136,22 +139,37 @@ const entryOf = (item: TableItem): DocLogEntry => ({
 export class TableDocLog implements DocLog {
   constructor(private table: Table) {}
 
-  async append(doc: string, entries: readonly DocLogInput[]): Promise<DocLogEntry[]> {
+  async append(
+    doc: string,
+    entries: readonly DocLogInput[],
+    opts: { ifLast?: number } = {}
+  ): Promise<DocLogEntry[]> {
     checkDoc(doc)
     if (entries.length === 0) return []
     if (entries.length > APPEND_MAX) {
       throw badRequest(`An append takes at most ${APPEND_MAX} entries`)
     }
     const bodies = entries.map(bodyText)
+    const { ifLast } = opts
     for (let attempt = 0; attempt < APPEND_ATTEMPTS; attempt++) {
-      const next = (await this.lastSeq(doc)) + 1
+      const last = await this.lastSeq(doc)
+      if (ifLast !== undefined && last !== ifLast) throw new AppendConflict(doc)
+      const next = last + 1
       const items = entries.map((e, i) => entryItem(doc, next + i, e, bodies[i] as string))
       try {
         if (items.length === 1) await this.table.put(items[0] as TableItem, ifAbsent)
         else await this.table.transact(items.map(put => ({ put, cond: ifAbsent })))
       } catch (err) {
-        if (err instanceof ConditionFailed) continue
-        throw err
+        if (!(err instanceof ConditionFailed)) throw err
+        if (ifLast !== undefined) throw new AppendConflict(doc)
+        continue
+      }
+      if (ifLast !== undefined) {
+        const head = headOf(await this.table.get(pkOf(doc), HEAD))
+        if (head && head.through >= next) {
+          await this.deleteItems(items)
+          throw new AppendConflict(doc)
+        }
       }
       return entries.map((e, i) => ({
         seq: next + i,

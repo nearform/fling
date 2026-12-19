@@ -8,15 +8,20 @@
  *
  * Three roles:
  * - text: an element holding only text and inline elements (a paragraph, heading, cell, a step's
- *   text). Its suggestion replaces its contents, or the whole element once it is made a list.
+ *   text) that is one of the elements a text block may be (TEXT_BLOCKS). Its suggestion replaces
+ *   its contents, or the whole element once it is made a list.
  * - list: a ul or ol whose items hold only text and inline elements, taken as one block so Enter
  *   makes a new item.
  * - table: never clicked itself. Its cells are text blocks until a row or column is added or
  *   removed (tables.ts); from then on the table is the unit and its whole contents are the suggestion.
  *
+ * Code, raw text, media, form controls, embedded documents, SVG, MathML and custom elements are
+ * neither taken nor looked inside (`mayHoldBlocks`). The core accepts a suggestion only on the
+ * blocks found here, in their shapes (`takesSuggestion`), so it turns away nothing the editor offers.
+ *
  * The page is another realm, so nothing here uses instanceof on its nodes.
  */
-import { INLINE } from '../clean-rules.ts'
+import { INLINE, mayHoldBlocks, TEXT_BLOCKS } from '../clean-rules.ts'
 import { type Chain, chainKey, type Kind, range } from '../source.ts'
 import { clean, cleanList, cleanTable } from './clean-browser.ts'
 import { serialise } from './markers.ts'
@@ -64,28 +69,6 @@ export interface Analysis {
   tables: Map<string, Block>
   refused: Refusal[]
 }
-
-/** Elements never taken as blocks nor looked inside: code, media, forms, embedded documents. */
-const SKIP = new Set([
-  'script',
-  'style',
-  'template',
-  'pre',
-  'svg',
-  'iframe',
-  'button',
-  'select',
-  'textarea',
-  'input',
-  'noscript',
-  'video',
-  'audio',
-  'canvas',
-  'object',
-  'math',
-  'img',
-  'picture',
-])
 
 export const CELLS = 'td, th'
 
@@ -187,7 +170,8 @@ export function analyse(doc: Document, source: string): Analysis {
   const visit = (parent: Element) => {
     for (const child of parent.children) {
       const el = child as HTMLElement
-      if (SKIP.has(el.localName) || el.localName.includes('-')) continue
+      // code, raw text, media, form controls, embedded documents, SVG, MathML, custom elements
+      if (!mayHoldBlocks(el.localName)) continue
       if (el.localName === 'table') {
         const shape = simpleTable(el)
         if (shape.ok && !check(el)) {
@@ -208,6 +192,11 @@ export function analyse(doc: Document, source: string): Analysis {
       // an empty cell is still a place to type
       if (!(inlineOnly(el) && (norm(el.textContent) || el.matches(CELLS)))) {
         if (hasOwnText(el)) refuse(el, REASONS.mixed)
+        visit(el)
+        continue
+      }
+      // an element that isn't a text block (a <form>) is looked inside: its parts may be
+      if (!TEXT_BLOCKS.has(el.localName)) {
         visit(el)
         continue
       }

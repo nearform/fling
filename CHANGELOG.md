@@ -13,6 +13,8 @@ Up to 0.6.0, each release was the CLI's alone (tagged `cli-v<version>`).
 
 ## Unreleased
 
+## 0.28.3 (2026-12-19)
+
 - **Site data answers only its own operations.** A site server's call to an operation name that is not one of site data's own (such as a name every JavaScript object inherits) is refused as an unknown operation.
 
 ## 0.28.2 (2026-12-19)

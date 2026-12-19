@@ -7,6 +7,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { strToU8, zipSync } from 'fflate'
 import { afterEach, describe, expect, it } from 'vitest'
 import { runDeploy } from '../src/commands/deploy.ts'
+import { createConfigStore } from '../src/config.ts'
 import { prepareInput } from '../src/inputs.ts'
 import {
   buildManifest,
@@ -17,11 +18,14 @@ import {
 import { createMcpServer } from '../src/mcp.ts'
 import {
   captureError,
+  INSTANCE,
   jsonResponse,
   loggedInStore,
   mockFetch,
   runCleanups,
+  SERVER,
   site,
+  TEST_KEY,
   tempDir,
   testContext,
   writeTree,
@@ -93,6 +97,38 @@ describe('dotfiles', () => {
     await writeTree(root, { '.env': 'A=1', '.dev.vars': 'A=1' })
     for (const f of ['.env', '.dev.vars'])
       expect((await captureError(prepareInput(join(root, f)))).message).toMatch(/is a dotfile/)
+  })
+
+  it('a path through a dot-folder, or into the CLI config folder, is refused outright', async () => {
+    const root = await tempDir()
+    await writeTree(root, {
+      '.fling/config.json': '{}',
+      '.config/app/index.html': '<h1>x</h1>',
+      'flingcfg/config.json': '{}',
+      'site/index.html': '<h1>x</h1>',
+    })
+    for (const p of ['.fling', '.fling/config.json', '.config/app', '.config/app/index.html']) {
+      const e = await captureError(prepareInput(join(root, p)))
+      expect(e.message, p).toMatch(/dot-folder/)
+    }
+    const configDir = join(root, 'flingcfg')
+    for (const p of ['flingcfg', 'flingcfg/config.json']) {
+      const e = await captureError(prepareInput(join(root, p), { configDir }))
+      expect(e.message, p).toMatch(/Fling's own settings/)
+    }
+    await symlink(configDir, join(root, 'innocent'))
+    expect(
+      (await captureError(prepareInput(join(root, 'innocent'), { configDir }))).message
+    ).toMatch(/Fling's own settings/)
+    // The folder you work in may itself sit under a dot-folder (a worktree in .claude/): only the
+    // part of the path below it counts.
+    const work = join(root, '.config/app')
+    await expect(prepareInput(work, { cwd: work, configDir })).resolves.toMatchObject({
+      kind: 'folder',
+    })
+    await expect(prepareInput(join(root, 'site'), { configDir })).resolves.toMatchObject({
+      kind: 'folder',
+    })
   })
 
   it('a zip with .env inside: skipped and reported; macOS junk silently', async () => {
@@ -298,6 +334,28 @@ describe('local MCP fling_publish', () => {
     return client
   }
   const text = (r: unknown) => (r as { content: { text: string }[] }).content[0]?.text ?? ''
+
+  it('fling_deploy refuses the CLI config folder and its file, without calling the API', async () => {
+    const m = mockFetch({})
+    const home = await tempDir()
+    const store = createConfigStore({ dir: join(home, 'flingcfg'), env: {} })
+    await store.putServer(SERVER, { instance: INSTANCE, apiKey: TEST_KEY })
+    const server = createMcpServer({
+      store,
+      fetch: m.fetch,
+      locate: { cwd: home, home, platform: process.platform, env: {} },
+      waitReady: async () => ({ ready: true, waitedMs: 0 }),
+    })
+    const [clientT, serverT] = InMemoryTransport.createLinkedPair()
+    const client = new Client({ name: 'test', version: '0.0.0' })
+    await Promise.all([server.connect(serverT), client.connect(clientT)])
+    for (const path of [store.dir, store.file]) {
+      const res = await client.callTool({ name: 'fling_deploy', arguments: { path, name: 'x' } })
+      expect(res.isError, path).toBe(true)
+      expect(text(res)).toMatch(/Fling's own settings/)
+    }
+    expect(m.calls.filter(c => c.method === 'POST')).toHaveLength(0)
+  })
 
   it('refuses inline content with a secret, without calling the API', async () => {
     const m = mockFetch({})

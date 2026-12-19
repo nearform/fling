@@ -4,7 +4,7 @@ part: publish
 order: 10
 summary: Fling a folder, a page or a zip and get its address back.
 sources: [apps/web/src/lib/arrival.ts, apps/cli/src/commands/deploy.ts, apps/cli/src/deploy.ts, apps/cli/src/inputs.ts, apps/cli/src/cli.ts, apps/api/src/publication.ts, packages/shared/src/mcp-tools.ts]
-verified: 04c5651
+verified: 3a78aac
 ---
 
 Publishing (flinging) puts your files online at `https://<name>.{{instance:sites}}`. Fling the same
@@ -95,8 +95,9 @@ published before and that version is put back at once, without uploading anythin
   and anyone not signed in, see a 404 until then: reload after a few seconds.
 - **"is taken by someone else".** Someone else has that name. Pick one of the suggestions:
   see [Site names](/guide/publish/names).
-- **"Refusing to publish" or "found secrets".** Fling never publishes keys, credentials or files
-  containing them. See [What gets published](/guide/publish/what-gets-published).
+- **"Refusing to publish", "found secrets" or "Not flung".** Fling never publishes keys,
+  credentials, files containing them, or a path through a dot-folder such as `~/.ssh`. See
+  [What gets published](/guide/publish/what-gets-published).
 - **"is being finalized already".** An earlier attempt at the same publish is still making it
   live. Wait a few minutes and fling again.
 - **Too large.** One publish holds up to {{fact:max-deploy}} and {{fact:max-files}} files, none

@@ -12,15 +12,17 @@
  *   next to a generated minimal `index.html` that shows or links it.
  *
  * A single file whose name starts with `.` (`.env`) or is a secret file (`server.key`) is refused:
- * Fling never publishes those.
+ * Fling never publishes those. So is any path through a dot-folder (`~/.fling`, `~/.ssh/keys`),
+ * counting only the part below the working folder (which may itself sit in one, like a worktree in
+ * `.claude/`), and any path into, or holding, the CLI's config folder: it holds the API keys.
  *
  * Default site names: a folder uses the folder naming algorithm (naming.ts); a file uses its own
  * name without the extension or a browser's " (1)" duplicate suffix ("Pitch Deck (1).html" →
  * `pitch-deck`).
  */
-import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, extname, join, resolve, sep } from 'node:path'
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import {
   isMarkdownPath,
   isSecretPath,
@@ -73,13 +75,45 @@ async function tempFolder(): Promise<{ dir: string; cleanup: () => Promise<void>
   return { dir, cleanup: () => rm(dir, { recursive: true, force: true }) }
 }
 
+const realOrSame = (path: string) => realpath(path).catch(() => resolve(path))
+
+const within = (parent: string, child: string) =>
+  child === parent || child.startsWith(parent.endsWith(sep) ? parent : parent + sep)
+
+/**
+ * Throws when `path` goes through a dot-folder below `cwd` (all of it, outside `cwd`), or into or
+ * around the CLI's config folder. A dotfile itself is left to the caller's own message.
+ */
+export async function refuseHiddenPath(
+  path: string,
+  isDirectory: boolean,
+  opts: { cwd?: string; configDir?: string } = {}
+): Promise<void> {
+  const full = resolve(path)
+  const rel = relative(resolve(opts.cwd ?? process.cwd()), full)
+  const outside = rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)
+  const segments = (outside ? full : rel).split(sep)
+  if (!isDirectory) segments.pop()
+  const dot = segments.find(s => s.startsWith('.') && s !== '.' && s !== '..')
+  if (dot !== undefined)
+    throw new CliError(
+      `Not flung: ${path} is inside a dot-folder (${dot}). ${NEVER_PUBLISHED_NOTE}`
+    )
+  if (opts.configDir === undefined) return
+  const [real, config] = await Promise.all([realOrSame(full), realOrSame(opts.configDir)])
+  if (within(config, real) || (isDirectory && within(real, config)))
+    throw new CliError(
+      `Not flung: ${path} holds Fling's own settings (${opts.configDir}), with your API keys`
+    )
+}
+
 /**
  * `markdown`: the Fling renders Markdown, so a single Markdown file needs no generated page (the
- * server makes its rendered page the home page).
+ * server makes its rendered page the home page). `cwd` and `configDir` are for refuseHiddenPath.
  */
 export async function prepareInput(
   path: string,
-  opts: { markdown?: boolean } = {}
+  opts: { markdown?: boolean; cwd?: string; configDir?: string } = {}
 ): Promise<PreparedInput> {
   let info: Awaited<ReturnType<typeof stat>>
   try {
@@ -87,6 +121,7 @@ export async function prepareInput(
   } catch {
     throw new CliError(`Not found: ${path}`)
   }
+  await refuseHiddenPath(path, info.isDirectory(), opts)
   const kind = inputKind(path, info.isDirectory())
   const defaultName = defaultNameFor(path, info.isDirectory())
   if (kind === 'folder')

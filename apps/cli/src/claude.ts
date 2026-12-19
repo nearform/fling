@@ -17,7 +17,6 @@ export const MARKETPLACE_SOURCE = REPO_SLUG
 export const MARKETPLACE_NAME = 'fling'
 export const PLUGIN_NAME = 'fling'
 export const PLUGIN_ID = `${PLUGIN_NAME}@${MARKETPLACE_NAME}`
-export const MCPB_PATH = '/downloads/fling.mcpb'
 
 export type PluginScope = 'user' | 'project' | 'local'
 
@@ -173,34 +172,13 @@ export async function desktopExtensionStatus(dataDir: string): Promise<DesktopEx
   }
 }
 
-/** A place fling.mcpb is downloaded from, and the version it holds when known. */
-export interface ExtensionSource {
-  url: string
-  version?: string
-}
-
-/** The extension attached to the GitHub Release of `version`. */
-export const releaseExtensionUrl = (version: string) =>
-  `${REPO_URL}/releases/download/v${version}/fling.mcpb`
-
 /**
- * Where to get the extension that matches this CLI, in order. The server's copy, when it runs
- * the CLI's release: it also adds that Fling on start (FLING_ADD_SERVER). Otherwise the GitHub
- * Release of the CLI's version first, then the server's copy (the server's release) should that
- * download fail.
+ * The extension attached to the GitHub Release of `version`: the only copy the CLI opens in Claude
+ * Desktop. A Fling's own `/downloads/fling.mcpb` is never used, since a server could serve any code
+ * there. The extension finds the Fling through the logins it shares with the CLI.
  */
-export function extensionSources(
-  serverUrl: string,
-  serverRelease: string | undefined,
-  version: string = VERSION
-): ExtensionSource[] {
-  const server: ExtensionSource = {
-    url: new URL(MCPB_PATH, serverUrl).toString(),
-    ...(serverRelease ? { version: serverRelease } : {}),
-  }
-  if (serverRelease === version) return [server]
-  return [{ url: releaseExtensionUrl(version), version }, server]
-}
+export const releaseExtensionUrl = (version: string = VERSION) =>
+  `${REPO_URL}/releases/download/v${version}/fling.mcpb`
 
 /** Download fling.mcpb from `url` into a temp folder; returns its path. */
 export async function downloadExtension(url: string, fetch: FetchLike): Promise<string> {

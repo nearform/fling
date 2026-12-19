@@ -10,8 +10,9 @@
  *      it is already installed, refresh the marketplace and update the plugin, saying which version
  *      it went from and to. Skipped, with a hint, when `claude` is missing.
  *   3. Claude Desktop (macOS / Windows, when it is installed): download the fling.mcpb of this
- *      CLI's version (`extensionSources`) and open it; Desktop then asks the user to confirm the
- *      install, which replaces an older copy in place.
+ *      CLI's version from its GitHub Release (`releaseExtensionUrl`), never the server's copy, and
+ *      open it; Desktop then asks the user to confirm the install, which replaces an older copy in
+ *      place. The extension reaches the Fling through the login it shares with the CLI.
  *
  * On a terminal it asks before installing the plugin and before step 3; with `--yes` or without a
  * terminal it does them all. Refreshing an installed plugin needs no question. Steps report and
@@ -24,7 +25,6 @@ import chalk from 'chalk'
 import {
   claudeCodeStatus,
   downloadExtension,
-  extensionSources,
   findClaudeDesktop,
   installPlugin,
   MARKETPLACE_SOURCE,
@@ -32,12 +32,14 @@ import {
   PLUGIN_NAME,
   type PluginScope,
   type RunClaude,
+  releaseExtensionUrl,
   runClaude,
   updatePlugin,
 } from '../claude.ts'
-import { type CommandContext, requireClient, requireServer } from '../context.ts'
+import { type CommandContext, requireClient } from '../context.ts'
 import { CliError, exitCodeFor } from '../errors.ts'
 import { fetchInstance } from '../instance.ts'
+import { VERSION } from '../package-info.ts'
 import { whoami } from '../sites.ts'
 import { logo } from '../ui/theme.ts'
 import { createLogger } from '../utils/logger.ts'
@@ -261,19 +263,8 @@ async function stepClaudeDesktop(
   s?.start('Downloading the Claude Desktop extension')
   const download = deps.downloadExtension ?? (url => downloadExtension(url, ctx.fetch))
   try {
-    const sources = extensionSources(requireServer(ctx), ctx.config.instance?.release)
-    let got: { file: string; version?: string } | undefined
-    let lastError: unknown
-    for (const source of sources) {
-      try {
-        got = { file: await download(source.url), version: source.version }
-        break
-      } catch (error) {
-        lastError = error
-        ctx.log.debug(`Could not download ${source.url}: ${String(error)}`)
-      }
-    }
-    if (!got) throw lastError
+    const url = releaseExtensionUrl(VERSION)
+    const got = { file: await download(url), version: VERSION }
     await ctx.open(got.file)
     const done = `Opened fling.mcpb${got.version ? ` ${got.version}` : ''} in Claude Desktop — click Install there to finish (it replaces an older version)`
     if (s) s.stop(done)

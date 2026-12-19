@@ -12,7 +12,8 @@
  * writes the shape above. Entries it cannot read are left out, never fatal.
  *
  * Env overrides (for CI): `FLING_URL` picks a server for one run (a remembered one brings its key),
- * `FLING_API_KEY` overrides the key, `FLING_CONFIG_DIR` relocates the directory. `FLING_DEBUG`
+ * `FLING_API_KEY` overrides the key of the server `FLING_URL` names (or else the current one) and
+ * is never sent to any other address, `FLING_CONFIG_DIR` relocates the directory. `FLING_DEBUG`
  * enables debug lines. `FLING_ADD_SERVER` (the Claude Desktop extension a Fling serves sets it to
  * that Fling's address) is a server for the local MCP server to remember when it starts.
  * `FLING_NO_UPDATE_CHECK` or `CI` silences the update check (update-check.ts). This is the
@@ -275,11 +276,20 @@ export function createConfigStore(options: { dir?: string; env?: Env } = {}): Co
           ? undefined
           : matchServer(Object.keys(config.servers), rawUrl, { loose: true }).url
       const entry = serverUrl === undefined ? undefined : config.servers[serverUrl]
-      const [apiKey, apiKeySource]: [string | undefined, ResolvedConfig['apiKeySource']] = envKey
-        ? [envKey, 'env']
-        : entry?.apiKey
-          ? [entry.apiKey, 'config']
-          : [undefined, 'none']
+      // The env key belongs to the server FLING_URL names, or else the current one: never to an
+      // address from a flag, a tool argument or a site link, which could send it anywhere.
+      const keyServer =
+        envUrl === undefined
+          ? config.current
+          : serverUrlSource === 'env'
+            ? serverUrl
+            : safeMatch(Object.keys(config.servers), envUrl)
+      const [apiKey, apiKeySource]: [string | undefined, ResolvedConfig['apiKeySource']] =
+        envKey && serverUrl !== undefined && serverUrl === keyServer
+          ? [envKey, 'env']
+          : entry?.apiKey
+            ? [entry.apiKey, 'config']
+            : [undefined, 'none']
       return {
         serverUrl,
         serverUrlSource,
@@ -296,6 +306,14 @@ export function createConfigStore(options: { dir?: string; env?: Env } = {}): Co
 }
 
 const HAS_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i
+
+function safeMatch(remembered: readonly string[], input: string): string | undefined {
+  try {
+    return matchServer(remembered, input, { loose: true }).url
+  } catch {
+    return undefined
+  }
+}
 
 /**
  * Which server `input` names, given the remembered ones. An address that normalises to a

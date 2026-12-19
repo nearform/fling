@@ -49,6 +49,8 @@ export interface NodeSiteServersOptions {
   optionsFor?: (site: ServerSite, version: ServerVersion) => Promise<ServerOptions | null>
   /** the node binary (default: this one) */
   node?: string
+  /** Node options each child starts with, before the entry (the dev server's permission flags) */
+  execArgv?: readonly string[]
 }
 
 interface Child {
@@ -271,7 +273,13 @@ export class NodeSiteServers implements SiteServers {
     }
     const proc = spawn(
       this.node,
-      [NODE_ENTRY, path, SERVER_HELPER_MODULE, pathToFileURL(NODE_HELPER).href],
+      [
+        ...(this.opts.execArgv ?? []),
+        NODE_ENTRY,
+        path,
+        SERVER_HELPER_MODULE,
+        pathToFileURL(NODE_HELPER).href,
+      ],
       { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] }
     )
     const child: Child = {

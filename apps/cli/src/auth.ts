@@ -3,8 +3,9 @@
  * stored as the instance. Then the CLI listens on the first free port in 8765–8770 at
  * `http://127.0.0.1:<port>/callback`, opens
  * `<server>/auth/cli?redirect_uri=<callback>&hostname=<host>&state=<random>` in the browser, and the
- * server — after sign-in — redirects back with `?key=<api key>` (or `?error=<code>`). If the
- * server echoes `state`, it must match. The callback answers a tiny self-closing page, the CLI
+ * server — after sign-in — redirects back with `?key=<api key>` (or `?error=<code>`) and the same
+ * `state`. A callback without that state (any web page can send one to the loopback port) gets a
+ * 400 and is ignored: the login keeps waiting. The callback answers a tiny self-closing page, the CLI
  * verifies the key with `GET /api/me`, and stores it in that server's entry of the config (other
  * servers' entries are kept). Five-minute timeout. The key is never
  * printed in full.
@@ -111,35 +112,41 @@ export interface CallbackData {
 export interface CallbackServer {
   port: number
   url: string
-  /** Resolves with the key, rejects on `?error=`, a missing key, a wrong state, or timeout. */
+  /** Resolves with the key; rejects on `?error=` or a missing key (with this state), or timeout. */
   result: Promise<CallbackData>
   close(): void
 }
 
 type Settle = { resolve: (d: CallbackData) => void; reject: (e: Error) => void }
 
-/** Pure parse of a callback URL — the part of the handoff worth unit-testing on its own. */
+/**
+ * Pure parse of a callback URL — the part of the handoff worth unit-testing on its own. The state
+ * is checked first, before a key or an error is read: `forged` marks a callback that is not this
+ * login's answer.
+ */
 export function parseCallback(
   url: URL,
-  expectedState: string | undefined
-): { ok: true; key: string } | { ok: false; message: string } {
-  const error = url.searchParams.get('error')
-  if (error) return { ok: false, message: `Sign-in failed: ${error}` }
+  expectedState: string
+): { ok: true; key: string } | { ok: false; message: string; forged?: true } {
   const state = url.searchParams.get('state')
-  if (state !== null && expectedState !== undefined && state !== expectedState) {
+  if (!expectedState || state !== expectedState) {
     return {
       ok: false,
+      forged: true,
       message: 'Sign-in failed: state mismatch (the callback was not for this login)',
     }
   }
+  const error = url.searchParams.get('error')
+  if (error) return { ok: false, message: `Sign-in failed: ${error}` }
   const key = url.searchParams.get('key')
   if (!key) return { ok: false, message: 'Callback missing required parameter: key' }
   return { ok: true, key }
 }
 
-export async function startCallbackServer(
-  options: { state?: string; timeoutMs?: number } = {}
-): Promise<CallbackServer> {
+export async function startCallbackServer(options: {
+  state: string
+  timeoutMs?: number
+}): Promise<CallbackServer> {
   const timeoutMs = options.timeoutMs ?? LOGIN_TIMEOUT_MS
   let settle: Settle | undefined
   let timer: NodeJS.Timeout | undefined
@@ -176,7 +183,7 @@ function handleCallback(
   req: IncomingMessage,
   res: ServerResponse,
   port: number,
-  expectedState: string | undefined,
+  expectedState: string,
   settle: Settle | undefined
 ): void {
   const url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`)
@@ -192,6 +199,7 @@ function handleCallback(
       'Sign-in failed',
       `${escapeHtml(parsed.message)}. Return to the terminal and try again.`
     )
+    if (parsed.forged) return
     settle?.reject(
       new CliError(parsed.message, { hint: `Run \`${BIN_NAME} login\` to try again.` })
     )

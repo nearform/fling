@@ -36,7 +36,9 @@ This does everything a new machine needs:
 1. **Signs you in.** The CLI reads the server's `/.well-known/fling` (its name, where its sites
    live, how people sign in) and remembers it. Your browser opens for sign-in (on a Fling with two
    sign-in providers, its login page, to choose one) and an API key is
-   stored in `~/.fling/config.json` (mode 0600). This is skipped if you're already signed in.
+   stored in `~/.fling/config.json` (mode 0600). The key lasts while you use it: one unused for
+   90 days (or the server's `API_KEY_IDLE_DAYS`) stops working, and `fling login` makes a new
+   one. This is skipped if you're already signed in.
    The server becomes your current one; logins to other Flings are kept.
    When you are already signed in, it reads the server's `/.well-known/fling` again, so the CLI
    knows the release it runs now.
@@ -48,10 +50,10 @@ This does everything a new machine needs:
    after an update. A refresh that fails is reported and leaves the installed plugin as it was;
    it doesn't fail setup.
 3. **Adds Fling to Claude Desktop.** If Claude Desktop is installed (macOS, Windows), setup
-   downloads the `fling.mcpb` of the CLI's own version and opens it, and Claude Desktop asks you
-   to confirm. That is the server's copy when the server runs the same release, otherwise the one
-   attached to the CLI's GitHub Release (the server's copy if that download fails). Running setup
-   again updates an older extension in place.
+   downloads the `fling.mcpb` attached to the CLI's own version's GitHub Release (never the
+   server's copy) and opens it, and Claude Desktop asks you to confirm. The extension shares the
+   CLI's logins, so it knows the Fling you set up. Running setup again updates an older extension
+   in place.
 
 When it finishes, setup prints the address of the server's user guide (`<server>/guide`): how
 every feature works from an assistant, the command line and the web app.
@@ -118,7 +120,9 @@ fling --server other.example.com ls    # one command against another Fling, with
 ```
 
 `FLING_URL` picks a Fling the same way for every command run with it, and `FLING_API_KEY`
-overrides the stored key. `fling logout` removes the current Fling's key and keeps it current (a
+overrides the stored key of the Fling `FLING_URL` names (without `FLING_URL`, the current one). It
+is never sent to any other address: `--server`, a pulled folder's link or the MCP's `server`
+argument naming another Fling use that Fling's own stored key. `fling logout` removes the current Fling's key and keeps it current (a
 bare `fling login` signs in again); `fling logout <url>` signs out of another Fling and forgets
 it.
 
@@ -187,14 +191,16 @@ does; see below).
   files that contain secrets; it stops and tells you which file and line.** There is no flag to
   override this, and the server enforces it too.
   - Dotfiles and dot-folders (`.env`, `.dev.vars`, `.npmrc`, `.git/`, `.well-known/`…) are skipped,
-    and the output lists what was skipped (`skipped` in `--json`).
+    and the output lists what was skipped (`skipped` in `--json`). A path you give that goes through
+    a dot-folder (`~/.ssh/…`; only the part below the folder you are in counts) or into the CLI's
+    config folder (`~/.fling`, which holds your API keys) is refused.
   - Gitignored files are skipped. When the folder you fling is itself gitignored (the usual
     `dist/` or `build/`), only the `.gitignore` files inside it apply.
   - Secret files by name (`*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `id_rsa`…,
     `credentials(.json)`, `*service-account*.json`, `*.tfstate`, `*.tfvars`, `secrets.json/yml`,
     `*.kdbx`, `wp-config.php`) stop the fling.
-  - Files that contain a secret (private keys, AWS / GitHub / npm / Slack / Stripe / OpenAI /
-    Anthropic / SendGrid / Azure keys and tokens, Google OAuth client secrets, database URLs with a
+  - Files that contain a secret (private keys, Fling API keys, AWS / GitHub / npm / Slack / Stripe /
+    OpenAI / Anthropic / SendGrid / Azure keys and tokens, Google OAuth client secrets, database URLs with a
     password) stop the fling with the file, line and kind of secret (never the secret itself).
     Remove the secret (and rotate it if it was ever shared), or add the file to `.flingignore`.
 - `node_modules` and anything listed in a `.flingignore` (gitignore syntax) are skipped too.
@@ -563,7 +569,7 @@ npm dependencies into one module, `_fling/server.mjs`; the server's source, `fli
 
 | Command | |
 |---|---|
-| `fling dev [dir] [--as <email> [--guest]] [--port <n>] [--spa] [--reset-data]` | serve the folder as its site will be, at `http://localhost:47180`, with the server rebuilt on save; secrets from `.env`, `.env.local` overriding, only the names `fling.json` declares. Site data and files are kept in the folder's `.fling/` (never published); `--reset-data` empties them first |
+| `fling dev [dir] [--as <email> [--guest]] [--port <n>] [--spa] [--reset-data]` | serve the folder as its site will be, at `http://localhost:47180` (only `localhost`, `127.0.0.1` or `[::1]` at that port is answered), with the server rebuilt on save and run under Node's permission model (it reads only the folder; no file writes, processes or workers); secrets from `.env`, `.env.local` overriding, only the names `fling.json` declares. Site data and files are kept in the folder's `.fling/` (never published); `--reset-data` empties them first |
 | `fling secrets set <name> <SECRET>` | set a site secret from stdin (`< file`, or typed at a prompt), never from the command line; `--from .env A B` reads only the names you list. Prints what it did: the live server restarted, the waiting version live, or a start that failed with its log |
 | `fling secrets ls <name>` / `fling secrets rm <name> <SECRET>` | names, who set each and when (never values), the declared ones not set, and the version waiting for secrets with what it still needs; `rm` tries a waiting version again, as `set` does |
 | `fling logs <name> [--since 1h\|1d\|<ISO time>] [-f, --follow]` | the server's request lines and what it printed; `--follow` polls every 2 seconds |

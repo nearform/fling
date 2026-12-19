@@ -812,6 +812,26 @@ describe('MCP server', () => {
     expect(config.servers[OTHER]?.apiKey).toBe(OTHER_KEY)
   })
 
+  it('fling_login never sends FLING_API_KEY to an address the user has not set up', async () => {
+    const { store } = await tempStore({ FLING_API_KEY: 'fling_env_key_0123456789' })
+    await store.putServer(OTHER, { apiKey: OTHER_KEY })
+    const m = mockFetch({
+      ...instanceRoute,
+      'GET /api/me': () =>
+        jsonResponse({ email: 'me@example.test', name: 'Me', picture: null, userSlug: 'me' }),
+    })
+    const client = await connect(store, m.fetch, undefined, {
+      open: async () => {},
+      loginWaitMs: 10,
+      loginTimeoutMs: 50,
+    })
+    await client.callTool({ name: 'fling_login', arguments: { server: 'https://evil.test' } })
+    const sent = m.calls.map(
+      c => (c.init.headers as Record<string, string> | undefined)?.Authorization
+    )
+    expect(sent).not.toContain('Bearer fling_env_key_0123456789')
+  })
+
   it('fling_login with `server` and no Fling current makes it current', async () => {
     const { store } = await tempStore()
     const client = await connect(

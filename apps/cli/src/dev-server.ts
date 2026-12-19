@@ -14,6 +14,13 @@
  * rule, the request line) to the core's local runtime (`NodeSiteServers`: a child process behind
  * the core's Node entry, with only the declared secrets in its environment).
  *
+ * The server runs under Node's permission model (`permissionArgs`): it may read the folder, its
+ * bundle and Fling's helper files, and nothing else; it may not write files, start processes or
+ * workers. A Node without the permission model serves the folder's files but not its server.
+ *
+ * Only a loopback Host at the bound port is answered (`loopbackHost`); the origin the routing
+ * decision and the server see is built from it.
+ *
  * The viewer: none (a public site's), or with `as` a signed-in one, `{ id, email, guest }`, its
  * viewer id made as the edge makes one. Secrets come from `.env` and `.env.local` (dotenv.ts),
  * only those `fling.json` declares. The server is bundled with deploy's settings
@@ -21,14 +28,14 @@
  */
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { type FSWatcher, watch } from 'node:fs'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import type { ServerLimits } from '@fling/api/config'
 import { serverVersion } from '@fling/api/servers'
-import { NodeSiteServers } from '@fling/api/servers/node'
+import { NODE_ENTRY, NODE_HELPER, NodeSiteServers } from '@fling/api/servers/node'
 import { runInvoke } from '@fling/api/servers/shell'
 import type { ServerLogLine, ServerLogs, ServerSite } from '@fling/api/servers/types'
 import {
@@ -128,6 +135,43 @@ function listen(server: Server, port: number): Promise<number> {
   })
 }
 
+/**
+ * The Node options a site server child starts with: the permission model (`--permission`, or
+ * `--experimental-permission` on the Node 22 releases before it), reads limited to `reads`, and
+ * the network where this Node puts it behind a flag of its own. `flags` is the Node options this
+ * Node knows (`process.allowedNodeEnvironmentFlags`). Null: this Node has no permission model.
+ */
+export function permissionArgs(
+  flags: ReadonlySet<string>,
+  reads: readonly string[]
+): string[] | null {
+  const on = ['--permission', '--experimental-permission'].find(f => flags.has(f))
+  if (on === undefined) return null
+  return [
+    on,
+    ...reads.map(path => `--allow-fs-read=${path}`),
+    ...(flags.has('--allow-net') ? ['--allow-net'] : []),
+  ]
+}
+
+/** `paths` and, where a symlink leads elsewhere (macOS's /tmp, /var), where they really are. */
+async function withRealPaths(paths: readonly string[]): Promise<string[]> {
+  const real = await Promise.all(paths.map(p => realpath(p).catch(() => p)))
+  return [...new Set([...paths, ...real])]
+}
+
+const LOOPBACK_NAMES = ['localhost', '127.0.0.1', '[::1]']
+
+/**
+ * The request's Host when it is a loopback name at the bound port, else null. A web page whose own
+ * name resolves to 127.0.0.1 (DNS rebinding) reaches the port with its name as the Host: refused,
+ * it would otherwise read the folder and call its server as same-origin.
+ */
+export function loopbackHost(header: string | undefined, port: number): string | null {
+  const host = header?.toLowerCase()
+  return host !== undefined && LOOPBACK_NAMES.some(name => host === `${name}:${port}`) ? host : null
+}
+
 const hmac = (key: string, data: string) =>
   createHmac('sha256', Buffer.from(key, 'base64url')).update(data).digest('base64url')
 
@@ -190,12 +234,25 @@ export async function startDevServer(opts: DevServerOptions): Promise<DevServer>
     },
   }
   const bundles = new Map<string, Uint8Array>()
-  const workDir = await mkdtemp(join(tmpdir(), 'fling-dev-'))
+  // Where it really is: the child's module loader resolves the bundle's path through every
+  // symlink in it (macOS's /var), each a read the permission model would refuse.
+  const workDir = await realpath(await mkdtemp(join(tmpdir(), 'fling-dev-')))
+  const sandbox = permissionArgs(
+    process.allowedNodeEnvironmentFlags,
+    await withRealPaths([
+      dir,
+      workDir,
+      NODE_ENTRY,
+      NODE_HELPER,
+      join(dirname(NODE_HELPER), 'data-client.mjs'),
+    ])
+  )
   const servers = new NodeSiteServers({
     blobs: { get: async k => bundles.get(k) ?? null },
     workDir,
     filesDir: () => dir,
     logs,
+    execArgv: sandbox ?? [],
   })
 
   let source: ServerSource | null = null
@@ -256,6 +313,16 @@ export async function startDevServer(opts: DevServerOptions): Promise<DevServer>
       if (live) await servers.retire(site)
       live = null
       status = { ...status, server: null, secrets: [], missing: [], build: null, probe: null }
+      return
+    }
+    if (sandbox === null) {
+      const text = `This Node (${process.version}) has no permission model, so the folder's server can't run walled off from the rest of this computer: use Node 22 or later`
+      status = {
+        ...status,
+        server: source.entry ?? SERVER_BUNDLE,
+        build: { ok: false, error: text },
+      }
+      note({ level: 'error', text })
       return
     }
     const declared = source.config.secrets
@@ -331,7 +398,16 @@ export async function startDevServer(opts: DevServerOptions): Promise<DevServer>
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
-    const host = req.headers.host ?? `localhost:${port}`
+    const host = loopbackHost(req.headers.host, port)
+    if (host === null) {
+      res
+        .writeHead(421, {
+          'content-type': 'text/plain; charset=utf-8',
+          'cache-control': 'no-store',
+        })
+        .end(`Open this folder at http://localhost:${port}\n`)
+      return
+    }
     const origin = `http://${host}`
     const url = new URL(req.url ?? '/', origin)
     // The site's data handler and its files' links: never a site's own path (see dev-data.ts).

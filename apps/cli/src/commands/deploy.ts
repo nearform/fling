@@ -230,6 +230,7 @@ export async function runDeploy(
 
   const prepared = await prepareInput(path, {
     markdown: instance?.capabilities.markdown === true,
+    configDir: ctx.store.dir,
   })
   try {
     const { access: _asked, path: _path, ...rest } = opts

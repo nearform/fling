@@ -31,6 +31,7 @@ import {
   site,
   TEST_KEY,
   tempDir,
+  tempStore,
   testContext,
   writeTree,
 } from './helpers.ts'
@@ -298,6 +299,21 @@ describe('deploying a pulled folder', () => {
     expect(body.manifest.files.map((f: { path: string }) => f.path)).toEqual([
       '30-10-26/index.html',
     ])
+  })
+
+  it('never sends FLING_API_KEY to a server only the folder’s site link names', async () => {
+    const dir = await edited()
+    const link = JSON.parse(await readFile(join(dir, SITE_LINK_FILE), 'utf8'))
+    await writeTree(dir, {
+      [SITE_LINK_FILE]: JSON.stringify({ ...link, server: 'https://evil.test' }),
+    })
+    const { store } = await tempStore({ FLING_API_KEY: 'fling_env_key' })
+    await store.putServer(SERVER, { instance: INSTANCE, apiKey: TEST_KEY })
+    const m = mockFetch({})
+    const { ctx } = await testContext({ store, fetch: m.fetch })
+    const e = await captureError(runDeploy(ctx, dir, {}))
+    expect(e.message).toMatch(/Not signed in to https:\/\/evil\.test/)
+    expect(m.calls.filter(c => c.url.origin === 'https://evil.test')).toEqual([])
   })
 
   it('deploys as a plain folder to another site named with --name', async () => {

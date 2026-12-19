@@ -5,7 +5,7 @@ order: 30
 summary: What you hear about, such as a site shared with you or a new comment, and how to change it.
 requires: [notifications]
 sources: [packages/shared/src/notifications.ts, apps/api/src/notifications/**, apps/web/src/pages/Notifications.tsx, apps/web/src/lib/notifications.ts, apps/cli/src/commands/notifications.ts, packages/shared/src/mcp-tools.ts, packages/shared/src/mcp/**]
-verified: 04c5651
+verified: 3a78aac
 ---
 
 {{instance:name}} tells you when something happens that involves you, so you don't have to keep
@@ -21,7 +21,9 @@ checking. You choose what you hear about, one kind of event at a time, or mute e
 - **Someone adds you to a group**: the people added.
 <!-- requires: comments -->
 - **Someone comments on your site**: the site's owners, when a new thread starts. On the page of a
-  [Path](/guide/team-sites/paths), the Path's owners instead.
+  [Path](/guide/team-sites/paths), the Path's owners instead. An answer to a form whose answers
+  only their writers and the site's owners see, and a reply to it, reach only those who may see
+  the answer.
 - **Someone replies in your thread**: whoever started the thread and everyone who replied in it.
 - **Someone mentions you in a comment**: the people a comment or reply mentions with @ and their
   address, if they can open the site. They hear of that comment only as a mention, not also as a

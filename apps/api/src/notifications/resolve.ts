@@ -7,7 +7,9 @@
  * - policy still lets the recipient, as a user with their memberships loaded (a guest as one), see what the email
  *   is about: `site.view` for shares, the role itself for a new owner or publisher (owners change
  *   the owners, publishers deploy and are no owner), `comment.read` for comments (and, for a
- *   mention, that the comment still mentions them), and the group still holds them
+ *   mention, that the comment still mentions them; for a form's response, or a reply in its
+ *   thread, that they may see the response, as the comments list decides: `responseFilter`), and
+ *   the group still holds them
  *   for group events; for the archive policy's warnings, that they still own the site and the
  *   warning still holds (the site's `policyWarning`: nothing has happened since, and nobody kept
  *   it). A site that is gone or archived (but for a warning of its delete), a narrowed audience, a
@@ -25,6 +27,7 @@ import {
   type NotificationPreferences,
   reviewUrl,
 } from '@fling/shared'
+import { readForms, responseFilter } from '../forms.ts'
 import { instanceMetadata } from '../instance.ts'
 import { type Actor, can } from '../policy.ts'
 import type { GroupRecord, PendingNotificationRecord, SiteRecord } from '../store/types.ts'
@@ -213,6 +216,11 @@ export class Resolver {
     ])
     if (!comment || (threadId !== commentId && !thread)) return null
     if (mention && !mentionsIn(comment.body).includes(this.email)) return null
+    if (comment.response || thread?.response) {
+      const config = await readForms(this.deps, site.id, site.currentVersionId)
+      const visible = responseFilter(this.recipient, site, config)
+      if (!visible(comment) || (thread && !visible(thread))) return null
+    }
     const guest = comment.author.kind !== 'user'
     const url = `${reviewUrl(this.deps.config.appOrigin, site.name, comment.path)}${comment.path === '/' ? '?' : '&'}thread=${encodeURIComponent(threadId)}`
     return {

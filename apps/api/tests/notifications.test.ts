@@ -5,9 +5,10 @@
  * send-time policy check, guest comments, the emails themselves, unsubscribing with Undo, and the
  * dev routes. Every drain here is a tick: the clock moves a minute, then `drain` runs.
  */
-import { UNSUBSCRIBE_PATH } from '@fling/shared'
+import { type FormsConfig, UNSUBSCRIBE_PATH } from '@fling/shared'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MailConfig } from '../src/config.ts'
+import { writeForms } from '../src/forms.ts'
 import { DevClock } from '../src/lib/dev-clock.ts'
 import { drain } from '../src/notifications/drain.ts'
 import { notifyComment } from '../src/notifications/notify.ts'
@@ -398,6 +399,58 @@ describe('comments', () => {
     await settle(env)
     expect(subjects(env, ALICE)).toEqual(['Acme Fling: Carol commented on q3-report'])
     expect(subjects(env, BOB)).toEqual([])
+  })
+
+  it('a response on a Path’s page reaches a Path owner only if they may see it', async () => {
+    const { env, alice, bob } = await world()
+    await api(env, alice.key, 'PATCH', '/api/sites/q3-report', { publishers: { emails: [BOB] } })
+    const plan = [file('PAY-1/index.html', '<h1>plan</h1>')]
+    const staged = await json(
+      await api(env, bob.key, 'POST', '/api/sites/q3-report/deploys', {
+        manifest: { files: plan.map(f => f.meta) },
+        path: 'PAY-1',
+      })
+    )
+    await upload(env, staged.uploads, plan)
+    await api(env, bob.key, 'POST', `/api/sites/q3-report/deploys/${staged.versionId}/finalize`)
+    await settle(env)
+    env.mailer.clear()
+    const site = await env.store.findSite('q3-report')
+    if (!site?.currentVersionId) throw new Error('no site')
+    const respond = async (id: string, visibility: 'own' | 'all') => {
+      await writeForms(
+        env.deps,
+        site.id,
+        site.currentVersionId as string,
+        {
+          forms: [
+            { id: 'label', title: 'Label', kind: 'page', visibility, schema: { type: 'object' } },
+          ],
+        } as unknown as FormsConfig
+      )
+      const record = {
+        siteId: site.id,
+        id,
+        parentId: null,
+        path: '/PAY-1/index.html',
+        versionId: site.currentVersionId,
+        anchor: null,
+        body: 'Verdict: secret-answer',
+        author: { kind: 'user' as const, email: CAROL, name: 'Carol' },
+        respondent: CAROL,
+        response: { formId: 'label', data: { verdict: 'x' }, versionId: site.currentVersionId },
+        createdAt: env.deps.clock.now().toISOString(),
+        resolvedAt: null,
+        resolvedBy: null,
+      }
+      await env.store.createComment(record)
+      await notifyComment(env.deps, site, record)
+      await settle(env)
+    }
+    await respond('own-response-1', 'own')
+    expect(env.mailer.sentTo(BOB)).toEqual([])
+    await respond('all-response-1', 'all')
+    expect(subjects(env, BOB)).toEqual(['Acme Fling: Carol commented on q3-report'])
   })
 
   it('folds a burst into one email, then waits out the cool-down', async () => {

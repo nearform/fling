@@ -1,6 +1,15 @@
-import { siteKvsKey } from '@fling/shared'
+import { createHash } from 'node:crypto'
+import { MAX_DEPLOY_BYTES, MAX_FILE_BYTES, MCP_UPLOAD_MAX_FILES, siteKvsKey } from '@fling/shared'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Blobs } from '../src/blobs/types.ts'
+import { type Blobs, uploadPrefix } from '../src/blobs/types.ts'
+import {
+  beginUpload,
+  finishUpload,
+  MCP_UPLOAD_MAX_PARTS,
+  stagedMax,
+  uploadFile,
+} from '../src/mcp/publish.ts'
+import type { Principal } from '../src/policy.ts'
 import { APP_ORIGIN, createUser, type Env, json, setup } from './helpers.ts'
 import { callTool, connect, rpc } from './oauth-helpers.ts'
 
@@ -441,6 +450,135 @@ describe('/mcp tools', () => {
     expect(await env.store.getUpload(uploadId)).toBeNull()
     const twice = await callTool(env, bearer, 'fling_upload_finish', { uploadId })
     expect(twice.isError).toBe(true)
+  })
+
+  describe('chunked upload limits', () => {
+    const CHUNK = 4 * 1024 * 1024
+    const begin = async () => {
+      const { user } = await createUser(env)
+      const upload = await beginUpload(env.deps, user, 'limits', {})
+      return { user, uploadId: upload.id }
+    }
+    const finish = (user: Awaited<ReturnType<typeof begin>>['user'], uploadId: string) =>
+      finishUpload(env.deps, user, uploadId, {
+        principal: { email: user.email, admin: false, via: 'oauth' } as Principal,
+      })
+
+    it('refuses a part that takes a file past what it may hold, before storing it', async () => {
+      const { user, uploadId } = await begin()
+      const content = 'x'.repeat(CHUNK)
+      const fits = Math.floor(stagedMax(MAX_FILE_BYTES) / CHUNK)
+      await uploadFile(env.deps, user, { uploadId, path: 'big.txt', content, encoding: 'utf8' })
+      for (let n = 1; n < fits; n++) {
+        await uploadFile(env.deps, user, {
+          uploadId,
+          path: 'big.txt',
+          content,
+          encoding: 'utf8',
+          append: true,
+        })
+      }
+      const put = vi.spyOn(env.blobs, 'put')
+      await expect(
+        uploadFile(env.deps, user, {
+          uploadId,
+          path: 'big.txt',
+          content,
+          encoding: 'utf8',
+          append: true,
+        })
+      ).rejects.toMatchObject({ status: 413 })
+      expect(put).not.toHaveBeenCalled()
+    })
+
+    it('refuses parts past the most one upload may stage, across its files', async () => {
+      const { user, uploadId } = await begin()
+      const content = 'x'.repeat(CHUNK)
+      const perFile = Math.floor(MAX_FILE_BYTES / CHUNK)
+      let refused: unknown
+      for (let n = 0; n * CHUNK <= stagedMax(MAX_DEPLOY_BYTES) && !refused; n++) {
+        const path = `f${Math.floor(n / perFile)}.txt`
+        await uploadFile(env.deps, user, {
+          uploadId,
+          path,
+          content,
+          encoding: 'utf8',
+          append: n % perFile !== 0,
+        }).catch(err => {
+          refused = err
+        })
+      }
+      expect(refused).toMatchObject({ status: 413 })
+    })
+
+    it('refuses parts past the most one upload may have', async () => {
+      const { user, uploadId } = await begin()
+      const send = () =>
+        uploadFile(env.deps, user, {
+          uploadId,
+          path: 'many.txt',
+          content: 'x',
+          encoding: 'utf8',
+          append: true,
+        })
+      for (let n = 0; n < MCP_UPLOAD_MAX_PARTS; n++) await send()
+      await expect(send()).rejects.toMatchObject({ status: 413 })
+    })
+
+    it('counts a new file started by an append against the files an upload may have', async () => {
+      const { user, uploadId } = await begin()
+      for (let n = 0; n < MCP_UPLOAD_MAX_FILES; n++) {
+        await env.store.putUploadFile({
+          uploadId,
+          path: `f${n}.txt`,
+          encoding: 'utf8',
+          parts: 1,
+          bytes: 1,
+          expiresAt: (await env.store.getUpload(uploadId))?.expiresAt ?? '',
+        })
+      }
+      await expect(
+        uploadFile(env.deps, user, {
+          uploadId,
+          path: 'one-more.txt',
+          content: 'x',
+          encoding: 'utf8',
+          append: true,
+        })
+      ).rejects.toMatchObject({ status: 413 })
+    })
+
+    it('finish refuses an upload too large from its parts’ sizes, before reading them', async () => {
+      const { user, uploadId } = await begin()
+      const expiresAt = (await env.store.getUpload(uploadId))?.expiresAt ?? ''
+      await env.store.putUploadFile({
+        uploadId,
+        path: 'a.txt',
+        encoding: 'utf8',
+        parts: 2,
+        bytes: stagedMax(MAX_DEPLOY_BYTES) + 1,
+        expiresAt,
+      })
+      const get = vi.spyOn(env.blobs, 'get')
+      await expect(finish(user, uploadId)).rejects.toMatchObject({ status: 413 })
+      expect(get).not.toHaveBeenCalled()
+    })
+
+    it('finish stops reading a file’s parts once they pass what a file may hold', async () => {
+      const { user, uploadId } = await begin()
+      const expiresAt = (await env.store.getUpload(uploadId))?.expiresAt ?? ''
+      // A file whose record counts no bytes, its parts staged anyway.
+      const parts = Math.ceil(stagedMax(MAX_FILE_BYTES) / CHUNK) + 2
+      await env.store.putUploadFile({ uploadId, path: 'a.txt', encoding: 'utf8', parts, expiresAt })
+      const hash = createHash('sha256').update('a.txt').digest('hex').slice(0, 24)
+      const chunk = new Uint8Array(CHUNK).fill(120)
+      for (let n = 0; n < parts; n++) {
+        await env.blobs.put(`${uploadPrefix(uploadId)}${hash}/${n}`, chunk)
+      }
+      const get = vi.spyOn(env.blobs, 'get')
+      await expect(finish(user, uploadId)).rejects.toMatchObject({ status: 413 })
+      expect(get.mock.calls.length).toBeLessThan(parts)
+    })
   })
 
   it('chunked upload without index.html keeps the upload open until the user decides', async () => {

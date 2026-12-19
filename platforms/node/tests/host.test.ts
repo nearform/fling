@@ -24,7 +24,7 @@ import {
   liveHubConformance,
   routeTableConformance,
 } from '@fling/conformance'
-import type { LiveServerMessage, SiteDataChange } from '@fling/shared'
+import { LIVE_MESSAGE_MAX_BYTES, type LiveServerMessage, type SiteDataChange } from '@fling/shared'
 import { shareKvsKey, siteKvsKey } from '@fling/shared/route-keys'
 import { SITE_COOKIE_NAME, signSiteCookie } from '@fling/shared/site-cookie'
 import pg from 'pg'
@@ -448,4 +448,26 @@ it('refuses a live socket without a good ticket, or on another host', async () =
     new Date(Date.now() + 60_000)
   )
   expect(await refused(`${base}?ticket=${ticket}`, 'pub.sites.example.test')).toBe(401)
+})
+
+it('closes a live socket that sends a frame larger than a room message', async () => {
+  const { host } = await world()
+  const listening = await host.listen(0, '127.0.0.1')
+  closing.push(() => listening.close())
+  const ticket = signTicket(
+    SECRET,
+    { siteId: 'S', siteName: 'hello', name: 'A', colour: 'red' },
+    new Date(Date.now() + 60_000)
+  )
+  const ws = new WebSocket(`ws://127.0.0.1:${listening.port}/api/live?ticket=${ticket}`, {
+    headers: { host: 'app.example.test' },
+  })
+  await new Promise<void>((resolve, reject) => {
+    ws.once('open', () => resolve())
+    ws.once('error', reject)
+  })
+  const closed = new Promise<number>(resolve => ws.once('close', code => resolve(code)))
+  ws.on('error', () => {})
+  ws.send('x'.repeat(LIVE_MESSAGE_MAX_BYTES + 1))
+  expect(await closed).toBe(1009)
 })

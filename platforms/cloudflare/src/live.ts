@@ -7,7 +7,8 @@
  *
  * - `handleLiveUpgrade`: the Worker's `GET /api/live?ticket=` (on the app host). The ticket is
  *   checked here, then the upgrade goes to the site's object with the admission in a header only
- *   the Worker can set (a Durable Object has no public address).
+ *   the Worker can set (a Durable Object has no public address): the forwarded request carries
+ *   only the upgrade and that header, none of the client's.
  * - `DurableObjectLiveHub`: the LiveHub port, `POST /publish` and `POST /ping` to the site's
  *   object.
  *
@@ -69,11 +70,12 @@ export async function handleLiveUpgrade(
   const ticket = new URL(request.url).searchParams.get('ticket')
   const admission = admitLive(secret, ticket, now)
   if (!admission) return new Response('Bad or expired ticket', { status: 401 })
-  const headers = new Headers(request.headers)
-  headers.set(isWatch(admission) ? WATCH_HEADER : ADMISSION_HEADER, JSON.stringify(admission))
-  return (await roomOf(ns, admission.siteId).fetch(request.url, {
-    headers: headers as never,
-  })) as unknown as Response
+  // Built from scratch: the object reads only these, so no header the client sent reaches it.
+  const headers = {
+    upgrade: 'websocket',
+    [isWatch(admission) ? WATCH_HEADER : ADMISSION_HEADER]: JSON.stringify(admission),
+  }
+  return (await roomOf(ns, admission.siteId).fetch(request.url, { headers })) as unknown as Response
 }
 
 export class DurableObjectLiveHub implements LiveHub {

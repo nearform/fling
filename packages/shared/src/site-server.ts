@@ -454,27 +454,87 @@ export function allowedServerImport(specifier: string, helperModule: string): bo
   return specifier.startsWith('node:') || specifier === helperModule
 }
 
-// `import … from "x"`, `import "x"`, `export … from "x"`, `import("x")`, `require("x")`, where the
-// keyword starts a statement or an expression (so most text in strings isn't taken for one).
-const IMPORT_RES = [
-  /(?:^|[\s;{}()])import\s*(?:[\w$*{},\s]+?\s*from\s*)?["']([^"'\n]+)["']/g,
-  /(?:^|[\s;{}()])export\s*[\w$*{},\s]*?\s*from\s*["']([^"'\n]+)["']/g,
+// Whether `c` may come before an `import` / `export` keyword: the keyword starts a statement or an
+// expression, so most text in strings isn't taken for one.
+const BEFORE_KEYWORD = /[\s;{}()]/
+// What may come between `import` / `export` and `from`: names, `*`, braces, commas and spaces.
+const CLAUSE = /[\w$*{},\s]/
+const SPACE = /\s/
+// `import("x")` and `require("x")`, after anything but a name or a dot. No two quantifiers here
+// match the same text, so each runs in linear time.
+const CALL_RES = [
   /(?:^|[^\w$.])import\s*\(\s*["']([^"'\n]+)["']\s*\)/g,
   /(?:^|[^\w$.])require\s*\(\s*["']([^"'\n]+)["']\s*\)/g,
 ]
 
 /**
+ * The specifiers of `import … from "x"` and `import "x"` (keyword `import`), or of
+ * `export … from "x"` (keyword `export`), in order. A forward scan, not a regex: the clause
+ * between the keyword and `from` is read once however many keywords share it, so a crafted bundle
+ * reads in linear time.
+ */
+function staticImports(source: string, keyword: 'import' | 'export'): string[] {
+  const found: string[] = []
+  let matchedTo = 0
+  // The run of clause characters last read, from `runFrom` to `runEnd`, and where it ends
+  // without its trailing spaces: every keyword whose clause starts inside it ends with it.
+  let runFrom = -1
+  let runEnd = -1
+  let runTrimmed = -1
+  // The specifier last read after the quote at `specAt`, or null when there is none.
+  let specAt = -1
+  let spec: { value: string; end: number } | null = null
+  for (let at = source.indexOf(keyword); at >= 0; at = source.indexOf(keyword, at + 1)) {
+    const starts =
+      at === 0 ? matchedTo === 0 : at - 1 >= matchedTo && BEFORE_KEYWORD.test(source[at - 1] ?? '')
+    if (!starts) continue
+    const after = at + keyword.length
+    if (after < runFrom || after > runEnd) {
+      runFrom = after
+      runEnd = after
+      while (runEnd < source.length && CLAUSE.test(source[runEnd] as string)) runEnd++
+      runTrimmed = runEnd
+      while (runTrimmed > runFrom && SPACE.test(source[runTrimmed - 1] as string)) runTrimmed--
+    }
+    const quote = runEnd
+    if (source[quote] !== '"' && source[quote] !== "'") continue
+    const fromAt = runTrimmed - 4
+    const viaFrom =
+      source.startsWith('from', fromAt) && fromAt >= (keyword === 'import' ? after + 1 : after)
+    // `import "x"`: nothing but spaces between the keyword and the quote.
+    const bare = keyword === 'import' && runTrimmed <= after
+    if (!viaFrom && !bare) continue
+    if (specAt !== quote) {
+      specAt = quote
+      let end = quote + 1
+      while (end < source.length && !'"\'\n'.includes(source[end] as string)) end++
+      spec =
+        end > quote + 1 && end < source.length && source[end] !== '\n'
+          ? { value: source.slice(quote + 1, end), end: end + 1 }
+          : null
+    }
+    if (!spec) continue
+    found.push(spec.value)
+    matchedTo = spec.end
+  }
+  return found
+}
+
+/**
  * The modules a bundle imports that it may not (allowedServerImport), each once, in the order
- * found. Read from the source text, not parsed: a bundle is one minified file, and an import a
- * string happens to spell out is refused too, which the message names.
+ * found: `import … from "x"`, `import "x"`, `export … from "x"`, `import("x")`, `require("x")`.
+ * Read from the source text, not parsed: a bundle is one minified file, and an import a string
+ * happens to spell out is refused too, which the message names.
  */
 export function unbundledImports(source: string, helperModule: string): string[] {
   const found = new Set<string>()
-  for (const re of IMPORT_RES) {
-    for (const m of source.matchAll(re)) {
-      const spec = m[1] as string
-      if (!allowedServerImport(spec, helperModule)) found.add(spec)
-    }
+  const specifiers = [
+    ...staticImports(source, 'import'),
+    ...staticImports(source, 'export'),
+    ...CALL_RES.flatMap(re => [...source.matchAll(re)].map(m => m[1] as string)),
+  ]
+  for (const spec of specifiers) {
+    if (!allowedServerImport(spec, helperModule)) found.add(spec)
   }
   return [...found]
 }

@@ -285,6 +285,31 @@ describe('blocks', () => {
     expect(() => checkPathsIndex(undefined as unknown as string)).not.toThrow()
   })
 
+  it('reads a crafted 1 MB page in linear time', () => {
+    const megabyte = (s: string) => s.repeat(Math.floor((1024 * 1024) / s.length))
+    const timed = <T>(run: () => T): T => {
+      const started = performance.now()
+      const out = run()
+      expect(performance.now() - started).toBeLessThan(500)
+      return out
+    }
+    // Openers that never close: no block.
+    const unclosed = megabyte('<!-- fling:paths ')
+    expect(timed(() => hasPathsBlock(unclosed))).toBe(false)
+    expect(timed(() => checkPathsIndex(unclosed)).block).toBeNull()
+    expect(timed(() => renderPathsIndex(unclosed, PATHS)).html).toBe(unclosed)
+    // One closing `-->` at the end: the first opener is a bare block, with more after it.
+    const closed = `${unclosed}-->`
+    expect(timed(() => hasPathsBlock(closed))).toBe(true)
+    expect(timed(() => checkPathsIndex(closed)).block).toBe('bare')
+    // A template item of comments that never close: each row still gets its hooks.
+    const item = megabyte('<!--')
+    const template = `<!-- fling:paths -->${item}<!-- /fling:paths -->`
+    expect(timed(() => checkPathsIndex(template)).block).toBe('template')
+    const { html } = timed(() => renderPathsIndex(template, [PATHS[0]]))
+    expect(html).toContain(`<span data-fling-path data-folder="PAY-9"`)
+  })
+
   it('is deterministic, whatever order the Paths arrive in', () => {
     const src = page('<!-- fling:paths -->')
     const a = renderPathsIndex(src, PATHS)

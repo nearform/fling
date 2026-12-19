@@ -300,8 +300,11 @@ const config = checkDeployConfig({
   R2_BUCKET: bucket,
   KV_NAMESPACE_ID: kv.id,
   INSTANCE: instance,
-  // Email (DEPLOY.md, Email) is added by hand; setup keeps it.
+  // Email (DEPLOY.md, Email) and the zone-apex cookie opt-in are added by hand; setup keeps them.
   ...(previous.MAIL ? { MAIL: previous.MAIL } : {}),
+  ...(previous.SITE_COOKIE_ZONE_ONLY_FLING !== undefined
+    ? { SITE_COOKIE_ZONE_ONLY_FLING: previous.SITE_COOKIE_ZONE_ONLY_FLING }
+    : {}),
 })
 writeFileSync(out, `${JSON.stringify(config, null, 2)}\n`)
 console.log(`wrote ${out}`)

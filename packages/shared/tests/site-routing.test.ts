@@ -28,6 +28,7 @@ import {
 } from '../src/site-cookie.ts'
 import {
   normalizeQuery,
+  requestCookie,
   routeKeyForHost,
   routeSiteRequest,
   type SiteRequest,
@@ -561,5 +562,16 @@ describe('normalizeQuery', () => {
     expect(normalizeQuery('')).toBe('')
     expect(normalizeQuery('?')).toBe('')
     expect(normalizeQuery('a=1&b&c=%20')).toBe('?a=1&b=&c=%20')
+  })
+})
+
+describe('requestCookie', () => {
+  it("takes a cookie's one value, and none when the header carries it more than once", () => {
+    expect(requestCookie('a=1; fling_site=v.m; b=2', 'fling_site')).toBe('v.m')
+    expect(requestCookie('fling_site=', 'fling_site')).toBe('')
+    expect(requestCookie('fling_sites=x; xfling_site=y', 'fling_site')).toBeNull()
+    expect(requestCookie(null, 'fling_site')).toBeNull()
+    expect(requestCookie('fling_site=planted; fling_site=mine', 'fling_site')).toBeNull()
+    expect(requestCookie('fling_pass=a;fling_pass=a', 'fling_pass')).toBeNull()
   })
 })

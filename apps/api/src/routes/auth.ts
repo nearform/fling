@@ -7,8 +7,8 @@
  * `/auth/google/callback` for the Google client, `/auth/callback` for `OIDC_ISSUER`. Going back to
  * a restricted site takes a site pass, so every way back from signing in goes through
  * `signedInReturn` (sites.ts), which asks policy. The provider, state, nonce, the PKCE verifier and
- * the return URL travel in a short-lived `fling_oauth` cookie, and a callback takes only a flow
- * that its own provider started. `/auth/google` starts Google's sign-in. Also logout, the CLI
+ * the return URL travel in a short-lived `__Host-fling_oauth` cookie (flowCookieName), and a
+ * callback takes only a flow that its own provider started. `/auth/google` starts Google's sign-in. Also logout, the CLI
  * loopback login and the dev-only login. Every way in, by any provider, admits by standing
  * (auth/standing.ts): the email policy, an admin, or a live invitation.
  * Someone invited from outside the policy can also sign in by an emailed link (`/auth/link`,
@@ -38,7 +38,8 @@ import {
   type SignInLinkError,
   takeSignInLink,
 } from '../auth/sign-in-link.ts'
-import { standingOf } from '../auth/standing.ts'
+import { standingOf, withStanding } from '../auth/standing.ts'
+import type { Config } from '../config.ts'
 import { badRequest, forbidden, notFound } from '../lib/errors.ts'
 import { jsonBody } from '../lib/validate.ts'
 import { isMailAddress } from '../mail/types.ts'
@@ -46,7 +47,13 @@ import { canInstance } from '../policy.ts'
 import { signedInReturn } from '../sites.ts'
 import type { AppEnv } from '../types.ts'
 
-const FLOW_COOKIE = 'fling_oauth'
+/**
+ * The sign-in flow's cookie: `__Host-` on the app's own host (Secure, Path=/, no Domain), so no
+ * other host under the same parent (a site's script) can set or replace it. Over plain-http dev,
+ * where browsers drop `__Host-` cookies, it is `fling_oauth` without Secure.
+ */
+const flowCookieName = (config: Pick<Config, 'secureCookies'>) =>
+  config.secureCookies ? '__Host-fling_oauth' : 'fling_oauth'
 
 interface SignInFlow extends SignInRequest {
   ret: string
@@ -133,8 +140,8 @@ async function beginSignIn(c: Context<AppEnv>, ret: string, providerId?: string)
     warn('oidc discovery failed', err)
     return loginError(c, 'oauth_failed')
   }
-  setCookie(c, FLOW_COOKIE, encodeFlow({ ...request, ret, provider: identity.id }), {
-    path: '/auth',
+  setCookie(c, flowCookieName(config), encodeFlow({ ...request, ret, provider: identity.id }), {
+    path: '/',
     httpOnly: true,
     secure: config.secureCookies,
     sameSite: 'Lax',
@@ -145,13 +152,25 @@ async function beginSignIn(c: Context<AppEnv>, ret: string, providerId?: string)
 
 export const authRoutes = new Hono<AppEnv>()
 
-/** Signed in → refresh `fling_site` and go back; else sign in first, with `provider` if named. */
+/**
+ * Signed in → refresh `fling_site` and go back; else sign in first, with `provider` if named.
+ * `fling_site` is always for whoever signed in: an admin impersonating someone gets their own, as
+ * nothing an impersonation does may outlive it, and the cookie lasts days.
+ */
 async function login(c: Context<AppEnv>, provider = c.req.query('provider')) {
   const ret = returnOf(c)
   const session = await resolveSession(c)
   if (!session) return beginSignIn(c, ret, provider)
-  setSiteCookie(c, session.user)
+  const signer = session.impersonator ? await signerOf(c, session.impersonator) : session.user
+  if (signer) setSiteCookie(c, signer)
   return c.redirect(await signedInReturn(c.get('deps'), session.user, ret), 302)
+}
+
+/** The impersonating admin as a user with standing; null if they have none any more. */
+async function signerOf(c: Context<AppEnv>, email: string) {
+  const { config, store } = c.get('deps')
+  const stored = await store.getUser(email)
+  return stored ? withStanding({ config, store }, stored) : null
 }
 
 /**
@@ -162,8 +181,8 @@ async function login(c: Context<AppEnv>, provider = c.req.query('provider')) {
 async function callback(c: Context<AppEnv>, path: string) {
   const { config, identities = [] } = c.get('deps')
   if (identities.length === 0) throw notFound('Sign-in is not configured')
-  const flow = decodeFlow(getCookie(c, FLOW_COOKIE))
-  deleteCookie(c, FLOW_COOKIE, { path: '/auth', secure: config.secureCookies })
+  const flow = decodeFlow(getCookie(c, flowCookieName(config)))
+  deleteCookie(c, flowCookieName(config), { path: '/', secure: config.secureCookies })
   const query = new URL(c.req.url).searchParams
   if (query.get('error')) return loginError(c, 'oauth_failed')
   const state = query.get('state')

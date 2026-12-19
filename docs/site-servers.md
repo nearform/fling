@@ -449,7 +449,7 @@ await db.usage()                                   // bytes used, the quota, eac
 
 `list()` with no `where` pages through a collection by id. A `where` is answered by an index you
 declare in `fling.json`, and without one by reading the whole collection, which works up to 1,000
-documents and then fails with 400 `declare_index`, naming the line to add:
+documents and 16 MB of them, and then fails with 400 `declare_index`, naming the line to add:
 
 ```json
 {
@@ -473,6 +473,7 @@ documents and then fails with 400 `declare_index`, naming the line to add:
 - Results come in the index's value order, then by id; `order: 'desc'` reverses it. Because
   `db.id()` sorts by time, `order: 'desc'` on an index of one field gives newest first.
 - A page is 100 documents unless you ask (at most 1,000). Pass `cursor` back for the next page.
+  A page of large documents ends sooner, with a cursor, once it holds 4 MB of them.
 - At most 10 indexes on a collection and 50 collections. Fields are 1 to 64 characters, not
   starting with `_`, with no `#` or `,`.
 - **The site's indexes follow its live version.** A deploy (or rollback) whose `fling.json` adds
@@ -670,6 +671,8 @@ x-fling-viewer: {"id":"v_3f9a2c71","email":"ada@example.com","guest":false}
   someone's behalf, refuse it when the viewer is null.
 - Fling drops the browser's cookies and any `x-fling-viewer` the browser sent, so neither can be
   forged and the server never sees a credential.
+- From the server's answer Fling drops every `Set-Cookie` that names one of Fling's own cookies
+  (any name starting `fling_`) or carries a `Domain`, which would reach every other site.
 
 **Only same-origin writes.** Every site shares the sites domain, so to a browser one Fling site is
 "same-site" as another. To stop another site's page posting to yours as the visitor, any method
@@ -1282,7 +1285,7 @@ fling data photo-board
 | 429 | More requests than `SERVER_RPS` allows the site (`rate_limited` on Cloudflare) | Slow down, or ask an admin to raise the site's limit |
 | 413 `too_large` | A request body over `SERVER_BODY_BYTES` (10 MB), a bundle over 5 MB, a secret's value over 8 KB, a site data document over 64 KB, or a site file over `SITE_FILE_BYTES` (25 MB) | Send less; leave large dependencies out of the bundle; keep data out of secrets; ask an admin to raise the site's file size |
 | 413 `quota_exceeded` | A site data write, an upload link or `files.put` would take the site past `SITE_DATA_BYTES` or `SITE_FILES_BYTES` | Delete what the site no longer needs (`fling data`), or ask an admin to raise the site's quota |
-| 400 `declare_index` | A `list` with a `where` on fields no index covers, on a collection of more than 1,000 documents | Add the index the message names to `fling.json`'s `indexes` and deploy |
+| 400 `declare_index` | A `list` with a `where` on fields no index covers, on a collection of more than 1,000 documents or 16 MB | Add the index the message names to `fling.json`'s `indexes` and deploy |
 | 409 `index_building` | A `list` by an index the deploy just added, on a large collection | Try again in a few minutes |
 | 409 `conflict` | `create` of an id that exists, or a write with a `rev` someone changed since | Read the document again and retry with its new `_rev` |
 | 400 `batch_too_large` | A batch of more than 25 items, counting index entries | Split it |

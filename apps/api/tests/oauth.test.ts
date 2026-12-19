@@ -138,7 +138,7 @@ describe('authorize', () => {
       `/auth/login?return=${encodeURIComponent(`${APP_ORIGIN}${url}`)}`
     )
     expect(login.headers.get('location')).toMatch(/^https:\/\/idp\.example\.test\//)
-    const flow = cookiesOf(login).fling_oauth?.value as string
+    const flow = cookiesOf(login)['__Host-fling_oauth']?.value as string
     expect(JSON.parse(Buffer.from(flow, 'base64url').toString()).ret).toBe(`${APP_ORIGIN}${url}`)
   })
 

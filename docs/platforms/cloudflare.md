@@ -71,12 +71,15 @@ evicted are lost.
 - The sites need a proxied wildcard record that you add by hand (`*.$SITES_DOMAIN AAAA 100::`,
   a placeholder that never receives traffic), plus the Worker route `*.$SITES_DOMAIN/*`, which
   the deploy renders.
-- `$APP_HOST` and `$SITES_DOMAIN` may differ but must sit in one zone and share a registrable
-  domain, for the `fling_site` cookie.
+- `$SITES_DOMAIN` is usually `$APP_HOST`, so the `fling_site` cookie is set on the app host and
+  reaches only Fling's hosts. The deploy refuses a layout whose shared domain is the zone apex
+  (sibling hosts such as `fling.example.com` and `*.sites.example.com`, or the app on the apex)
+  unless the deploy config sets `SITE_COOKIE_ZONE_ONLY_FLING: true`: on the apex the cookie
+  reaches every host in the zone, Fling's or not.
 - **Certificate:** Universal SSL covers only `$ZONE` and `*.$ZONE`. A sites domain one level
   further down needs one of:
   - an Advanced Certificate or Total TLS (Advanced Certificate Manager, $10 a month);
-  - a zone of its own, with the app on the apex.
+  - a zone of its own, with the app on the apex (and `SITE_COOKIE_ZONE_ONLY_FLING: true`).
 
 ## 5. Infrastructure as code
 

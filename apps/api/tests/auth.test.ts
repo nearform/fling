@@ -1,4 +1,4 @@
-import { SITE_COOKIE_NAME } from '@fling/shared/site-cookie'
+import { SITE_COOKIE_NAME, verifySiteCookie } from '@fling/shared/site-cookie'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { APP_ORIGIN, cookiesOf, createUser, type Env, json, setup } from './helpers.ts'
 
@@ -8,6 +8,7 @@ beforeEach(() => {
 })
 
 const SESSION = '__Host-fling_session'
+const FLOW = '__Host-fling_oauth'
 
 describe('API authentication', () => {
   it('401 without credentials, 401 with a bad key', async () => {
@@ -82,6 +83,27 @@ describe('API authentication', () => {
     expect((await env.app.request('/api/me', { headers: auth })).status).toBe(401)
   })
 
+  it('an API key unused for API_KEY_IDLE_DAYS stops working; one in use never does', async () => {
+    const DAY = 24 * 3600 * 1000
+    const { key } = await createUser(env)
+    const me = () => env.app.request('/api/me', { headers: { authorization: `Bearer ${key}` } })
+    // In use every 80 days, it keeps working for a year and more.
+    for (let i = 0; i < 5; i++) {
+      env.advance(80 * DAY)
+      expect((await me()).status).toBe(200)
+    }
+    env.advance(90 * DAY + 1000)
+    expect((await me()).status).toBe(401)
+  })
+
+  it('a key never used lapses API_KEY_IDLE_DAYS after it was made; the limit is the setting', async () => {
+    env = setup({ apiKeyIdleDays: 7 })
+    const { key } = await createUser(env)
+    env.advance(7 * 24 * 3600 * 1000 + 1000)
+    const res = await env.app.request('/api/me', { headers: { authorization: `Bearer ${key}` } })
+    expect(res.status).toBe(401)
+  })
+
   it('rejects requests without x-origin-verify when a secret is configured', async () => {
     env = setup({ secrets: { ...setup().config.secrets, originVerifySecret: 'shh' } })
     const { key } = await createUser(env)
@@ -100,11 +122,34 @@ describe('/auth/login, logout, cli', () => {
     const ret = encodeURIComponent('https://evil.example/x')
     const res = await env.app.request(`/auth/login?return=${ret}`)
     expect(res.headers.get('location')).toMatch(/^https:\/\/idp\.example\.test\/authorize\?/)
-    expect(cookiesOf(res).fling_oauth?.raw).toMatch(/Path=\/auth/)
+    // The flow travels in a `__Host-` cookie, which no other host (a site) can set or replace.
+    const raw = cookiesOf(res)[FLOW]?.raw ?? ''
+    expect(raw).toMatch(/Path=\/(;|$)/)
+    expect(raw).toMatch(/Secure/)
+    expect(raw).not.toMatch(/Domain/i)
+    expect(cookiesOf(res).fling_oauth).toBeUndefined()
     const flow = JSON.parse(
-      Buffer.from(cookiesOf(res).fling_oauth?.value as string, 'base64url').toString()
+      Buffer.from(cookiesOf(res)[FLOW]?.value as string, 'base64url').toString()
     )
     expect(flow.ret).toBe('/')
+  })
+
+  it('over plain-http dev the flow cookie is fling_oauth, without Secure', async () => {
+    const dev = setup({ secureCookies: false })
+    const res = await dev.app.request('/auth/login')
+    expect(cookiesOf(res)[FLOW]).toBeUndefined()
+    expect(cookiesOf(res).fling_oauth?.raw).not.toMatch(/Secure/)
+  })
+
+  it("the callback takes the flow only from its own cookie, never a site's fling_oauth", async () => {
+    const start = await env.app.request('/auth/login')
+    const flow = cookiesOf(start)[FLOW]?.value as string
+    const state = new URL(start.headers.get('location') as string).searchParams.get('state')
+    const planted = await env.app.request(`/auth/callback?code=c&state=${state}`, {
+      headers: { cookie: `fling_oauth=${flow}` },
+    })
+    expect(planted.headers.get('location')).toBe('/login?error=oauth_state_mismatch')
+    expect(cookiesOf(planted)[SESSION]).toBeUndefined()
   })
 
   it('/auth/login with a session refreshes fling_site and redirects back', async () => {
@@ -115,6 +160,34 @@ describe('/auth/login, logout, cli', () => {
     })
     expect(res.headers.get('location')).toBe(ret)
     expect(cookiesOf(res)[SITE_COOKIE_NAME]).toBeDefined()
+  })
+
+  it("while an admin impersonates, /auth/login's fling_site is the admin's own", async () => {
+    env = setup({ adminEmails: ['boss@example.test'] })
+    const boss = await createUser(env, 'boss@example.test')
+    await createUser(env, 'member@example.test')
+    const imp = await env.app.request('/api/admin/impersonate', {
+      method: 'POST',
+      headers: {
+        cookie: `${SESSION}=${boss.session}`,
+        origin: APP_ORIGIN,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ email: 'member@example.test' }),
+    })
+    expect(imp.status).toBe(200)
+    const acting = cookiesOf(imp)[SESSION]?.value as string
+    const res = await env.app.request(
+      `/auth/login?return=${encodeURIComponent('https://hello.fling.test/')}`,
+      { headers: { cookie: `${SESSION}=${acting}` } }
+    )
+    expect(res.headers.get('location')).toBe('https://hello.fling.test/')
+    const site = verifySiteCookie(
+      cookiesOf(res)[SITE_COOKIE_NAME]?.value as string,
+      env.config.secrets.siteHmacKey,
+      Math.floor(env.deps.clock.now().getTime() / 1000)
+    )
+    expect(site?.e).toBe('boss@example.test')
   })
 
   it('logout clears both cookies (same-origin only)', async () => {
@@ -139,7 +212,7 @@ describe('/auth/login, logout, cli', () => {
     const path = `/auth/cli?redirect_uri=${encodeURIComponent(redirect)}&hostname=My-Laptop&state=st4te`
     const anon = await env.app.request(path)
     expect(anon.headers.get('location')).toMatch(/^https:\/\/idp\.example\.test\/authorize\?/)
-    const flow = cookiesOf(anon).fling_oauth?.value as string
+    const flow = cookiesOf(anon)[FLOW]?.value as string
     const ret = JSON.parse(Buffer.from(flow, 'base64url').toString()).ret as string
     expect(ret.startsWith(`${APP_ORIGIN}/auth/cli?`)).toBe(true)
     expect(new URL(ret).searchParams.get('state')).toBe('st4te')

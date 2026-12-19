@@ -11,7 +11,8 @@
  *   - the author's process sees only its declared secrets, PORT, HOST and FLING_*: the rest of the
  *     environment (the execution role's credentials among it) is removed before the bundle loads;
  *   - each response goes out with serverCacheControl's Cache-Control, private unless
- *     SERVER_SITE_HEADER says the site is public;
+ *     SERVER_SITE_HEADER says the site is public, and only the cookies serverSetCookies lets a
+ *     server set (its own, host-only: never Fling's, never one with a Domain);
  *   - a server's 403 or 404 goes out as SERVER_STAND_IN_STATUS with SERVER_STATUS_HEADER naming
  *     it (@fling/shared/route-keys), which the /api/* behaviour's viewer-response function puts
  *     back, so the sites distribution's error page never takes its place; the request line has
@@ -45,6 +46,7 @@ import {
   SERVER_STATUS_HEADER,
   VIEWER_HEADER,
 } from '@fling/shared/route-keys'
+import { serverSetCookies } from '@fling/shared/site-cookie'
 import {
   parseServerSiteHeader,
   parseViewerHeader,
@@ -205,6 +207,9 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     answer => {
       const headers: OutgoingHttpHeaders = { ...answer.headers }
       for (const h of HOP_BY_HOP) delete headers[h]
+      const cookies = serverSetCookies(answer.headers['set-cookie'] ?? [])
+      if (cookies.length) headers['set-cookie'] = cookies
+      else delete headers['set-cookie']
       headers['cache-control'] = serverCacheControl(
         first(answer.headers['cache-control']),
         site?.private ?? true

@@ -54,6 +54,11 @@ export const DEPLOY_KEYS = {
   KV_NAMESPACE_ID: "the KV namespace's id (the routes' fast copy)",
 }
 
+/**
+ * Optional keys: `SITE_COOKIE_ZONE_ONLY_FLING` (true: every host in ZONE_NAME is this Fling, so the
+ * site cookie may be set on the zone apex; see checkSiteCookieDomain), `INSTANCE`, `MAIL`.
+ */
+
 export function checkDeployConfig(config) {
   if (typeof config !== 'object' || config === null || Array.isArray(config)) {
     throw new Error('CF_DEPLOY_CONFIG must be a JSON object')
@@ -75,6 +80,7 @@ export function checkDeployConfig(config) {
   if (!inZone(origin.hostname) || !inZone(config.SITES_DOMAIN)) {
     throw new Error('the app host and SITES_DOMAIN must both be in ZONE_NAME')
   }
+  checkSiteCookieDomain(config, origin.hostname)
   const instance = config.INSTANCE ?? {}
   if (typeof instance !== 'object' || Array.isArray(instance)) {
     throw new Error('CF_DEPLOY_CONFIG.INSTANCE must be an object of ENV_STYLE keys')
@@ -202,6 +208,32 @@ function serversConfig(template, instance) {
     secrets: { required: [...(template.secrets?.required ?? []), 'SITE_SECRETS_KEY'] },
     worker_loaders: template.worker_loaders,
     ratelimits: template.ratelimits.map(r => ({ ...r, simple: { limit: rps * 10, period: 10 } })),
+  }
+}
+
+/**
+ * `fling_site` (who a visitor is, for 7 days) is set on the app host and the sites domain's common
+ * parent, and the browser sends it to every host under that. When that parent is the zone apex,
+ * every other host in the zone gets it: one Fling does not run (a mail or marketing host, a
+ * third-party service under a CNAME) would receive visitors' cookies and could replay them to open
+ * their private sites. So the apex is refused unless the deploy config says, with
+ * `SITE_COOKIE_ZONE_ONLY_FLING: true`, that the zone serves Fling and nothing else. Putting the
+ * sites under the app host (SITES_DOMAIN = the app host) keeps the cookie to Fling's own hosts.
+ */
+function checkSiteCookieDomain(config, appHost) {
+  const optIn = config.SITE_COOKIE_ZONE_ONLY_FLING
+  if (optIn !== undefined && typeof optIn !== 'boolean') {
+    throw new Error('CF_DEPLOY_CONFIG.SITE_COOKIE_ZONE_ONLY_FLING must be true or false')
+  }
+  const parent = commonParent(appHost, config.SITES_DOMAIN)
+  if (parent === config.ZONE_NAME && optIn !== true) {
+    throw new Error(
+      `The site cookie would be set on the zone apex ${parent}, so the browser would send it to ` +
+        `every host in ${parent}, Fling's or not, and any of them could use it to open visitors' ` +
+        'private sites. Put the sites under the app host (SITES_DOMAIN = the app host, sites at ' +
+        `<name>.${appHost}), or, only if every host in ${parent} is this Fling, set ` +
+        'CF_DEPLOY_CONFIG.SITE_COOKIE_ZONE_ONLY_FLING to true.'
+    )
   }
 }
 

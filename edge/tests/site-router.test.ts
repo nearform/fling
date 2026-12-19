@@ -160,6 +160,24 @@ describe('auth for private sites', () => {
     expect(res.statusCode).toBe(302)
   })
 
+  it('takes no fling_site at all when the request carries two (one may be planted)', async () => {
+    const mine = signSiteCookie({ e: 'alice@example.test', x: NOW_S + 60 }, HMAC)
+    const planted = signSiteCookie({ e: 'eve@example.test', x: NOW_S + 60 }, HMAC)
+    const res = await asResponse({
+      host: PRIVATE,
+      cookieHeader: `fling_site=${planted}; fling_site=${mine}`,
+    })
+    expect(res.statusCode).toBe(302)
+    const invoke = await router(
+      toCloudFrontEvent({
+        host: 'srv-aws.fling.example.test',
+        path: '/api/x',
+        cookieHeader: `fling_site=${planted}; fling_site=${mine}`,
+      })
+    )
+    expect((invoke as CloudFrontRequest).headers['x-fling-viewer']).toBeUndefined()
+  })
+
   it('rejects tampered and wrong-key cookies', async () => {
     const good = signSiteCookie({ e: 'alice@example.test', x: NOW_S + 60 }, HMAC)
     const [, mac] = good.split('.')
@@ -278,6 +296,9 @@ describe('restricted sites and the site pass', () => {
     // …which then opens the site.
     const req = await asRequest({ host: RESTRICTED, cookieHeader: `fling_pass=${cookie?.value}` })
     expect(req.uri).toBe('/sites/S7/V7/index.html')
+    // Two passes, one perhaps planted by another site's script: neither is taken.
+    const twice = `fling_pass=${cookie?.value}; fling_pass=${cookie?.value}`
+    expect((await asResponse({ host: RESTRICTED, cookieHeader: twice })).statusCode).toBe(302)
   })
 
   it('turns a deny handoff into a refusal: the 404 page at the same URL until it runs out', async () => {

@@ -120,9 +120,9 @@ export interface SiteRequest {
   uri: string
   /** the query string to repeat in redirects: '' or `?a=1&b=` */
   query: string
-  /** the `fling_site` cookie's value; null when there is no such cookie */
+  /** the `fling_site` cookie's value; null when there is none, or several (soleCookie) */
   cookie: string | null
-  /** the `fling_pass` cookie's value (a restricted site's pass); null when there is none */
+  /** the `fling_pass` cookie's value (a restricted site's pass); null when none, or several */
   pass: string | null
   /** the `Sec-Fetch-Site` header; absent or null when not sent */
   fetchSite?: string | null
@@ -276,6 +276,30 @@ function safeEqual(a: string, b: string) {
   let diff = 0
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
   return diff === 0
+}
+
+/**
+ * The one value a request sent for a Fling cookie (`fling_site`, `fling_pass`), given every value
+ * it sent under that name; null for none, and for more than one. A browser keeps the real cookie
+ * beside any copy another site's script sets on the shared sites domain or under a longer path, and
+ * sends the copy first, so of two values neither can be trusted: the request is treated as
+ * carrying none (it signs in again, which replaces the real one). Every shell reads the two cookies
+ * through this: the Node and Worker hosts by way of requestCookie, the CloudFront Function from
+ * the values its runtime lists.
+ */
+export function soleCookie(values: string[]): string | null {
+  return values.length === 1 ? values[0] : null
+}
+
+/** The value of cookie `name` in a Cookie header, by soleCookie's rule; null when none or several. */
+export function requestCookie(header: string | null | undefined, name: string): string | null {
+  const values: string[] = []
+  const parts = (header || '').split(';')
+  for (let i = 0; i < parts.length; i++) {
+    const eq = parts[i].indexOf('=')
+    if (eq >= 0 && parts[i].slice(0, eq).trim() === name) values.push(parts[i].slice(eq + 1).trim())
+  }
+  return soleCookie(values)
 }
 
 /** The payload of a well-signed token (the format of site-cookie.ts), whatever it says; else null. */
@@ -631,12 +655,23 @@ async function decide(req: SiteRequest, ctx: SiteRoutingContext): Promise<SiteDe
   const target = routeKeyForHost(host)
   let raw: string | null = null
   if (target) raw = await ctx.getRoute(target.key)
-  // A share link's value may point at its site's (`>` and the site's label): one lookup more.
+  // A share link's value may point at its site's (`>label|siteId`): one lookup more. The pointer is
+  // good only while the label still names that site, so a name taken by another site later serves
+  // nothing. A pointer written without the id (`>label`) follows the label alone.
+  let pointer: string[] = []
   if (target && target.share && raw && raw.charAt(0) === '>') {
-    raw = await ctx.getRoute(siteKvsKey(raw.slice(1)))
+    pointer = raw.slice(1).split('|')
+    raw = await ctx.getRoute(siteKvsKey(pointer[0]))
   }
   const site = parseRoute(raw)
-  if (!target || !site || !site.id || !site.v || DOT_SEGMENT_RE.test(decoded)) {
+  if (
+    !target ||
+    !site ||
+    !site.id ||
+    !site.v ||
+    (pointer[1] && pointer[1] !== site.id) ||
+    DOT_SEGMENT_RE.test(decoded)
+  ) {
     return rewrite(MISSING_KEY)
   }
 

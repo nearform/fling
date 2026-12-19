@@ -109,11 +109,11 @@ and, where the site has forms for its pages, [the form's own tab](/guide/feedbac
 <!-- requires: suggestEdits -->
 Where the instance has [suggested edits](/guide/feedback/suggested-edits), the header has a
 **Comment | Suggest** switch. Comment is for pins and threads; Suggest, where the site's owners let
-you, changes the page's text in place. **Show suggestions** lays the suggestions over the page in
-either mode.
+you, changes the page's text in place. **Show**, beside it, turns the suggestions on the page on
+and off, in either mode. To pin a comment, click **Comment** again while you're in Comment (or press C).
 <!-- /requires -->
 
-- Press **Add comment** (or the C key), then click a spot, drag a box, or select some text in the page.
+- Press **Comment** (or the C key), then click a spot, drag a box, or select some text in the page.
   Each pinned comment gets a numbered pin. Without comment mode, hold Alt (⌥) and click or drag, or
   just select text. Selected text goes into the new comment, ready to type; Ctrl+C (⌘C) still
   copies it, and Esc unselects it and cancels the comment while you haven't typed anything.
@@ -133,7 +133,7 @@ either mode.
   **All pages** (grouped under each page's address); open, resolved or all threads; only yours
   (threads you started or replied in) or only those that mention you. It also sorts them by where
   they are on the page, newest first, or unread first. The icon takes the accent colour while it
-  shows other than this page's open threads. The eye button in the header hides the pins.
+  shows other than this page's open threads. **Show** in the header (the eye) turns the pins off and on.
 - Each thread starts with its pin's number, then who wrote it and how long ago (point at the time
   for the date). Click a thread to open it: its replies and a
   **Reply…** box appear. The check at its top right resolves it, or reopens it once resolved. The

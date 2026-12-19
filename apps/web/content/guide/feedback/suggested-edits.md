@@ -88,8 +88,8 @@ a list, it adds an item), Shift+Enter starts a new line, and Tab moves to the ne
 cell, it adds a row). Your change is sent as a suggestion when you pause, use the toolbar or leave
 the block.
 
-Where you can't suggest, **Suggest** shows a lock, and pointing at it says why. **Add comment** (or
-C) takes you back to Comment.
+Where you can't suggest, **Suggest** shows a lock, and pointing at it says why. **Comment** (or C)
+takes you back to Comment.
 
 **Which blocks take suggestions.** Paragraphs, headings, list items, table cells and simple lists.
 A whole table becomes the suggestion once you add or remove a row or column; a table with merged
@@ -101,12 +101,12 @@ ends with how many of the page's blocks can.
 
 **See suggestions.** The panel's **Suggestions** tab lists them, oldest first, each with who made
 it, its page and what it changes, word by word. A table's says which rows, columns and cells
-changed ("1 row added: …", "February → March"). **Show suggestions** in the header lays them over
-the page, in either mode. The tab's filter icon chooses all pages (the default) or this page,
+changed ("1 row added: …", "February → March"). **Suggestions** under **Show** in the header lays
+them over the page, in either mode. The tab's filter icon chooses all pages (the default) or this page,
 waiting, stale or both, and only yours. The count on the tab, and in the header's **Review** button,
 is the suggestions waiting. Only people who can suggest, and the owners and publishers, see the
-suggestions; an owner or publisher who can't suggest sees the tab and **Show suggestions** while
-there are some.
+suggestions; an owner or publisher who can't suggest sees the tab and the **Suggestions** switch
+while there are some.
 
 **Take them in.** Each suggestion has **Accept** ticked; untick the ones to leave for now, or
 **Reject** one. On your own suggestions, **Drop** takes them back. **Publish accepted** publishes a new version with the ticked ones taken in.

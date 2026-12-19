@@ -232,6 +232,11 @@ export const PageMessageSchema = z.discriminatedUnion('type', [
     versionId: z.string().max(128).nullable(),
     suggestions: z.array(BridgeSuggestionSchema).max(500),
   }),
+  /**
+   * a suggestion picked in the panel: once the frame is on its page `path`, scroll its block
+   * (by `chain`) into view and draw attention to it
+   */
+  z.object({ ...tag, type: z.literal('focusSuggestion'), path, chain: SuggestionChainSchema }),
   /** the suggestions to lay over the page changed (refetched): the block being typed in is left alone */
   z.object({
     ...tag,

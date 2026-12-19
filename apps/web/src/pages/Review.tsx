@@ -70,8 +70,6 @@ import {
   ChatBubbleOvalLeftIcon,
   DocumentTextIcon,
   EllipsisHorizontalIcon,
-  EyeIcon,
-  EyeSlashIcon,
   MapPinIcon,
   PlusIcon,
   QuestionMarkCircleIcon,
@@ -96,7 +94,7 @@ import { Composer } from '../components/review/Composer'
 import { FilterMenu, type Scope, SuggestionFilterMenu } from '../components/review/FilterMenu'
 import { FormsPanel } from '../components/review/Forms'
 import { HelpModal } from '../components/review/HelpModal'
-import { ModeSwitch, ShowSuggestions } from '../components/review/ModeSwitch'
+import { ModeSwitch, ShowMenu } from '../components/review/ModeSwitch'
 import { PanelResizer } from '../components/review/PanelResizer'
 import { SuggestionsFooter, SuggestionsPanel } from '../components/review/SuggestionsPanel'
 import { replyFieldId, Thread } from '../components/review/Thread'
@@ -596,6 +594,12 @@ function ReviewSession({
     },
     [canSuggest]
   )
+  // How to suggest, over the frame for a few seconds each time Suggest is chosen. Why nothing on a
+  // page takes suggestions stays while Suggest is on.
+  const [suggestHint, setSuggestHint] = useState(false)
+  useEffect(() => setSuggestHint(mode === 'suggest'), [mode])
+  /** The Comment | Suggest switch, where the instance has suggested edits; Comment again adds one. */
+  const modeSwitchShown = sugg !== null && sugg.blocked !== 'feature_off'
   /** Add comment: placing a pin, in Comment mode (from Suggest, it switches first). */
   const addComment = () => {
     setTab('comments')
@@ -614,6 +618,14 @@ function ReviewSession({
       if (sending.current.get(key) === next) sending.current.delete(key)
     })
     return next
+  }
+  // A suggestion picked in the panel: the frame goes to its page, and the shell scrolls to its
+  // block and flashes it once the page is there.
+  const [pickedSuggestion, setPickedSuggestion] = useState<string | null>(null)
+  const showSuggestion = (s: Suggestion) => {
+    setPickedSuggestion(s.id)
+    if (s.path !== atRef.current.path) go(s.path)
+    post({ type: 'focusSuggestion', path: s.path, chain: s.chain })
   }
   const removeSuggestion = (s: Suggestion, how: 'drop' | 'reject' | 'dismiss') =>
     sActions.remove.mutate(s.id, {
@@ -725,6 +737,9 @@ function ReviewSession({
         break
       case 'togglePins':
         setShowPins(p => !p)
+        break
+      case 'toggleSuggestions':
+        if (seeSuggestions) setShowSuggestions(!showSuggestions)
         break
       case 'help':
         setHelpOpen(o => !o)
@@ -917,7 +932,7 @@ function ReviewSession({
 
   // What the shell draws, sent whenever it changes (and when the shell says it is ready).
   const pins = useMemo(() => {
-    if (!showPins || mode === 'suggest') return []
+    if (!showPins) return []
     const draft = pin && pin.at.path === at.path && pin.at.hash === at.hash ? pin : null
     // One pin is adjustable at a time: the new comment's, else the selected thread's if it's ours.
     const adjustDraft = draft !== null && !draft.anchor.quote
@@ -933,7 +948,7 @@ function ReviewSession({
       })
     }
     return drawn
-  }, [threads, at, filter, selectedId, showPins, pin, numbers, mode])
+  }, [threads, at, filter, selectedId, showPins, pin, numbers])
   const cursors = useMemo(() => cursorsAt(live.peers, at), [live.peers, at])
   useEffect(() => {
     if (ready) post({ type: 'pins', pins })
@@ -1117,36 +1132,23 @@ function ReviewSession({
             <div className="review-presence-folded">
               <Presence live={live} at={at} announce={false} />
             </div>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm btn-square"
-              aria-label="Show the pins"
-              title={showPins ? 'Hide the pins (Shift+C)' : 'Show the pins (Shift+C)'}
-              aria-pressed={showPins}
-              onClick={() => setShowPins(p => !p)}
-            >
-              {showPins ? (
-                <EyeIcon className="h-4 w-4" aria-hidden />
-              ) : (
-                <EyeSlashIcon className="h-4 w-4" aria-hidden />
-              )}
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm btn-square"
-              aria-label="Help and shortcuts"
-              title="Help and shortcuts (?)"
-              onClick={() => {
-                setToolsOpen(false)
-                setHelpOpen(true)
-              }}
-            >
-              <QuestionMarkCircleIcon className="h-4 w-4" aria-hidden />
-            </button>
-            <ThemeToggle />
+            <div className="review-end-folded">
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm btn-square"
+                aria-label="Help and shortcuts"
+                title="Help and shortcuts (?)"
+                onClick={() => {
+                  setToolsOpen(false)
+                  setHelpOpen(true)
+                }}
+              >
+                <QuestionMarkCircleIcon className="h-4 w-4" aria-hidden />
+              </button>
+              <ThemeToggle />
+            </div>
           </div>
-          <UserMenu />
-          {list.can.create && (
+          {list.can.create && !modeSwitchShown && (
             <button
               type="button"
               className={`review-add-comment btn btn-sm gap-1.5 ${placing ? 'btn-active' : 'btn-ghost'}`}
@@ -1163,14 +1165,25 @@ function ReviewSession({
               <span className="review-add-comment-label">Add comment</span>
             </button>
           )}
-          {sugg !== null && sugg.blocked !== 'feature_off' && (
+          {modeSwitchShown && (
             <ModeSwitch
               mode={mode}
-              onMode={switchMode}
+              placing={placing}
+              onMode={next =>
+                // Comment again, in Comment: add a comment, as C does
+                next === 'comment' && mode === 'comment' && list.can.create
+                  ? addComment()
+                  : switchMode(next)
+              }
               locked={canSuggest ? null : blockedReason(sugg.blocked)}
             />
           )}
-          {seeSuggestions && <ShowSuggestions on={showSuggestions} onChange={setShowSuggestions} />}
+          <ShowMenu
+            pins={showPins}
+            onPins={setShowPins}
+            suggestions={seeSuggestions ? showSuggestions : null}
+            onSuggestions={setShowSuggestions}
+          />
           <div className="review-presence-header">
             <Presence live={live} at={at} />
           </div>
@@ -1200,6 +1213,23 @@ function ReviewSession({
               </span>
             )}
           </button>
+          <span className="review-divider review-end-divider" aria-hidden />
+          <div className="review-end">
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm btn-square"
+              aria-label="Help and shortcuts"
+              title="Help and shortcuts (?)"
+              onClick={() => {
+                setToolsOpen(false)
+                setHelpOpen(true)
+              }}
+            >
+              <QuestionMarkCircleIcon className="h-4 w-4" aria-hidden />
+            </button>
+            <ThemeToggle />
+            <UserMenu />
+          </div>
         </div>
       </header>
 
@@ -1232,8 +1262,14 @@ function ReviewSession({
             sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
             referrerPolicy="strict-origin-when-cross-origin"
           />
-          {mode === 'suggest' && (
-            <p className="review-frame-hint" role="status">
+          {mode === 'suggest' && (note?.nothing || suggestHint) && (
+            <p
+              key={note?.nothing ? 'nothing' : 'hint'}
+              className="review-frame-hint"
+              data-fades={note?.nothing ? undefined : true}
+              role="status"
+              onAnimationEnd={() => setSuggestHint(false)}
+            >
               {note?.nothing ? note.text : 'Suggesting: click a block to change it'}
             </p>
           )}
@@ -1414,7 +1450,8 @@ function ReviewSession({
                     return next
                   })
                 }
-                onGo={go}
+                onShow={showSuggestion}
+                selected={pickedSuggestion}
                 onRemove={removeSuggestion}
                 onCopy={text =>
                   copyText(text).then(

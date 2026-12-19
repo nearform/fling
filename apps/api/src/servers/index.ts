@@ -59,7 +59,7 @@ import {
 import { canPublishServer, type Principal } from '../policy.ts'
 import type { ServerMark, SiteRecord, User, VersionRecord } from '../store/types.ts'
 import type { Deps } from '../types.ts'
-import { serverDataEnv } from './data-route.ts'
+import { dataGenOf, dataTokensOn, renewDataToken, serverDataEnv } from './data-route.ts'
 import { checkSecretName, secretValues } from './secrets.ts'
 import type { ServerOptions, ServerSite, ServerVersion, SiteServers } from './types.ts'
 
@@ -240,18 +240,20 @@ export function limitsOf(deps: Deps, site: Pick<SiteRecord, 'server'>): ServerLi
 
 /**
  * How a version's server runs: its declared secrets' values, Fling's own environment (the way to
- * its site data, where that is over HTTP), the egress, the limits.
+ * its site data, where that is over HTTP, with the token of generation `dataGen`: the site's
+ * own unless a version is going live), the egress, the limits.
  */
 export async function optionsFor(
   deps: Deps,
   site: SiteRecord,
-  mark: ServerMark
+  mark: ServerMark,
+  dataGen = dataGenOf(site)
 ): Promise<{ options: ServerOptions; missing: string[] }> {
   const { values, missing } = await secretValues(deps, site.id, mark.secrets)
   return {
     options: {
       secrets: values,
-      env: serverDataEnv(deps, site.id),
+      env: serverDataEnv(deps, site.id, dataGen),
       egress: deps.config.servers.egress,
       limits: limitsOf(deps, site),
     },
@@ -281,8 +283,18 @@ const secretsMissing = (
 }
 
 /**
+ * A version's server made ready to go live: where it is reached (null: the platform names no
+ * target, and the site keeps the one it has), and the generation of the site data token it was
+ * given, the site's next (data-route.ts), which the site takes as it goes live (`applyServer`).
+ */
+export interface StartedServer {
+  target: string | null
+  dataGen: number
+}
+
+/**
  * Make a version's server ready to go live (see the header): returns where it is reached, for
- * the route value. Throws 403 `servers_not_allowed`, 409 `secrets_missing` (with `secrets` and
+ * the route value, with its site data token's generation. Throws 403 `servers_not_allowed`, 409 `secrets_missing` (with `secrets` and
  * `versionId`) or `too_many_servers`, 422 `server_failed_to_start`.
  */
 export async function startServer(
@@ -290,12 +302,14 @@ export async function startServer(
   p: Principal,
   site: SiteRecord,
   version: Pick<VersionRecord, 'id' | 'server' | 'status'>
-): Promise<string | null> {
+): Promise<StartedServer | null> {
   const mark = version.server
   if (!mark) return null
   if (!serversOn(deps) || !(await mayPublishServer(deps, p))) throw notAllowed(deps)
   await checkServerRoom(deps, site)
-  const { options, missing } = await optionsFor(deps, site, mark)
+  // Each version going live gets a new token: whoever read the one before can't use it after.
+  const dataGen = dataGenOf(site) + 1
+  const { options, missing } = await optionsFor(deps, site, mark, dataGen)
   if (missing.length > 0) throw secretsMissing(site, version, missing)
   const ref = serverSite(site)
   const ver = serverVersion(site.id, version.id)
@@ -310,7 +324,7 @@ export async function startServer(
     })
   }
   await onPlatform(site, 'put the server live', async () => deps.servers.goLive?.(ref, ver))
-  return target
+  return { target, dataGen }
 }
 
 /**
@@ -373,25 +387,33 @@ export async function probeServer(
 }
 
 /**
- * The site's server state as `version` goes live on it (before the site is saved): where its
- * server is reached, or no server.
- */
-/**
  * The current version's server is not running yet: the site was restored (deletion.ts) and its
  * server waits for its secrets, or to start, as `server.awaiting` names that version.
  */
 export const awaitsSecretsLive = (site: Pick<SiteRecord, 'server' | 'currentVersionId'>) =>
   site.currentVersionId !== null && site.server?.awaiting?.versionId === site.currentVersionId
 
+/**
+ * The site's server state as `version` goes live on it (before the site is saved): where its
+ * server is reached and its token's generation, from `started` when its server was just started
+ * (`startServer`), or no server.
+ */
 export function applyServer(
   site: SiteRecord,
   version: Pick<VersionRecord, 'server'>,
-  target: string | null
+  started: StartedServer | null
 ) {
   // Any version going live ends a wait for secrets (servers/api.ts).
   const { live: _live, target: _target, awaiting: _awaiting, ...kept } = site.server ?? {}
-  if (version.server) site.server = { ...kept, live: true, ...(target ? { target } : {}) }
-  else if (site.server) site.server = { ...kept, ...(_target ? { target: _target } : {}) }
+  const target = started?.target ?? _target
+  if (version.server) {
+    site.server = {
+      ...kept,
+      live: true,
+      ...(target ? { target } : {}),
+      ...(started ? { dataGen: started.dataGen } : {}),
+    }
+  } else if (site.server) site.server = { ...kept, ...(_target ? { target: _target } : {}) }
 }
 
 /**
@@ -431,8 +453,40 @@ export async function reconfigureLive(
   )
   const live = version as VersionRecord & { server: ServerMark }
   if ((target ?? undefined) === site.server.target) return { version: live, moved: false }
-  const { awaiting } = site.server
-  applyServer(site, version, target)
-  if (awaiting) site.server = { ...site.server, awaiting }
+  const { target: _old, ...kept } = site.server
+  site.server = { ...kept, ...(target ? { target } : {}) }
   return { version: live, moved: true }
+}
+
+/**
+ * What, of a site about to change, decides whether its server's site data token is renewed
+ * (`renewOnRoleChange`): its owners and publishers, who can read the token (their server code,
+ * its logs), and its live version.
+ */
+export const tokenHoldersOf = (
+  site: Pick<SiteRecord, 'owners' | 'publishers' | 'currentVersionId'>
+) => JSON.stringify([site.owners, site.publishers, site.currentVersionId])
+
+/**
+ * Before a changed site is saved (`writeSite`, sites.ts): when its owners or publishers changed
+ * and its live version, which has a server, did not (a version going live has a new token
+ * already), the token moves to its next generation and the live server is given it
+ * (`reconfigureLive`), so someone who left can't keep using the one they read.
+ */
+export async function renewOnRoleChange(deps: Deps, site: SiteRecord, before: string) {
+  if (!site.server?.live || tokenHoldersOf(site) === before) return
+  if (JSON.parse(before)[2] !== site.currentVersionId) return
+  await renewLiveToken(deps, site)
+}
+
+/**
+ * The site's live server is given a new site data token (the next generation), where servers are
+ * given one at all (`dataTokensOn`): on the site as it is about to be saved. False when there was
+ * nothing to renew.
+ */
+export async function renewLiveToken(deps: Deps, site: SiteRecord): Promise<boolean> {
+  if (!site.server?.live || !dataTokensOn(deps)) return false
+  renewDataToken(site)
+  await reconfigureLive(deps, site)
+  return true
 }

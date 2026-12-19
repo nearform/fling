@@ -26,6 +26,7 @@ import type {
 import { APP_ORIGIN, api, createUser, type Env, file, json, setup, upload } from './helpers.ts'
 
 const ALICE = 'alice@example.test'
+const BOB = 'bob@example.test'
 const KEY = 'k'.repeat(48)
 
 class FakeServers implements SiteServers {
@@ -159,7 +160,7 @@ describe("a server's environment", () => {
     const { site, options } = await serverSite()
     expect(options.env).toEqual({
       [DATA_URL_ENV]: `${APP_ORIGIN}${SITE_DATA_PATH}`,
-      [DATA_TOKEN_ENV]: siteDataToken(KEY, site.id),
+      [DATA_TOKEN_ENV]: siteDataToken(KEY, site.id, site.server?.dataGen),
     })
     start('binding')
     const other = await serverSite()
@@ -243,8 +244,9 @@ describe('the token', () => {
     const { site } = await serverSite()
     expect((await call(null)).status).toBe(401)
     expect((await call('nonsense')).status).toBe(401)
-    expect((await call(siteDataToken('x'.repeat(48), site.id))).status).toBe(401)
-    expect((await call(siteDataToken(KEY, site.id))).status).toBe(200)
+    const gen = site.server?.dataGen
+    expect((await call(siteDataToken('x'.repeat(48), site.id, gen))).status).toBe(401)
+    expect((await call(siteDataToken(KEY, site.id, gen))).status).toBe(200)
   })
 
   it("can't be turned into another site's: each site reaches only its own data", async () => {
@@ -252,8 +254,11 @@ describe('the token', () => {
     const b = await serverSite('site-b')
     await a.db.collection('secret').put('doc', { owner: 'a' })
     expect(await b.db.collection('secret').get('doc')).toBeNull()
-    const [, macA] = siteDataToken(KEY, a.site.id).split('.')
-    const forged = await call(`${b.site.id}.${macA}`, 'get', { collection: 'secret', id: 'doc' })
+    const tokenA = siteDataToken(KEY, a.site.id, a.site.server?.dataGen)
+    const forged = await call(tokenA.replace(a.site.id, b.site.id), 'get', {
+      collection: 'secret',
+      id: 'doc',
+    })
     expect(forged.status).toBe(401)
     expect(await b.files.list()).toEqual({ items: [] })
   })
@@ -261,7 +266,89 @@ describe('the token', () => {
   it('is refused where servers reach their data through a binding', async () => {
     start('binding')
     const { site } = await serverSite()
-    expect((await call(siteDataToken(KEY, site.id))).status).toBe(404)
+    expect((await call(siteDataToken(KEY, site.id, site.server?.dataGen))).status).toBe(404)
+  })
+
+  const tokenOf = (o: ServerOptions | undefined) => o?.env?.[DATA_TOKEN_ENV] as string
+  const liveOptions = async (name = 'srv') => {
+    const site = await env.store.findSite(name)
+    return servers.options.get(site?.currentVersionId ?? '')
+  }
+
+  it('is new each time a server version goes live, and the one before stops working', async () => {
+    const { alice, options } = await serverSite()
+    const first = tokenOf(options)
+    expect((await call(first)).status).toBe(200)
+    await deploy(alice.key, 'srv', serverFiles(' again'))
+    const second = tokenOf(await liveOptions())
+    expect(second).not.toBe(first)
+    expect((await call(first)).status).toBe(401)
+    expect((await call(second)).status).toBe(200)
+    const site = await env.store.findSite('srv')
+    const older = (await env.store.listVersions(site as NonNullable<typeof site>)).find(
+      v => v.id !== site?.currentVersionId
+    )
+    const back = await api(env, alice.key, 'POST', '/api/sites/srv/current', {
+      versionId: older?.id,
+    })
+    expect(back.status, await back.clone().text()).toBe(200)
+    const third = tokenOf(await liveOptions())
+    expect([first, second]).not.toContain(third)
+    expect((await call(second)).status).toBe(401)
+    expect((await call(third)).status).toBe(200)
+  })
+
+  it("is renewed when the site's owners or publishers change, and the live server is given it", async () => {
+    const { alice, options } = await serverSite()
+    await createUser(env, BOB)
+    const before = tokenOf(options)
+    const added = await api(env, alice.key, 'PATCH', '/api/sites/srv', {
+      publishers: { emails: [BOB] },
+    })
+    expect(added.status).toBe(200)
+    const withBob = tokenOf(await liveOptions())
+    expect(withBob).not.toBe(before)
+    expect((await call(before)).status).toBe(401)
+    await api(env, alice.key, 'PATCH', '/api/sites/srv', { publishers: { emails: [] } })
+    const after = tokenOf(await liveOptions())
+    expect((await call(withBob)).status).toBe(401)
+    expect((await call(after)).status).toBe(200)
+    // A change that leaves the roles as they were keeps the token.
+    await api(env, alice.key, 'PATCH', '/api/sites/srv', { spa: true })
+    expect(tokenOf(await liveOptions())).toBe(after)
+  })
+
+  it('is renewed when someone leaves a group that holds a role on the site', async () => {
+    const { alice } = await serverSite()
+    await createUser(env, BOB)
+    await api(env, alice.key, 'POST', '/api/groups', {
+      name: 'Team',
+      slug: 'team',
+      members: [ALICE, BOB],
+    })
+    const set = await api(env, alice.key, 'PATCH', '/api/sites/srv', {
+      publishers: { emails: [], groups: ['team'] },
+    })
+    expect(set.status).toBe(200)
+    const withBob = tokenOf(await liveOptions())
+    expect((await call(withBob)).status).toBe(200)
+    await api(env, alice.key, 'POST', '/api/groups/team/members', { add: [] })
+    expect(tokenOf(await liveOptions())).toBe(withBob)
+    await api(env, alice.key, 'POST', '/api/groups/team/members', { remove: [BOB] })
+    const after = tokenOf(await liveOptions())
+    expect((await call(withBob)).status).toBe(401)
+    expect((await call(after)).status).toBe(200)
+  })
+
+  it('of a site whose server went live before tokens had a generation still works', async () => {
+    const { site } = await serverSite()
+    const record = (await env.store.getSiteById(site.id)) as NonNullable<typeof site>
+    const { dataGen: _gen, ...server } = record.server ?? {}
+    await env.store.putSite({ ...record, server })
+    const unversioned = siteDataToken(KEY, site.id)
+    expect(unversioned.split('.')).toHaveLength(2)
+    expect((await call(unversioned)).status).toBe(200)
+    expect((await call(siteDataToken(KEY, site.id, 1))).status).toBe(401)
   })
 })
 

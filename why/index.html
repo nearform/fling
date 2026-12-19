@@ -362,7 +362,10 @@ h3 { font-size: var(--step-1); letter-spacing: -0.01em; }
 @media (prefers-reduced-motion: no-preference) { .thread.enter { animation: drop 420ms var(--ease-out) both; } }
 
 /* ---------- 7b · suggested edits ---------- */
-.sugwrap { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(min(24rem, 100%), 1fr)); align-items: start; }
+.sugwrap { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(min(24rem, 100%), 1fr)); align-items: center; }
+.sugtext { display: grid; gap: var(--gap); align-content: start; }
+.sugmock { aspect-ratio: auto; }
+.sugcards:empty { display: none; }
 .sugmock .mock-bar .sugswitch { flex: none; display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--bg-2); font-family: var(--sans, inherit); }
 .sugmock .mock-bar .sugpath { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #sug-publish { font-size: 0.85rem; padding: 0.5em 1em; }
@@ -398,7 +401,7 @@ h3 { font-size: var(--step-1); letter-spacing: -0.01em; }
 @media (prefers-reduced-motion: no-preference) { .sugcard.enter { animation: post-in 450ms var(--ease-out); } }
 .sugpublish { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
 .sugpublish .btn[disabled] { opacity: 0.5; }
-.sugside .term pre { min-block-size: 0; padding-block: 0.8rem 0.9rem; font-size: clamp(0.7rem, 0.64rem + 0.3vw, 0.82rem); line-height: 1.55; white-space: pre-wrap; }
+.sugtext .term pre { min-block-size: 6.4rem; padding-block: 0.8rem 0.9rem; font-size: clamp(0.7rem, 0.64rem + 0.3vw, 0.82rem); line-height: 1.55; white-space: pre-wrap; }
 
 /* ---------- 8 · data capture ---------- */
 .capture { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(min(24rem, 100%), 1fr)); align-items: start; }
@@ -790,12 +793,24 @@ h3 { font-size: var(--step-1); letter-spacing: -0.01em; }
 
   <!-- 7b · suggested edits -->
   <section class="slide" id="suggest" data-label="Suggested edits">
-    <div class="inner">
-      <p class="eyebrow reveal">Suggested edits</p>
-      <h2 class="reveal">Fix it where you see it. <span class="rainbow-text">The author decides.</span></h2>
-      <p class="lead reveal">Switch the review page to Suggest and change the page in place: a word, a list, a row in a table. Everyone suggesting sees each other at work, and nothing reaches the site until its owner takes it in, by publishing on the review page or by letting their agent pull the changes.</p>
-      <div class="sugwrap">
-        <div class="mock sugmock reveal" id="sug-mock">
+    <div class="inner sugwrap">
+      <div class="sugtext">
+        <p class="eyebrow reveal">Suggested edits</p>
+        <h2 class="reveal">Fix it where you see it. <span class="rainbow-text">The author decides.</span></h2>
+        <p class="lead reveal">Switch the review page to Suggest and change it in place. Nothing reaches the site until its owner takes it in.</p>
+        <ul class="facts reveal">
+          <li>The owner chooses who can suggest: nobody (the default), specific people and teams, or everyone who can open the site.</li>
+          <li>Text, links, lists and tables in the page's own file: never scripts or styles.</li>
+          <li>Everyone suggesting sees each other at work.</li>
+          <li>Taking them in changes only the suggested parts, and each version keeps who suggested and who decided.</li>
+        </ul>
+        <div class="term reveal">
+          <div class="term-bar"><i></i><i></i><i></i><span>or your agent</span></div>
+          <pre id="sug-term" aria-live="polite"></pre>
+        </div>
+      </div>
+      <div class="sugside">
+          <div class="mock sugmock reveal" id="sug-mock">
           <div class="mock-bar"><span class="sugpath">review · launch-plan · /</span><span class="sugswitch" style="margin-inline-start: auto"><b>Comment</b><b class="on">Suggest</b></span><span class="faces" style="margin-inline-start: 0.6rem"><span style="background: oklch(65% 0.22 310)">A</span><span style="background: oklch(62% 0.16 200)">B</span></span></div>
           <div class="page">
             <h4>Launch plan</h4>
@@ -807,21 +822,9 @@ h3 { font-size: var(--step-1); letter-spacing: -0.01em; }
             </table>
           </div>
         </div>
-        <div class="sugside">
-          <div class="sugcards" id="sug-cards" aria-live="polite"></div>
-          <div class="sugpublish reveal"><button class="btn" type="button" id="sug-publish" disabled>Publish accepted</button><span id="sug-note" style="font-size: 0.85rem; color: var(--muted)"></span></div>
-          <div class="term reveal">
-            <div class="term-bar"><i></i><i></i><i></i><span>or your agent</span></div>
-            <pre id="sug-term" aria-live="polite"></pre>
-          </div>
-        </div>
+        <div class="sugcards" id="sug-cards" aria-live="polite"></div>
+        <div class="sugpublish reveal"><button class="btn" type="button" id="sug-publish" disabled>Publish accepted</button><span id="sug-note" style="font-size: 0.85rem; color: var(--muted)"></span></div>
       </div>
-      <ul class="facts reveal" style="margin-block-start: var(--gap)">
-        <li>The owner chooses who can suggest: nobody (the default), specific people and teams, or everyone who can open the site.</li>
-        <li>Only what the page's file holds can change, and only text, links, lists and tables: never scripts or styles.</li>
-        <li>Taking them in changes only the suggested parts: every other byte stays as the author wrote it.</li>
-        <li>Each version keeps who suggested what, and who accepted or rejected it.</li>
-      </ul>
     </div>
   </section>
 

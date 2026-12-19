@@ -35,22 +35,36 @@
  * over a pin its thread. The keyboard shortcuts (lib/review-shortcuts.ts) work from the page and,
  * forwarded by the shell, from the frame; `?` lists them. "Hand to your agent" copies a prompt
  * that sends an AI assistant to the open comments through Fling's tools.
+ *
+ * With the `suggestEdits` capability the page has two modes, Comment and Suggest, in a switch in
+ * the header (Suggest locked, with the reason, for whoever can't suggest). In Suggest the shell
+ * makes the page's blocks editable and each settled change is sent as a suggestion; Show
+ * suggestions (one setting for both modes, kept per browser) lays everyone's over the page. The
+ * panel's tab row holds Comments, Suggestions (for people who can see them) and Forms; switching
+ * mode only picks the tab it opens on. The site's owners and publishers accept or reject each
+ * suggestion and Publish accepted makes a version that takes them in, or copy instructions for an
+ * agent that keeps the site's source (components/review/SuggestionsPanel.tsx).
  */
 import {
+  type BridgeRefusal,
   type CommentAnchor,
   type CommentList,
   type CommentThread,
   commentThreads,
+  fileForPath,
   type PageMessage,
   pageMessage,
   reviewShellUrl,
   reviewUrl,
   ShellMessageSchema,
+  type Suggestion,
+  type SuggestionList,
 } from '@fling/shared'
 import {
   ArrowLeftIcon,
   ArrowPathIcon,
   ArrowTopRightOnSquareIcon,
+  Bars3BottomLeftIcon,
   ChatBubbleLeftRightIcon,
   ChatBubbleOvalLeftIcon,
   DocumentTextIcon,
@@ -58,6 +72,7 @@ import {
   EyeIcon,
   EyeSlashIcon,
   MapPinIcon,
+  PlusIcon,
   QuestionMarkCircleIcon,
   ServerIcon,
   SparklesIcon,
@@ -77,10 +92,12 @@ import {
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { LogoMark } from '../components/LogoMark'
 import { Composer } from '../components/review/Composer'
-import { FilterMenu } from '../components/review/FilterMenu'
+import { FilterMenu, type Scope, SuggestionFilterMenu } from '../components/review/FilterMenu'
 import { FormsPanel } from '../components/review/Forms'
 import { HelpModal } from '../components/review/HelpModal'
+import { ModeSwitch, ShowSuggestions } from '../components/review/ModeSwitch'
 import { PanelResizer } from '../components/review/PanelResizer'
+import { SuggestionsFooter, SuggestionsPanel } from '../components/review/SuggestionsPanel'
 import { replyFieldId, Thread } from '../components/review/Thread'
 import ThemeToggle from '../components/ThemeToggle'
 import { UserMenu } from '../components/UserMenu'
@@ -92,6 +109,8 @@ import {
   useMe,
   useMentionCheck,
   useResponses,
+  useSuggestionActions,
+  useSuggestions,
 } from '../hooks/queries'
 import { type Live, useLive } from '../hooks/useLive'
 import { useLocalStoragePreference } from '../hooks/useLocalStoragePreference'
@@ -147,6 +166,19 @@ import {
   visibleThreads,
 } from '../lib/review'
 import { isTyping, type ShortcutAction, shortcutFor } from '../lib/review-shortcuts'
+import {
+  acceptedIds,
+  agentInstructions,
+  analysisNote,
+  blockedReason,
+  laidFor,
+  panelSuggestions,
+  type ReviewMode,
+  SHOW_SUGGESTIONS_KEY,
+  type SuggestionShow,
+  suggestionCounts,
+  waitingCount,
+} from '../lib/suggestions'
 import { showToast } from '../lib/toast'
 
 /** The id of the pin being placed, before its comment exists. */
@@ -191,6 +223,10 @@ export default function Review() {
   const commentsOn = instance?.capabilities.comments === true
   const live = useLive(name, commentsOn && instance?.capabilities.live === true)
   const comments = useComments(name, { live: live.connected })
+  const suggestOn = commentsOn && instance?.capabilities.suggestEdits === true
+  const suggestions = useSuggestions(name, suggestOn && comments.isSuccess, {
+    live: live.connected,
+  })
 
   if (instance && !commentsOn) {
     return <Message title="Review mode is off">This instance has comments turned off.</Message>
@@ -218,6 +254,7 @@ export default function Review() {
       list={comments.data}
       live={live}
       formsOn={instance?.capabilities.forms === true}
+      suggestions={suggestOn ? (suggestions.data ?? null) : null}
     />
   )
 }
@@ -241,11 +278,14 @@ function ReviewSession({
   list,
   live,
   formsOn,
+  suggestions: sugg,
 }: {
   name: string
   list: CommentList
   live: Live
   formsOn: boolean
+  /** the site's suggested edits (`suggestEdits` capability), once loaded */
+  suggestions: SuggestionList | null
 }) {
   const [params, setParams] = useSearchParams()
   // The shell loads once, on the page asked for; after that it navigates itself and reports.
@@ -262,7 +302,7 @@ function ReviewSession({
   atRef.current = at
 
   const [draftPath, setDraftPath] = useState(targetString(initial))
-  const [scope, setScope] = useState<'page' | 'all'>('page')
+  const [scope, setScope] = useState<Scope>('page')
   const [status, setStatus] = useState<ThreadStatus>('open')
   const [onlyMine, setOnlyMine] = useState(false)
   const [mentionsMe, setMentionsMe] = useState(false)
@@ -306,8 +346,35 @@ function ReviewSession({
       responses.data ? myProgress(config, responses.data.progress, pageResponses, email) : null,
     [responses.data, config, pageResponses, email]
   )
-  const [tab, setTab] = useState<'comments' | 'forms'>('comments')
+  const [tab, setTab] = useState<'comments' | 'suggestions' | 'forms'>('comments')
   const formsTab = pageForms && config !== null && tab === 'forms'
+
+  // Suggested edits: who may do what, the mode, and what the panel lists.
+  const canSuggest = sugg?.can.suggest === true
+  const canTake = sugg?.can.take === true
+  const allSuggestions = sugg?.suggestions ?? []
+  const seeSuggestions = sugg !== null && (canSuggest || (canTake && allSuggestions.length > 0))
+  const [modeChoice, setModeChoice] = useState<ReviewMode>('comment')
+  const mode: ReviewMode = canSuggest ? modeChoice : 'comment'
+  const [showSuggestions, setShowSuggestions] = useLocalStoragePreference<boolean>(
+    SHOW_SUGGESTIONS_KEY,
+    true,
+    String,
+    v => v !== 'false'
+  )
+  const suggestionsTab = seeSuggestions && tab === 'suggestions'
+  const [sScope, setSScope] = useState<Scope>('all')
+  const [sShow, setSShow] = useState<SuggestionShow>('all')
+  const [sMine, setSMine] = useState(false)
+  const [unticked, setUnticked] = useState<ReadonlySet<string>>(() => new Set())
+  // What the shell found on the frame's page: how many blocks take suggestions, and why not others.
+  const [analysis, setAnalysis] = useState<{
+    file: string
+    editable: number
+    refused: BridgeRefusal[]
+    problem?: string | undefined
+  } | null>(null)
+  const sActions = useSuggestionActions(name)
 
   // Unread: what others wrote since this browser last had the review open, less what has been
   // looked at since. Leaving (or hiding) the page counts as having seen it all.
@@ -363,6 +430,31 @@ function ReviewSession({
   const counts = openCountsByPath(threads)
   const openCount = openThreadCount(threads)
   const unreadCount = unreadThreadCount(threads, unread)
+
+  const file = fileForPath(at.path)
+  const waiting = seeSuggestions ? waitingCount(allSuggestions) : 0
+  const sPath = sScope === 'page' ? at.path : null
+  const listedSuggestions = useMemo(
+    () =>
+      panelSuggestions(sugg?.suggestions ?? [], {
+        path: sPath,
+        show: sShow,
+        mine: sMine && email ? email : null,
+      }),
+    [sugg, sPath, sShow, sMine, email]
+  )
+  const sCounts = useMemo(() => suggestionCounts(sugg?.suggestions ?? [], sPath), [sugg, sPath])
+  const accepted = useMemo(() => acceptedIds(sugg?.suggestions ?? [], unticked), [sugg, unticked])
+  const laid = useMemo(() => laidFor(sugg?.suggestions ?? [], file).slice(-500), [sugg, file])
+  const note = !file
+    ? {
+        text: 'This page isn’t an HTML file, so it takes no suggestions.',
+        why: false,
+        nothing: true,
+      }
+    : analysis && analysis.file === file
+      ? analysisNote(analysis)
+      : null
 
   // The comments panel: the reviewer's choice in this browser, shown for this visit by anything
   // that points at a thread. As a sheet it steps aside while a pin is placed, so the page is free.
@@ -489,6 +581,86 @@ function ReviewSession({
 
   const actions = useCommentActions(name)
 
+  /** Comment or Suggest: the tab the panel opens on follows, and Suggest stops placing a pin. */
+  const switchMode = useCallback(
+    (next: ReviewMode) => {
+      if (next === 'suggest' && !canSuggest) return
+      setModeChoice(next)
+      setTab(next === 'suggest' ? 'suggestions' : 'comments')
+      if (next === 'suggest') {
+        setPlacing(false)
+        setPin(null)
+      }
+    },
+    [canSuggest]
+  )
+  /** Add comment: placing a pin, in Comment mode (from Suggest, it switches first). */
+  const addComment = () => {
+    setTab('comments')
+    if (mode === 'suggest') {
+      switchMode('comment')
+      setPlacing(true)
+    } else setPlacing(p => !p)
+  }
+
+  // Each block's suggestions go to the API one after another, so the latest settled one wins.
+  const sending = useRef(new Map<string, Promise<unknown>>())
+  const inOrder = (key: string, task: () => Promise<unknown>) => {
+    const next = (sending.current.get(key) ?? Promise.resolve()).catch(() => {}).then(task)
+    sending.current.set(key, next)
+    void next.finally(() => {
+      if (sending.current.get(key) === next) sending.current.delete(key)
+    })
+    return next
+  }
+  const removeSuggestion = (s: Suggestion, how: 'drop' | 'reject' | 'dismiss') =>
+    sActions.remove.mutate(s.id, {
+      onSuccess: () => {
+        if (how === 'reject') showToast('Suggestion rejected', 'success', 2500)
+        else if (how === 'drop') showToast('Suggestion dropped', 'success', 2500)
+      },
+      onError: error => showToast(errorMessage(error), 'error'),
+    })
+  const publishAccepted = () => {
+    if (!sugg?.versionId || accepted.length === 0) return
+    sActions.publish.mutate(
+      { ids: accepted, base: sugg.versionId },
+      {
+        onSuccess: result => {
+          const took = `${result.took.length} ${result.took.length === 1 ? 'suggestion' : 'suggestions'}`
+          showToast(
+            result.stale.length
+              ? `Published, taking in ${took}. ${result.stale.length} had changed since and were left out.`
+              : `Published, taking in ${took}.`,
+            'success',
+            6000
+          )
+          setUnticked(new Set())
+          post({ type: 'reload' })
+        },
+        onError: error => {
+          if (error instanceof ApiError && error.code === 'base_changed') {
+            showToast(
+              'Someone published the site since these suggestions were checked. They have been checked again: look them over, then publish.',
+              'warning',
+              10000
+            )
+          } else showToast(errorMessage(error), 'error')
+        },
+      }
+    )
+  }
+  const copyForAgent = () =>
+    copyText(agentInstructions(name, waiting)).then(
+      () =>
+        showToast(
+          'Instructions copied. Paste them to the agent that keeps this site’s source.',
+          'success',
+          6000
+        ),
+      () => showToast('Could not copy the instructions', 'error')
+    )
+
   // The shortcuts (lib/review-shortcuts.ts), from this page's keys and the frame's.
   const shortcut = useRef<(action: ShortcutAction) => void>(() => {})
   shortcut.current = action => {
@@ -521,9 +693,17 @@ function ReviewSession({
         break
       }
       case 'comment':
+        // From Suggest, back to Comment; in Comment, place a pin (or stop placing).
+        if (mode === 'suggest') {
+          switchMode('comment')
+          break
+        }
         if (!list.can.create) break
         setTab('comments')
         setPlacing(p => !p)
+        break
+      case 'suggest':
+        switchMode('suggest')
         break
       case 'togglePins':
         setShowPins(p => !p)
@@ -571,6 +751,7 @@ function ReviewSession({
       case 'pinPlaced':
         // Alt places a pin without comment mode, so the page checks here who may comment.
         if (!list.can.create) break
+        if (mode === 'suggest') switchMode('comment')
         setTab('comments')
         setPin({ anchor: m.anchor, at: atRef.current, from: 'placed' })
         setPlacing(false)
@@ -581,7 +762,7 @@ function ReviewSession({
         // Selecting text pins the new comment to it, but never moves a pin the reviewer placed.
         // While the reviewer answers a form, a selection is theirs to copy: the page keeps
         // focus and the panel stays on the form.
-        if (!list.can.create || formsTab) break
+        if (!list.can.create || formsTab || mode === 'suggest') break
         setTab('comments')
         setPin(p =>
           p?.from === 'placed'
@@ -650,6 +831,48 @@ function ReviewSession({
           m.href ? { action: { label: 'Open in new tab', href: m.href } } : undefined
         )
         break
+      case 'suggestAnalysis':
+        setAnalysis({
+          file: m.file,
+          editable: m.editable,
+          refused: m.refused,
+          ...(m.problem ? { problem: m.problem } : {}),
+        })
+        break
+      case 'suggestCommit': {
+        const versionId = sugg?.versionId
+        if (!versionId || !canSuggest) break
+        const { fling: _f, type: _t, ...body } = m
+        void inOrder(JSON.stringify([m.file, m.chain]), () =>
+          sActions.create.mutateAsync({ ...body, versionId })
+        ).catch(error =>
+          showToast(
+            error instanceof ApiError && error.code === 'stale'
+              ? 'That block changed since this page loaded, so the suggestion wasn’t kept. Reload the page and suggest again.'
+              : errorMessage(error),
+            'error',
+            8000
+          )
+        )
+        break
+      }
+      case 'suggestRevert': {
+        // Back as published: the reader's own suggestion on the block goes.
+        const own = allSuggestions.find(
+          s =>
+            s.file === m.file &&
+            s.blockKey === m.blockKey &&
+            s.by === email &&
+            s.canDrop &&
+            s.status === 'open'
+        )
+        if (own) {
+          void inOrder(JSON.stringify([m.file, own.chain]), () =>
+            sActions.remove.mutateAsync(own.id)
+          ).catch(error => showToast(errorMessage(error), 'error'))
+        }
+        break
+      }
       case 'escape':
         // Esc in the page unselects its text (the shell did), and the new comment lets go of it.
         setSelectedId(null)
@@ -670,7 +893,7 @@ function ReviewSession({
 
   // What the shell draws, sent whenever it changes (and when the shell says it is ready).
   const pins = useMemo(() => {
-    if (!showPins) return []
+    if (!showPins || mode === 'suggest') return []
     const draft = pin && pin.at.path === at.path && pin.at.hash === at.hash ? pin : null
     // One pin is adjustable at a time: the new comment's, else the selected thread's if it's ours.
     const adjustDraft = draft !== null && !draft.anchor.quote
@@ -686,7 +909,7 @@ function ReviewSession({
       })
     }
     return drawn
-  }, [threads, at, filter, selectedId, showPins, pin, numbers])
+  }, [threads, at, filter, selectedId, showPins, pin, numbers, mode])
   const cursors = useMemo(() => cursorsAt(live.peers, at), [live.peers, at])
   useEffect(() => {
     if (ready) post({ type: 'pins', pins })
@@ -698,6 +921,33 @@ function ReviewSession({
     if (ready) post({ type: 'placing', on: placing })
   }, [ready, placing, post])
   const hoverPin = useCallback((id: string | null) => post({ type: 'hoverPin', id }), [post])
+
+  // What the shell does with suggestions on the frame's page: suggesting, showing, or neither.
+  const suggesting = mode === 'suggest'
+  const showing = showSuggestions && seeSuggestions
+  const laidRef = useRef(laid)
+  laidRef.current = laid
+  const versionId = sugg?.versionId ?? null
+  const suggestKnown = sugg !== null
+  useEffect(() => {
+    if (!ready || !suggestKnown) return
+    post({
+      type: 'suggestMode',
+      on: suggesting,
+      show: showing,
+      path: at.path,
+      file,
+      versionId,
+      suggestions: laidRef.current,
+    })
+  }, [ready, suggestKnown, suggesting, showing, at.path, file, versionId, post])
+  useEffect(() => {
+    if (ready && suggestKnown) post({ type: 'suggestionsChanged', suggestions: laid })
+  }, [ready, suggestKnown, laid, post])
+  // A new page has its own blocks: the footnote waits for the shell to count them.
+  useEffect(() => {
+    setAnalysis(a => (a && a.file !== file ? null : a))
+  }, [file])
 
   // Text selected in the page stays selected while the new comment holds it: when the comment is
   // posted, cancelled or pinned elsewhere, the page unselects it.
@@ -835,7 +1085,9 @@ function ReviewSession({
               Open
               <span className="sr-only">(opens in a new tab)</span>
             </a>
-            <Presence live={live} at={at} />
+            <div className="review-presence-folded">
+              <Presence live={live} at={at} announce={false} />
+            </div>
             <button
               type="button"
               className="btn btn-ghost btn-sm btn-square"
@@ -868,32 +1120,50 @@ function ReviewSession({
           {list.can.create && (
             <button
               type="button"
-              className={`btn btn-sm gap-1.5 ${placing ? 'btn-active' : 'btn-ghost'}`}
+              className={`review-add-comment btn btn-sm gap-1.5 ${placing ? 'btn-active' : 'btn-ghost'}`}
               aria-pressed={placing}
-              title="Comment mode (C): click a spot, drag a box or select text in the page"
-              onClick={() => {
-                setTab('comments')
-                setPlacing(p => !p)
-              }}
+              aria-label="Add comment"
+              title={
+                mode === 'suggest'
+                  ? 'Add a comment (C): back to Comment, then click a spot, drag a box or select text'
+                  : 'Add a comment (C): click a spot, drag a box or select text in the page'
+              }
+              onClick={addComment}
             >
               <ChatBubbleOvalLeftIcon className="h-4 w-4" aria-hidden />
-              <span className="review-toggle-label">Comment</span>
+              <span className="review-add-comment-label">Add comment</span>
             </button>
           )}
+          {sugg !== null && sugg.blocked !== 'feature_off' && (
+            <ModeSwitch
+              mode={mode}
+              onMode={switchMode}
+              locked={canSuggest ? null : blockedReason(sugg.blocked)}
+            />
+          )}
+          {seeSuggestions && <ShowSuggestions on={showSuggestions} onChange={setShowSuggestions} />}
+          <div className="review-presence-header">
+            <Presence live={live} at={at} />
+          </div>
           <button
             ref={toggle}
             type="button"
             className={`review-toggle btn btn-sm gap-1.5 ${panelShown ? 'btn-active' : 'btn-ghost'}`}
             aria-expanded={panelShown}
             aria-controls={PANEL_ID}
-            title={panelShown ? 'Hide the comments' : 'Show the comments'}
+            title={`${panelShown ? 'Hide' : 'Show'} the review: ${openCount} open ${
+              openCount === 1 ? 'comment' : 'comments'
+            }${seeSuggestions ? `, ${waiting} ${waiting === 1 ? 'suggestion' : 'suggestions'} waiting` : ''}`}
             onClick={togglePanel}
           >
-            <ChatBubbleLeftRightIcon className="h-4 w-4" aria-hidden />
-            <span className="review-toggle-label">Comments</span>
+            <Bars3BottomLeftIcon className="h-4 w-4" aria-hidden />
+            <span className="review-toggle-label">Review</span>
             <span className="review-count">
-              {openCount}
-              <span className="sr-only"> open</span>
+              {openCount + waiting}
+              <span className="sr-only">
+                {' '}
+                open{seeSuggestions ? ' comments and suggestions waiting' : ''}
+              </span>
             </span>
             {unreadCount > 0 && (
               <span className="review-unread-dot" title={`${unreadCount} with something new`}>
@@ -916,7 +1186,12 @@ function ReviewSession({
       <div
         ref={body}
         className="review-body"
-        style={{ '--review-panel-w': `${panelWidth}px` } as CSSProperties}
+        style={
+          {
+            '--review-panel-w': `${panelWidth}px`,
+            '--review-fab-above': panelShown && sheet ? `${SHEET_SNAPS[snap] * 100}%` : '0%',
+          } as CSSProperties
+        }
       >
         <div ref={frameBox} className="review-frame">
           <iframe
@@ -928,6 +1203,11 @@ function ReviewSession({
             sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
             referrerPolicy="strict-origin-when-cross-origin"
           />
+          {mode === 'suggest' && (
+            <p className="review-frame-hint" role="status">
+              {note?.nothing ? note.text : 'Suggesting: click a block to change it'}
+            </p>
+          )}
         </div>
 
         <aside
@@ -949,74 +1229,109 @@ function ReviewSession({
             controls={PANEL_ID}
           />
           <div className="review-panel-head">
-            <h2 id="review-comments-title" className={pageForms ? 'sr-only' : 'review-panel-title'}>
-              Comments
+            <h2 id="review-comments-title" className="sr-only">
+              Review
             </h2>
-            {pageForms && config ? (
-              <div role="tablist" className="tabs tabs-box tabs-sm" aria-label="Show">
+            <div role="tablist" className="review-tabs" aria-label="Show">
+              <button
+                type="button"
+                role="tab"
+                id="review-tab-comments"
+                aria-selected={!formsTab && !suggestionsTab}
+                aria-controls="review-tabpanel"
+                onClick={() => setTab('comments')}
+              >
+                Comments
+                <span className="review-tab-count">
+                  {openCount}
+                  <span className="sr-only"> open</span>
+                </span>
+                {unreadCount > 0 && (
+                  <span className="review-unread-dot" title={`${unreadCount} with something new`}>
+                    <span className="sr-only">, {unreadCount} unread</span>
+                  </span>
+                )}
+              </button>
+              {seeSuggestions && (
                 <button
                   type="button"
                   role="tab"
-                  id="review-tab-comments"
-                  aria-selected={!formsTab}
+                  id="review-tab-suggestions"
+                  aria-selected={suggestionsTab}
                   aria-controls="review-tabpanel"
-                  className={`tab gap-1.5 ${formsTab ? '' : 'tab-active'}`}
-                  onClick={() => setTab('comments')}
+                  onClick={() => setTab('suggestions')}
                 >
-                  Comments
-                  <span className="review-count text-xs">
-                    {openCount}
-                    <span className="sr-only"> open</span>
+                  Suggestions
+                  <span className="review-tab-count">
+                    {waiting}
+                    <span className="sr-only"> waiting</span>
                   </span>
                 </button>
+              )}
+              {pageForms && config && (
                 <button
                   type="button"
                   role="tab"
                   id="review-tab-forms"
                   aria-selected={formsTab}
                   aria-controls="review-tabpanel"
-                  className={`tab gap-1.5 ${formsTab ? 'tab-active' : ''}`}
                   onClick={() => setTab('forms')}
                 >
                   {config.title}
                   {progress && progress.pages.length > 0 && (
-                    <span className="review-count text-xs">
+                    <span className="review-tab-count">
                       {progress.done.length}/{progress.pages.length}
                       <span className="sr-only"> pages done</span>
                     </span>
                   )}
                 </button>
-              </div>
-            ) : (
-              <span
-                className="review-panel-count"
-                title={
-                  unreadCount > 0
-                    ? `${openCount} open, ${unreadCount} with something new`
-                    : `${openCount} open`
-                }
-              >
-                {openCount}
-                <span className="sr-only"> open</span>
-              </span>
-            )}
-            <span className="ms-auto flex items-center gap-1">
-              {openCount > 0 && (
+              )}
+            </div>
+            <span className="review-panel-actions">
+              {suggestionsTab ? (
+                <SuggestionFilterMenu
+                  scope={sScope}
+                  show={sShow}
+                  mine={sMine}
+                  counts={sCounts}
+                  canMine={email !== undefined}
+                  onScope={setSScope}
+                  onShow={setSShow}
+                  onMine={setSMine}
+                />
+              ) : (
+                !formsTab && (
+                  <FilterMenu
+                    scope={scope}
+                    status={status}
+                    mine={onlyMine}
+                    mentionsMe={mentionsMe}
+                    sort={sort}
+                    canMine={email !== undefined}
+                    onScope={setScope}
+                    onStatus={setStatus}
+                    onMine={setOnlyMine}
+                    onMentionsMe={setMentionsMe}
+                    onSort={setSort}
+                  />
+                )
+              )}
+              {!formsTab && !suggestionsTab && openCount > 0 && (
                 <button
                   type="button"
-                  className="review-handoff"
-                  title="Copy a prompt that has your AI assistant work through the open comments"
+                  className="review-icon-button review-handoff-icon"
+                  aria-label="Hand to your agent"
+                  title="Hand to your agent: copy a prompt that has your AI assistant work through the open comments"
                   onClick={handOff}
                 >
                   <SparklesIcon aria-hidden />
-                  <span className="review-handoff-label">Hand to your agent</span>
                 </button>
               )}
               <button
                 type="button"
                 className="review-icon-button"
-                aria-label="Hide the comments"
-                title="Hide the comments"
+                aria-label="Hide the review"
+                title="Hide the review"
                 aria-expanded={panelShown}
                 aria-controls={PANEL_ID}
                 onClick={hidePanel}
@@ -1025,44 +1340,25 @@ function ReviewSession({
               </button>
             </span>
           </div>
-          <div className="review-panel-tools" hidden={formsTab}>
-            <div className="review-segmented" role="group" aria-label="Which comments">
-              <button
-                type="button"
-                aria-pressed={scope === 'page'}
-                onClick={() => setScope('page')}
-              >
-                This page
-              </button>
-              <button type="button" aria-pressed={scope === 'all'} onClick={() => setScope('all')}>
-                All pages
-              </button>
-            </div>
-            <FilterMenu
-              status={status}
-              mine={onlyMine}
-              mentionsMe={mentionsMe}
-              sort={sort}
-              canMine={email !== undefined}
-              onStatus={setStatus}
-              onMine={setOnlyMine}
-              onMentionsMe={setMentionsMe}
-              onSort={setSort}
-            />
-            {config && !pageForms && (
+          {config && !pageForms && !suggestionsTab && (
+            <p className="review-panel-link">
               <Link to={responsesHref(name)} className="link text-xs">
                 {config.title}
               </Link>
-            )}
-          </div>
+            </p>
+          )}
 
           <div
             className="review-threads"
-            {...(pageForms && {
-              id: 'review-tabpanel',
-              role: 'tabpanel',
-              'aria-labelledby': formsTab ? 'review-tab-forms' : 'review-tab-comments',
-            })}
+            id="review-tabpanel"
+            role="tabpanel"
+            aria-labelledby={
+              formsTab
+                ? 'review-tab-forms'
+                : suggestionsTab
+                  ? 'review-tab-suggestions'
+                  : 'review-tab-comments'
+            }
           >
             {formsTab && config ? (
               <FormsPanel
@@ -1074,6 +1370,40 @@ function ReviewSession({
                 canCreate={list.can.create}
                 progress={progress}
                 onGo={go}
+              />
+            ) : suggestionsTab ? (
+              <SuggestionsPanel
+                cards={listedSuggestions.cards}
+                replaced={listedSuggestions.replaced}
+                me={email}
+                unticked={unticked}
+                onTick={(id, on) =>
+                  setUnticked(u => {
+                    const next = new Set(u)
+                    if (on) next.delete(id)
+                    else next.add(id)
+                    return next
+                  })
+                }
+                onGo={go}
+                onRemove={removeSuggestion}
+                onCopy={text =>
+                  copyText(text).then(
+                    () => showToast('Copied', 'success', 2000),
+                    () => showToast('Could not copy', 'error')
+                  )
+                }
+                busy={sActions.remove.isPending}
+                note={note}
+                emptyText={
+                  sScope === 'page'
+                    ? `No ${sShow === 'all' ? '' : `${sShow} `}suggestions on ${at.path}.`
+                    : `No ${sShow === 'all' ? '' : `${sShow} `}suggestions.${
+                        canSuggest && mode === 'suggest'
+                          ? ' Click a highlighted block in the page to suggest a change.'
+                          : ''
+                      }`
+                }
               />
             ) : (
               <>
@@ -1190,9 +1520,28 @@ function ReviewSession({
               </>
             )}
           </div>
+          {suggestionsTab && canTake && (
+            <SuggestionsFooter
+              accepted={accepted.length}
+              publishing={sActions.publish.isPending}
+              onPublish={publishAccepted}
+              onCopyAgent={copyForAgent}
+            />
+          )}
         </aside>
+        {list.can.create && mode === 'comment' && !placing && (
+          <button
+            type="button"
+            className="review-fab"
+            title="Add a comment: tap a spot or select text in the page"
+            onClick={addComment}
+          >
+            <PlusIcon className="h-4 w-4" aria-hidden />
+            Comment
+          </button>
+        )}
       </div>
-      <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
+      <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} suggest={sugg !== null} />
     </div>
   )
 }
@@ -1211,7 +1560,16 @@ function useRootFontSize(): number {
  * you first, one per person however many tabs; people on other pages dimmed; past five, a "+N"
  * that lists everyone. Circles emerge as people arrive and shrink away as they leave.
  */
-function Presence({ live, at }: { live: Live; at: FrameLocation }) {
+function Presence({
+  live,
+  at,
+  announce = true,
+}: {
+  live: Live
+  at: FrameLocation
+  /** say who comes and goes to screen readers (one of the header's two copies does) */
+  announce?: boolean
+}) {
   const { you, peers } = live
   const circles = useMemo(
     () => (you ? presenceCircles({ you, peers }, at) : { shown: [], more: [] }),
@@ -1231,9 +1589,11 @@ function Presence({ live, at }: { live: Live; at: FrameLocation }) {
   const everyone = [...circles.shown, ...circles.more]
   return (
     <div className="review-presence ms-auto">
-      <p className="sr-only" aria-live="polite">
-        {live.announcement}
-      </p>
+      {announce && (
+        <p className="sr-only" aria-live="polite">
+          {live.announcement}
+        </p>
+      )}
       <ul className="flex items-center" aria-label="Reviewing now">
         {drawn.map(d => (
           <li

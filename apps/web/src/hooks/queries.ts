@@ -5,12 +5,14 @@ import {
   type CommentList,
   type CreateCommentRequest,
   type CreateGroupRequest,
+  type CreateSuggestionRequest,
   type DeletedOrder,
   type DeletedSite,
   deletedText,
   type GroupDetail,
   recoverableDeletesOf,
   type SiteRoleInput,
+  type SuggestInput,
   type Visibility,
 } from '@fling/shared'
 import {
@@ -49,6 +51,10 @@ export const queryKeys = {
   // Under the comments' key, so whatever refetches the comments (the live room, a new comment or
   // response) refetches these too.
   forms: (name: string) => ['comments', name, 'forms'] as const,
+  suggestions: (name: string) => ['comments', name, 'suggestions'] as const,
+  // Under the site's key: a publish that takes suggestions in refetches the site and these.
+  versionSuggestions: (name: string, versionId: string) =>
+    ['site', name, 'suggestions', versionId] as const,
   responses: (name: string) => ['comments', name, 'responses'] as const,
   allGroups: ['groups'] as const,
   groups: (mine: boolean) => ['groups', mine ? 'mine' : 'all'] as const,
@@ -311,6 +317,16 @@ export function useSiteActions(name: string) {
       (change: { owners?: SiteRoleInput; publishers?: SiteRoleInput }) =>
         api.updateSite(name, change),
       'Owners and publishers updated',
+      false
+    ),
+    /**
+     * Who can suggest edits (`suggestEdits` capability): the whole new setting. Refused addresses
+     * and unknown groups are the caller's to show.
+     */
+    setSuggestions: useSiteMutation(
+      name,
+      (suggest: SuggestInput) => api.updateSite(name, { suggest }),
+      'Suggested edits updated',
       false
     ),
     share: useSiteMutation(name, () => api.share(name)),
@@ -624,6 +640,63 @@ export function useCommentActions(name: string) {
       },
     }),
   }
+}
+
+/**
+ * A site's suggested edits and what the caller may do with them (`suggestEdits` capability):
+ * refetched with the comments (the live room's pings refetch both), and every 30 s without it.
+ */
+export function useSuggestions(name: string, enabled: boolean, opts: { live?: boolean } = {}) {
+  return useQuery({
+    queryKey: queryKeys.suggestions(name),
+    queryFn: () => api.listSuggestions(name),
+    enabled,
+    retry: false,
+    refetchInterval: opts.live ? 300_000 : 30_000,
+  })
+}
+
+/**
+ * Suggest, drop or reject, and publish accepted, on one site. Each refetches the suggestions;
+ * publishing refetches the site too. Failures are the caller's to show (a stale block, a base that
+ * changed), since what to say depends on where they happened.
+ */
+export function useSuggestionActions(name: string) {
+  const queryClient = useQueryClient()
+  const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.suggestions(name) })
+  return {
+    create: useMutation({
+      mutationFn: (body: CreateSuggestionRequest) => api.createSuggestion(name, body),
+      onSettled: refresh,
+    }),
+    remove: useMutation({
+      mutationFn: (id: string) => api.deleteSuggestion(name, id),
+      onSettled: refresh,
+    }),
+    publish: useMutation({
+      mutationFn: (body: { ids: string[]; base: string }) => api.publishSuggestions(name, body),
+      onSettled: () => {
+        refresh()
+        queryClient.invalidateQueries({ queryKey: queryKeys.site(name) })
+        queryClient.invalidateQueries({ queryKey: queryKeys.allSites })
+      },
+    }),
+  }
+}
+
+/** The suggestions a version took in and those rejected before it: `enabled` once opened. */
+export function useVersionSuggestions(
+  name: string,
+  versionId: string,
+  enabled: boolean,
+  folder?: string
+) {
+  return useQuery({
+    queryKey: queryKeys.versionSuggestions(name, versionId),
+    queryFn: () => api.versionSuggestions(name, versionId, folder),
+    enabled,
+    staleTime: 60_000,
+  })
 }
 
 /** A site's forms config (`forms` capability): `enabled` false skips it. */

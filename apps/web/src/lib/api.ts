@@ -37,6 +37,7 @@ import {
   ConnectionListSchema,
   type CreateCommentRequest,
   type CreateGroupRequest,
+  type CreateSuggestionRequest,
   type DeletedOrder,
   type DeletedSites,
   DeletedSitesSchema,
@@ -70,6 +71,9 @@ import {
   type PathDetail,
   PathDetailSchema,
   PathListSchema,
+  type PublishSuggestionsRequest,
+  type PublishSuggestionsResponse,
+  PublishSuggestionsResponseSchema,
   type PutSiteSecretResponse,
   PutSiteSecretResponseSchema,
   type ResponseExportFormat,
@@ -112,10 +116,15 @@ import {
   SiteSchema,
   type SiteSecretsResponse,
   SiteSecretsResponseSchema,
+  type SuggestInput,
+  type SuggestionList,
+  SuggestionListSchema,
   type Thumbnail,
   ThumbnailSchema,
   type VersionFiles,
   VersionFilesSchema,
+  type VersionSuggestions,
+  VersionSuggestionsSchema,
   type Visibility,
   WhySiteSchema,
 } from '@fling/shared'
@@ -334,6 +343,8 @@ export const api = {
       audience?: AudienceInput
       owners?: SiteRoleInput
       publishers?: SiteRoleInput
+      /** who can suggest edits (`suggestEdits` capability) */
+      suggest?: SuggestInput
       /** making a site with a server public, once the publisher has confirmed (409 `public_server`) */
       confirmPublicServer?: boolean
     }
@@ -475,6 +486,42 @@ export const api = {
     request(`${site(name)}/live`, LiveTicketSchema, { method: 'POST' }),
   deleteComment: (name: string, id: string) =>
     request(`${site(name)}/comments/${encodeURIComponent(id)}`, ignoreBody, { method: 'DELETE' }),
+  /**
+   * The site's suggested edits the caller may see, checked against the version being served, and
+   * what the caller may do with them (`suggestEdits` capability).
+   */
+  listSuggestions: (name: string): Promise<SuggestionList> =>
+    request(`${site(name)}/suggestions`, SuggestionListSchema),
+  /** Suggest a change to one block of the version being served (409 `stale` when it changed). */
+  createSuggestion: (name: string, body: CreateSuggestionRequest) =>
+    request(`${site(name)}/suggestions`, ignoreBody, { method: 'POST', body }),
+  /** Drop the caller's own suggestion, or reject one (owners and publishers). */
+  deleteSuggestion: (name: string, id: string) =>
+    request(`${site(name)}/suggestions/${encodeURIComponent(id)}`, ignoreBody, {
+      method: 'DELETE',
+    }),
+  /** Publish a version that takes these suggestions in, on `base` (409 `base_changed` otherwise). */
+  publishSuggestions: (
+    name: string,
+    body: PublishSuggestionsRequest
+  ): Promise<PublishSuggestionsResponse> =>
+    request(`${site(name)}/suggestions/publish`, PublishSuggestionsResponseSchema, {
+      method: 'POST',
+      body,
+    }),
+  /**
+   * The suggestions a version took in, and those rejected since the version before it; a Path's
+   * version names its folder.
+   */
+  versionSuggestions: (
+    name: string,
+    versionId: string,
+    folder?: string
+  ): Promise<VersionSuggestions> =>
+    request(
+      `${site(name)}/versions/${encodeURIComponent(versionId)}/suggestions${query({ path: folder })}`,
+      VersionSuggestionsSchema
+    ),
   /** The live version's forms config (`forms` capability); `config` is null when it has none. */
   getForms: (name: string): Promise<FormsResponse> =>
     request(`${site(name)}/forms`, FormsResponseSchema),

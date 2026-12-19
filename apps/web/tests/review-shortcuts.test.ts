@@ -17,6 +17,7 @@ describe('review shortcuts', () => {
     }
     expect(shortcutFor({ key: 'c' })).toBe('comment')
     expect(shortcutFor({ key: 'C' })).toBe('togglePins')
+    expect(shortcutFor({ key: 's' })).toBe('suggest')
     expect(shortcutFor({ key: 'x' })).toBeNull()
   })
 

@@ -361,6 +361,45 @@ h3 { font-size: var(--step-1); letter-spacing: -0.01em; }
 .thread p { color: var(--muted); font-size: 0.92rem; }
 @media (prefers-reduced-motion: no-preference) { .thread.enter { animation: drop 420ms var(--ease-out) both; } }
 
+/* ---------- 7b · suggested edits ---------- */
+.sugwrap { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(min(24rem, 100%), 1fr)); align-items: start; }
+.sugmock .mock-bar .sugswitch { flex: none; display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--bg-2); font-family: var(--sans, inherit); }
+.sugmock .mock-bar .sugpath { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sug-publish { font-size: 0.85rem; padding: 0.5em 1em; }
+#sug-publish[disabled] { cursor: default; }
+.sugmock .mock-bar .sugswitch b { white-space: nowrap; padding: 0.1rem 0.5rem; border-radius: 6px; font-weight: 700; color: var(--muted); }
+.sugmock .mock-bar .sugswitch b.on { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px oklch(0% 0 none / 0.12); }
+.sugmock .page { padding: 1.1rem 1.2rem; display: grid; gap: 0.7rem; font-size: 0.86rem; line-height: 1.5; }
+.sugmock .page h4 { margin: 0; font-size: 1.05rem; }
+.blk { position: relative; padding: 0.15rem 0.3rem; margin-inline: -0.3rem; border-radius: 6px; transition: background 300ms, box-shadow 300ms; }
+.blk.editing { box-shadow: 0 0 0 2px var(--who, var(--blue)); }
+.blk.sugg { background: color-mix(in oklch, var(--yellow) 22%, transparent); }
+.blk .tag { position: absolute; inset-block-start: -1.15rem; inset-inline-start: -2px; padding: 0.05rem 0.4rem; border-radius: 5px 5px 5px 0; background: var(--who, var(--blue)); color: white; font-size: 0.65rem; font-weight: 800; white-space: nowrap; }
+.blk del { color: var(--red); text-decoration-thickness: 2px; }
+.blk ins { text-decoration: none; background: color-mix(in oklch, var(--green) 25%, transparent); border-radius: 3px; }
+.caretx { display: inline-block; inline-size: 2px; block-size: 1.05em; vertical-align: text-bottom; background: var(--who, var(--blue)); margin-inline: -1px; }
+@media (prefers-reduced-motion: no-preference) { .caretx { animation: blink 1s steps(2) infinite; } }
+@keyframes blink { 50% { opacity: 0.15; } }
+.sugtable { inline-size: 100%; border-collapse: collapse; font-size: 0.78rem; margin-inline: 0; }
+.sugtable.blk .tag { inset-block-start: -1.25rem; }
+.sugtable td, .sugtable th { border: 1px solid var(--line); padding: 0.25rem 0.45rem; text-align: start; }
+.sugtable th { background: var(--bg-2); }
+.sugtable tr.added td { background: color-mix(in oklch, var(--green) 18%, transparent); }
+.sugside { display: grid; gap: 0.6rem; }
+.sugcards { display: grid; gap: 0.5rem; }
+.sugcard { display: grid; gap: 0.25rem; padding: 0.7rem 0.9rem; border-radius: 14px; background: var(--card); border: 1px solid var(--line); font-size: 0.85rem; }
+.sugcard .who { display: flex; gap: 0.45rem; align-items: center; font-weight: 700; }
+.sugcard .who i { inline-size: 0.6rem; block-size: 0.6rem; border-radius: 50%; }
+.sugcard .who small { margin-inline-start: auto; font-weight: 600; color: var(--muted); }
+.sugcard del { color: var(--red); }
+.sugcard ins { text-decoration: none; color: var(--green); font-weight: 600; }
+.sugcard.taken { border-color: color-mix(in oklch, var(--green) 55%, var(--line)); }
+.sugcard.taken .who small { color: var(--green); }
+@media (prefers-reduced-motion: no-preference) { .sugcard.enter { animation: post-in 450ms var(--ease-out); } }
+.sugpublish { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.sugpublish .btn[disabled] { opacity: 0.5; }
+.sugside .term pre { min-block-size: 0; padding-block: 0.8rem 0.9rem; font-size: clamp(0.7rem, 0.64rem + 0.3vw, 0.82rem); line-height: 1.55; white-space: pre-wrap; }
+
 /* ---------- 8 · data capture ---------- */
 .capture { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(min(24rem, 100%), 1fr)); align-items: start; }
 .capture .term pre { min-block-size: 0; font-size: clamp(0.7rem, 0.64rem + 0.3vw, 0.85rem); line-height: 1.5; white-space: pre; overflow-x: auto; }
@@ -746,6 +785,43 @@ h3 { font-size: var(--step-1); letter-spacing: -0.01em; }
         </div>
         <div class="threads" id="threads" aria-live="polite"></div>
       </div>
+    </div>
+  </section>
+
+  <!-- 7b · suggested edits -->
+  <section class="slide" id="suggest" data-label="Suggested edits">
+    <div class="inner">
+      <p class="eyebrow reveal">Suggested edits</p>
+      <h2 class="reveal">Fix it where you see it. <span class="rainbow-text">The author decides.</span></h2>
+      <p class="lead reveal">Switch the review page to Suggest and change the page in place: a word, a list, a row in a table. Everyone suggesting sees each other at work, and nothing reaches the site until its owner takes it in, by publishing on the review page or by letting their agent pull the changes.</p>
+      <div class="sugwrap">
+        <div class="mock sugmock reveal" id="sug-mock">
+          <div class="mock-bar"><span class="sugpath">review · launch-plan · /</span><span class="sugswitch" style="margin-inline-start: auto"><b>Comment</b><b class="on">Suggest</b></span><span class="faces" style="margin-inline-start: 0.6rem"><span style="background: oklch(65% 0.22 310)">A</span><span style="background: oklch(62% 0.16 200)">B</span></span></div>
+          <div class="page">
+            <h4>Launch plan</h4>
+            <p class="blk" id="sug-p1">We will <span id="sug-word">ship</span> suggested edits on every Fling, and agents take them in with their next publish.</p>
+            <table class="sugtable blk" id="sug-table">
+              <tr><th>Milestone</th><th>Owner</th><th>Due</th></tr>
+              <tr><td>Suggestions</td><td>Platform</td><td>January</td></tr>
+              <tr><td>Presence and locks</td><td>Platform</td><td>February</td></tr>
+            </table>
+          </div>
+        </div>
+        <div class="sugside">
+          <div class="sugcards" id="sug-cards" aria-live="polite"></div>
+          <div class="sugpublish reveal"><button class="btn" type="button" id="sug-publish" disabled>Publish accepted</button><span id="sug-note" style="font-size: 0.85rem; color: var(--muted)"></span></div>
+          <div class="term reveal">
+            <div class="term-bar"><i></i><i></i><i></i><span>or your agent</span></div>
+            <pre id="sug-term" aria-live="polite"></pre>
+          </div>
+        </div>
+      </div>
+      <ul class="facts reveal" style="margin-block-start: var(--gap)">
+        <li>The owner chooses who can suggest: nobody (the default), specific people and teams, or everyone who can open the site.</li>
+        <li>Only what the page's file holds can change, and only text, links, lists and tables: never scripts or styles.</li>
+        <li>Taking them in changes only the suggested parts: every other byte stays as the author wrote it.</li>
+        <li>Each version keeps who suggested what, and who accepted or rejected it.</li>
+      </ul>
     </div>
   </section>
 
@@ -1406,6 +1482,83 @@ h3 { font-size: var(--step-1); letter-spacing: -0.01em; }
         await moveTo(b, Math.random() > 0.5 ? hero : card, 0.2 + Math.random() * 0.6, 0.2 + Math.random() * 0.6, 1700);
         if (reduce) return;
       }
+    }
+  };
+
+  /* ---- 7b · suggested edits: two people suggest in place, the owner takes them in ---- */
+  starters.suggest = async function () {
+    var smock = $('#sug-mock'), p1 = $('#sug-p1'), word = $('#sug-word'), table = $('#sug-table');
+    var cards = $('#sug-cards'), publish = $('#sug-publish'), note = $('#sug-note'), term = $('#sug-term');
+    var ana = 'oklch(65% 0.22 310)', ben = 'oklch(62% 0.16 200)';
+    function editing(el, name, colour) {
+      el.style.setProperty('--who', colour);
+      el.classList.add('editing');
+      var t = document.createElement('span'); t.className = 'tag'; t.textContent = name + ' is suggesting';
+      el.appendChild(t);
+      return function () { el.classList.remove('editing'); t.remove(); };
+    }
+    function card(colour, who, html, page) {
+      var c = document.createElement('div'); c.className = 'sugcard enter';
+      c.innerHTML = '<span class="who"><i></i><span></span><small></small></span><span class="diff"></span>';
+      c.querySelector('i').style.background = colour;
+      c.querySelector('.who span').textContent = who;
+      c.querySelector('small').textContent = page;
+      c.querySelector('.diff').innerHTML = html;
+      cards.appendChild(c);
+      return c;
+    }
+    async function type(el, text) {
+      for (var i = 1; i <= text.length; i++) { el.textContent = text.slice(0, i); await sleep(45); }
+    }
+    // Ana changes a word in the paragraph
+    var stopA = editing(p1, 'Ana', ana);
+    await sleep(700);
+    var caret = document.createElement('span'); caret.className = 'caretx'; caret.style.setProperty('--who', ana);
+    word.textContent = ''; word.after(caret);
+    var fresh = document.createElement('ins'); word.replaceWith(fresh);
+    await type(fresh, 'launch');
+    await sleep(500);
+    caret.remove(); stopA();
+    p1.classList.add('sugg');
+    card(ana, 'Ana', 'We will <del>ship</del> <ins>launch</ins> suggested edits on every Fling…', '/');
+    await sleep(900);
+    // Ben adds a row to the table
+    var stopB = editing(table, 'Ben', ben);
+    await sleep(800);
+    var row = table.insertRow(-1); row.className = 'added';
+    var cells = [row.insertCell(), row.insertCell(), row.insertCell()];
+    await type(cells[0], 'Docs as a format');
+    await type(cells[1], 'Product');
+    await type(cells[2], 'March');
+    await sleep(400);
+    stopB();
+    table.classList.add('sugg');
+    card(ben, 'Ben', 'Table: <ins>1 row added</ins>: Docs as a format · Product · March', '/');
+    publish.disabled = false;
+    note.textContent = '2 suggestions waiting';
+    await sleep(1300);
+    // the owner takes them in
+    await sleep(500);
+    $$('.sugcard', cards).forEach(function (c) { c.classList.add('taken'); c.querySelector('small').textContent = 'taken in · v5'; });
+    p1.classList.remove('sugg');
+    table.classList.remove('sugg');
+    fresh.replaceWith(document.createTextNode(fresh.textContent));
+    row.classList.remove('added');
+    publish.disabled = true;
+    note.textContent = 'v5 is live: took in 2 suggestions by Ana and Ben';
+    await sleep(900);
+    var lines = [
+      ['p', '$ '], ['t', 'fling pull launch-plan\n'],
+      ['c', 'Took in 2 suggestions by Ana and Ben (0 stale)\n'],
+      ['p', '$ '], ['t', 'fling deploy launch-plan\n'],
+      ['c', 'Deployed launch-plan v6, crediting both']
+    ];
+    for (var i = 0; i < lines.length; i++) {
+      var span = document.createElement('span');
+      span.className = lines[i][0] === 't' ? '' : lines[i][0];
+      term.appendChild(span);
+      if (lines[i][0] === 't') await type(span, lines[i][1]);
+      else { span.textContent = lines[i][1]; await sleep(250); }
     }
   };
 

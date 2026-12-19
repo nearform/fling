@@ -265,6 +265,26 @@ describe('the token', () => {
   })
 })
 
+describe('the operations', () => {
+  it("are the route's own: a name every object inherits is an unknown operation", async () => {
+    const { site } = await serverSite()
+    for (const op of ['constructor', '__proto__', 'toString', 'valueOf', 'hasOwnProperty']) {
+      const res = await env.app.request(`${SITE_DATA_PATH}/${op}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${siteDataToken(KEY, site.id)}`,
+        },
+        body: '{}',
+      })
+      const body = await res.text()
+      expect(res.status, op).toBe(404)
+      expect(JSON.parse(body).error.code, op).toBe('unknown_operation')
+      expect(body, op).not.toContain(KEY)
+    }
+  })
+})
+
 describe('refusals before any work', () => {
   it('archived, stopped, a live version without a server, a deleted site', async () => {
     const { db, site, alice } = await serverSite()

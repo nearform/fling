@@ -106,7 +106,13 @@ export default function PathPage() {
         path={p}
         canRestore={canRestorePath(p, s?.role) && !siteArchived}
       />
-      <PathTeam name={name} path={p} editable={manage} siteOwner={siteOwner} />
+      <PathTeam
+        name={name}
+        path={p}
+        editable={manage}
+        siteOwner={siteOwner}
+        suggestEdits={instance?.capabilities.suggestEdits === true}
+      />
       {manage && <PathDangerZone name={name} path={p} />}
     </div>
   )

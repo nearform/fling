@@ -125,6 +125,6 @@ export function requireClient(
     apiKey: ctx.config.apiKey,
     fetch: ctx.fetch,
     // A response saying the server runs another release updates the stored one.
-    ...(ctx.store ? releaseTracking(ctx.store, ctx.config) : {}),
+    ...(ctx.store ? releaseTracking(ctx.store, ctx.config, ctx.fetch) : {}),
   })
 }

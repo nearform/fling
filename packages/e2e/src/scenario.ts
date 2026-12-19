@@ -35,7 +35,13 @@
  *   folder; rollback removes it) → pull (a member who can view the site pulls it but may not
  *   deploy it; the owner pulls it twice, deploys one folder with a page changed and one deleted,
  *   on the version pulled, and the other is refused as stale; remote MCP reads the files and
- *   publishes one on a base) → site servers (where on: the workshop-quote example, bundled by the
+ *   publishes one on a base) → suggested edits (where on: an html site's publish hints nobody can
+ *   suggest; the member, refused while off, is named and suggests a text block, a paragraph made a
+ *   list and a table row, is refused a block hashed wrong and has scripts cleaned out; the owner
+ *   lists them by CLI and MCP, rejects one, pulls the rest spliced in byte for byte and deploys,
+ *   and the version credits them to the member; a suggestion on a block the owner changes is
+ *   stale and left out of the next pull; Publish accepted takes one in on its base, the live
+ *   room hearing each change) → site servers (where on: the workshop-quote example, bundled by the
  *   CLI, waits for its site secret and goes live once `fling secrets set --from` sets it; its
  *   /api/* gives a member their viewer, validates, refuses a cross-origin write, keeps its bundle
  *   and build inputs unserved, sends anonymous visitors to sign in and, restricted, answers an
@@ -85,6 +91,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { crc32, deflateSync } from 'node:zlib'
+import { blockInFile, type Chain, chainKey, hash, type Kind, range } from '@fling/doc/html'
 import {
   ARCHIVE_POLICY_ACTOR,
   type ArchivePolicyStatus,
@@ -1012,6 +1019,26 @@ export async function runScenario(opts: ScenarioOptions): Promise<void> {
       })
     } else {
       step('pull: not on this instance (skipped)')
+    }
+
+    // Suggested edits: a member suggests changes to an html site's blocks; the owner rejects one,
+    // takes the rest in by pull and deploy, and one more with Publish accepted.
+    if (meta.capabilities.suggestEdits === true && meta.capabilities.pull === true) {
+      await suggestStep({
+        appOrigin,
+        name: `e2e-${nonce}-suggest`,
+        nonce,
+        work,
+        levels,
+        live: meta.capabilities.live === true,
+        fling,
+        made,
+        opts,
+        step,
+        propagationMs,
+      })
+    } else {
+      step('suggestions: not on this instance (skipped)')
     }
 
     // Invitations: an outsider shared with signs in by the emailed link and reviews as a guest;
@@ -3382,6 +3409,464 @@ async function pullStep(ctx: {
     `the home page after the MCP publish: ${home.status}`
   )
   step('remote MCP: fling_read_files reads the site, fling_publish on its version changes one file')
+}
+
+/** A block a suggestion changes, and what the server cleaned it to. */
+interface Suggested {
+  id: string
+  file: string
+  chain: Chain
+  kind: Kind
+  after: string
+}
+
+/** `source` with each suggestion's block replaced by its `after`, every other byte as it was. */
+function splicedByHand(source: string, list: Suggested[]): string {
+  const ranges = list.map(s => {
+    const r = range(source, s.chain, s.kind)
+    check(r, `no block ${chainKey(s.chain)} in the file`)
+    return { ...r, after: s.after }
+  })
+  let out = source
+  for (const r of ranges.sort((a, b) => b.start - a.start)) {
+    out = out.slice(0, r.start) + r.after + out.slice(r.end)
+  }
+  return out
+}
+
+/**
+ * Suggested edits (`suggestEdits`): an html site with paragraphs, a list and tables; the publish
+ * says nobody can suggest yet (`suggestions_off`), and the member is refused while that holds.
+ * Once the owner names them (`fling suggestions … people --email`), the member suggests a text
+ * block, a paragraph made a list and a table row, is refused on a block they hashed wrong (409
+ * `stale`), and has scripts and handlers cleaned out. The owner lists them (CLI and remote MCP),
+ * rejects one, pulls the rest spliced in (every other byte as published) and deploys the folder:
+ * the version credits what it took and what was rejected, by the member. A suggestion whose block
+ * the owner changes meanwhile is stale and left out of the next pull. Last, Publish accepted takes
+ * one in on its base, which the live room announces and the site then serves.
+ */
+async function suggestStep(ctx: {
+  appOrigin: string
+  name: string
+  nonce: string
+  work: string
+  levels: boolean
+  live: boolean
+  fling: (...args: string[]) => Promise<unknown>
+  made: string[]
+  opts: ScenarioOptions
+  step: (line: string) => void
+  propagationMs: number
+}) {
+  const { appOrigin, name, nonce, fling, step, opts } = ctx
+  const member = opts.member
+  if (!member) {
+    step('suggestions: no member session to suggest (skipped)')
+    return
+  }
+  const as =
+    (session: Session) =>
+    (method: string, path: string, body?: unknown): Promise<Response> =>
+      fetch(`${appOrigin}/api/sites/${name}${path}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${session.apiKey}`,
+          accept: 'application/json',
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+  const owner = as(opts.session)
+  const b = as(member)
+  const doc = (title: string, body: string) =>
+    `<!doctype html>\n<html>\n<head><title>${title}</title></head>\n<body>\n<main>\n${body}\n</main>\n</body>\n</html>\n`
+  const dir = siteDir(ctx.work, 'suggest-original', {
+    'index.html': doc(
+      'suggest',
+      [
+        `  <h1>Suggest ${nonce}</h1>`,
+        '  <p>The first paragraph, as  the author   spaced it.</p>',
+        '  <p>Second paragraph: tea, milk, sugar.</p>',
+        '  <ul>\n    <li>Apple</li>\n    <li>Pear</li>\n  </ul>',
+        '  <table>\n    <tbody>\n      <tr><td>Kettle</td><td>1</td></tr>\n    </tbody>\n  </table>',
+      ].join('\n')
+    ),
+    'notes/index.html': doc(
+      'notes',
+      [
+        '  <h1>Notes</h1>',
+        '  <table>\n    <thead><tr><th>Item</th><th>Qty</th></tr></thead>\n    <tbody>\n      <tr><td>Tea</td><td>1</td></tr>\n    </tbody>\n  </table>',
+      ].join('\n')
+    ),
+  })
+  const first = (await fling(
+    'deploy',
+    dir,
+    '--name',
+    name,
+    ...(ctx.levels ? ['--access', 'public'] : ['--public'])
+  )) as { status: string; site: CliSite; hints?: { code: string; url?: string }[] }
+  ctx.made.push(name)
+  check(first.status === 'live', `suggest: first deploy: ${JSON.stringify(first)}`)
+  check(
+    first.hints?.some(h => h.code === 'suggestions_off' && h.url === first.site.url),
+    `suggest: the publish of an html site nobody can suggest to has no suggestions_off hint: ${JSON.stringify(first.hints)}`
+  )
+  const siteUrl = first.site.url
+  const v1 = first.site.currentVersionId
+  check(v1, 'suggest: no currentVersionId')
+  step(`deployed ${name}, an html site: the publish hints that nobody can suggest edits yet`)
+
+  /** The live version's html files, as published (remote MCP's fling_read_files). */
+  const sources = async (versionId: string) => {
+    const read = await mcpTool(appOrigin, opts.session, 'fling_read_files', { name })
+    const data = read?.structuredContent as
+      | { versionId?: string; files?: { path: string; content?: string }[] }
+      | undefined
+    check(data?.versionId === versionId, `suggest: fling_read_files: ${JSON.stringify(read)}`)
+    const file = (path: string) => {
+      const content = data.files?.find(f => f.path === path)?.content
+      check(content !== undefined, `suggest: fling_read_files has no ${path}`)
+      return content
+    }
+    return { index: file('index.html'), notes: file('notes/index.html') }
+  }
+  /** A suggestion's request body for the block `chain` names in `source`. */
+  const request = async (
+    file: string,
+    source: string,
+    chain: Chain,
+    kind: Kind,
+    after: string,
+    versionId: string,
+    table = false
+  ) => {
+    const before = blockInFile(source, chain, kind)
+    check(before !== null, `suggest: no block ${chainKey(chain)} in ${file}`)
+    return { file, chain, kind, table, beforeHash: await hash(before), after, versionId }
+  }
+  type Made = Suggested & { by: string; status: string; afterText: string }
+  const suggest = async (body: Awaited<ReturnType<typeof request>>): Promise<Made> => {
+    const res = await b('POST', '/suggestions', body)
+    const made = (await res.json()) as Made
+    check(
+      res.status === 201,
+      `suggest: ${member.email} suggesting: ${res.status} ${JSON.stringify(made)}`
+    )
+    check(
+      made.by === member.email && made.status === 'open',
+      `suggest: made ${JSON.stringify(made)}`
+    )
+    return made
+  }
+  type List = {
+    versionId: string | null
+    can: { suggest: boolean; take: boolean }
+    blocked?: string
+    suggestions: Made[]
+  }
+  const listAs = async (who: typeof owner) => {
+    const res = await who('GET', '/suggestions')
+    check(res.status === 200, `suggest: GET suggestions: ${res.status}`)
+    return (await res.json()) as List
+  }
+
+  let src = await sources(v1)
+  const p1: Chain = [
+    ['main', 1],
+    ['p', 1],
+  ]
+  const p2: Chain = [
+    ['main', 1],
+    ['p', 2],
+  ]
+  const ul: Chain = [
+    ['main', 1],
+    ['ul', 1],
+  ]
+  const h1: Chain = [
+    ['main', 1],
+    ['h1', 1],
+  ]
+  const table: Chain = [
+    ['main', 1],
+    ['table', 1],
+  ]
+
+  // While off: the member can't suggest, and is told why.
+  const offList = await listAs(b)
+  check(
+    !offList.can.suggest && offList.blocked === 'off' && offList.suggestions.length === 0,
+    `suggest: the member's list while off: ${JSON.stringify(offList)}`
+  )
+  const offTry = await b(
+    'POST',
+    '/suggestions',
+    await request('index.html', src.index, p1, 'inner', `Off ${nonce}`, v1)
+  )
+  await offTry.arrayBuffer()
+  check(offTry.status === 404, `suggest: a suggestion while off: ${offTry.status}`)
+  step(`${member.email} can't suggest while nobody may (blocked: off, a suggestion is a 404)`)
+
+  const set = (await fling('suggestions', name, 'people', '--email', member.email)) as {
+    suggest?: { level: string; emails?: { email: string }[] }
+  }
+  check(
+    set.suggest?.level === 'people' && set.suggest.emails?.some(e => e.email === member.email),
+    `suggest: fling suggestions people: ${JSON.stringify(set)}`
+  )
+  const onList = await listAs(b)
+  check(
+    onList.can.suggest && !onList.can.take && !onList.blocked && onList.versionId === v1,
+    `suggest: the member's list once named: ${JSON.stringify(onList)}`
+  )
+  step(`fling suggestions ${name} people --email ${member.email}: they can suggest now`)
+
+  // The member suggests: a text block, a paragraph made a list, a table row on another page.
+  const text = await suggest(
+    await request(
+      'index.html',
+      src.index,
+      p1,
+      'inner',
+      `The first paragraph, <strong>suggested ${nonce}</strong>.`,
+      v1
+    )
+  )
+  const list = await suggest(
+    await request(
+      'index.html',
+      src.index,
+      p2,
+      'outer',
+      `<ul><li>tea ${nonce}</li><li>milk</li><li>sugar</li></ul>`,
+      v1
+    )
+  )
+  const row = await suggest(
+    await request(
+      'notes/index.html',
+      src.notes,
+      table,
+      'inner',
+      `<thead><tr><th>Item</th><th>Qty</th></tr></thead><tbody><tr><td>Tea</td><td>1</td></tr><tr><td>Milk ${nonce}</td><td>2</td></tr></tbody>`,
+      v1,
+      true
+    )
+  )
+  check(
+    list.after.startsWith('<ul>') && row.after.includes(`Milk ${nonce}`),
+    `suggest: the list and the row as made: ${JSON.stringify({ list, row })}`
+  )
+  const wrong = await b('POST', '/suggestions', {
+    ...(await request('index.html', src.index, h1, 'inner', `Wrong ${nonce}`, v1)),
+    beforeHash: '0'.repeat(64),
+  })
+  const wrongBody = (await wrong.json()) as { error?: { code?: string } }
+  check(
+    wrong.status === 409 && wrongBody.error?.code === 'stale',
+    `suggest: a suggestion on a block hashed wrong: ${wrong.status} ${JSON.stringify(wrongBody)}`
+  )
+  const dirty = await suggest(
+    await request(
+      'index.html',
+      src.index,
+      ul,
+      'inner',
+      `<li onclick="alert(1)">Apple ${nonce}</li><li>Pear</li><script>alert(2)</script>`,
+      v1
+    )
+  )
+  check(
+    dirty.after.includes(`Apple ${nonce}`) && !/onclick|<script|alert/i.test(dirty.after),
+    `suggest: a suggestion with a script and a handler, as kept: ${dirty.after}`
+  )
+  step(
+    `${member.email} suggested a text block, a paragraph made a list and a table row (notes/); a wrong hash is 409 stale, scripts and handlers are cleaned out`
+  )
+
+  // The owner lists them (CLI and remote MCP) and rejects one.
+  const made = [text, list, row, dirty]
+  const cliList = (await fling('suggestions', name)) as List
+  check(
+    cliList.can.take &&
+      made.every(m => cliList.suggestions.find(s => s.id === m.id)?.status === 'open'),
+    `suggest: fling suggestions --json: ${JSON.stringify(cliList)}`
+  )
+  const mcpList = await mcpTool(appOrigin, opts.session, 'fling_suggestions_list', { name })
+  const mcpListed = JSON.stringify(mcpList)
+  check(
+    !mcpList?.isError && made.every(m => mcpListed.includes(m.id)),
+    `suggest: MCP fling_suggestions_list: ${mcpListed}`
+  )
+  const rejected = await mcpTool(appOrigin, opts.session, 'fling_suggestion_reject', {
+    name,
+    id: dirty.id,
+  })
+  check(!rejected?.isError, `suggest: MCP fling_suggestion_reject: ${JSON.stringify(rejected)}`)
+  const afterReject = await listAs(owner)
+  check(
+    afterReject.suggestions.find(s => s.id === dirty.id)?.status === 'rejected' &&
+      [text, list, row].every(
+        m => afterReject.suggestions.find(s => s.id === m.id)?.status === 'open'
+      ),
+    `suggest: the list after a rejection: ${JSON.stringify(afterReject)}`
+  )
+  step('the owner lists the suggestions (CLI and remote MCP) and rejects one (MCP)')
+
+  // Taken in by pull and deploy: the pulled files have them spliced, nothing else changed.
+  type Pulled = {
+    versionId: string
+    suggestions?: { took: { id: string }[]; stale: string[] }
+  }
+  const pullDir = join(ctx.work, 'suggest-pull')
+  const pulled = (await fling('pull', name, pullDir)) as Pulled
+  const tookIds = pulled.suggestions?.took.map(s => s.id).sort()
+  check(
+    pulled.versionId === v1 &&
+      tookIds?.join() === [text.id, list.id, row.id].sort().join() &&
+      pulled.suggestions?.stale.length === 0,
+    `suggest: the owner's pull: ${JSON.stringify(pulled)}`
+  )
+  const pulledIndex = readFileSync(join(pullDir, 'index.html'), 'utf8')
+  const pulledNotes = readFileSync(join(pullDir, 'notes/index.html'), 'utf8')
+  check(
+    pulledIndex === splicedByHand(src.index, [text, list]),
+    `suggest: the pulled index.html is not the published one with the suggestions spliced:\n${pulledIndex}`
+  )
+  check(
+    pulledNotes === splicedByHand(src.notes, [row]),
+    `suggest: the pulled notes/index.html is not the published one with the row spliced:\n${pulledNotes}`
+  )
+  const deployed = (await fling('deploy', pullDir)) as {
+    status: string
+    base?: string | null
+    site: CliSite
+  }
+  const v2 = deployed.site.currentVersionId
+  check(
+    deployed.status === 'live' && deployed.base === v1 && v2 && v2 !== v1,
+    `suggest: deploy of the pulled folder: ${JSON.stringify(deployed)}`
+  )
+  await eventually(
+    'the suggestions taken in are served',
+    siteUrl,
+    r => r.text.includes(`suggested ${nonce}`) && r.text.includes(`tea ${nonce}`),
+    { timeoutMs: ctx.propagationMs }
+  )
+  const creditRes = await owner('GET', `/versions/${v2}/suggestions`)
+  const credit = (await creditRes.json()) as {
+    took: { id: string; by: string }[]
+    rejected: { id: string; by: string }[]
+  }
+  check(
+    creditRes.status === 200 &&
+      credit.took
+        .map(c => c.id)
+        .sort()
+        .join() === [text.id, list.id, row.id].sort().join() &&
+      credit.rejected.map(c => c.id).join() === dirty.id &&
+      [...credit.took, ...credit.rejected].every(c => c.by === member.email),
+    `suggest: the version's credit: ${creditRes.status} ${JSON.stringify(credit)}`
+  )
+  const versions = (await fling('versions', name)) as {
+    versions: { id: string; suggestions?: { took: number; rejected: number; by: string[] } }[]
+  }
+  const counts = versions.versions.find(v => v.id === v2)?.suggestions
+  check(
+    counts?.took === 3 && counts.rejected === 1 && counts.by.join() === member.email,
+    `suggest: fling versions: ${JSON.stringify(versions)}`
+  )
+  const cleared = await listAs(owner)
+  check(
+    made.every(m => !cleared.suggestions.some(s => s.id === m.id)),
+    `suggest: the list after the version took them in: ${JSON.stringify(cleared)}`
+  )
+  step(
+    'fling pull splices the open suggestions in (every other byte as published); fling deploy takes them in, credited to the member, 1 rejected'
+  )
+
+  // Stale: the owner changes a block the member suggested on; the next pull leaves it out.
+  src = await sources(v2)
+  const onH1 = await suggest(
+    await request('index.html', src.index, h1, 'inner', `Heading by the member ${nonce}`, v2)
+  )
+  const plain = join(ctx.work, 'suggest-plain')
+  const plainPull = (await fling('pull', name, plain, '--no-suggestions')) as Pulled
+  check(
+    plainPull.versionId === v2 && !plainPull.suggestions,
+    `suggest: pull --no-suggestions: ${JSON.stringify(plainPull)}`
+  )
+  const plainIndex = readFileSync(join(plain, 'index.html'), 'utf8')
+  check(plainIndex === src.index, 'suggest: pull --no-suggestions changed index.html')
+  writeFileSync(
+    join(plain, 'index.html'),
+    plainIndex.replace(`Suggest ${nonce}`, `Owner heading ${nonce}`)
+  )
+  const third = (await fling('deploy', plain)) as { status: string; site: CliSite }
+  const v3 = third.site.currentVersionId
+  check(third.status === 'live' && v3, `suggest: the owner's deploy: ${JSON.stringify(third)}`)
+  const staleList = (await fling('suggestions', name)) as List
+  check(
+    staleList.suggestions.find(s => s.id === onH1.id)?.status === 'stale',
+    `suggest: a suggestion whose block changed: ${JSON.stringify(staleList)}`
+  )
+  const laterDir = join(ctx.work, 'suggest-later')
+  const later = (await fling('pull', name, laterDir)) as Pulled
+  const laterIndex = readFileSync(join(laterDir, 'index.html'), 'utf8')
+  check(
+    later.versionId === v3 &&
+      later.suggestions?.stale.includes(onH1.id) &&
+      !later.suggestions.took.some(s => s.id === onH1.id) &&
+      laterIndex.includes(`Owner heading ${nonce}`) &&
+      !laterIndex.includes(`Heading by the member ${nonce}`),
+    `suggest: a pull after the block changed: ${JSON.stringify(later)}`
+  )
+  step('a suggestion on a block the owner then changed lists as stale, and a pull leaves it out')
+
+  // Publish accepted: the review page's route, on the version reviewed; the live room hears it.
+  src = await sources(v3)
+  const room = ctx.live ? await liveClient(appOrigin, name, opts.session) : null
+  try {
+    if (room) {
+      room.send({ type: 'hello' })
+      await room.next('welcome')
+    }
+    const reviewed = await suggest(
+      await request('index.html', src.index, p1, 'inner', `Published from review ${nonce}`, v3)
+    )
+    if (room) await room.next('suggestions')
+    const before = await get(siteUrl)
+    check(
+      before.status === 200 && !before.text.includes(`Published from review ${nonce}`),
+      'suggest: the site served a suggestion before anyone took it in'
+    )
+    const pubRes = await owner('POST', '/suggestions/publish', { ids: [reviewed.id], base: v3 })
+    const pub = (await pubRes.json()) as { versionId: string; took: string[]; stale: string[] }
+    check(
+      pubRes.status === 200 && pub.took.join() === reviewed.id && pub.versionId !== v3,
+      `suggest: Publish accepted: ${pubRes.status} ${JSON.stringify(pub)}`
+    )
+    if (room) await room.next('suggestions')
+    await eventually(
+      'the suggestion published from review is served',
+      siteUrl,
+      r => r.text.includes(`Published from review ${nonce}`),
+      { timeoutMs: ctx.propagationMs }
+    )
+    const pubCredit = (await (
+      await owner('GET', `/versions/${pub.versionId}/suggestions`)
+    ).json()) as { took: { id: string; by: string }[] }
+    check(
+      pubCredit.took.some(c => c.id === reviewed.id && c.by === member.email),
+      `suggest: the credit of the version published from review: ${JSON.stringify(pubCredit)}`
+    )
+  } finally {
+    room?.close()
+  }
+  step(
+    `Publish accepted takes a suggestion in on its base; the site serves it only then${ctx.live ? '; the live room hears each change' : ''}`
+  )
 }
 
 async function adminStep(ctx: {

@@ -86,6 +86,44 @@ describe('INSTANCE.PATHS_PER_SITE_MAX', () => {
   })
 })
 
+describe('the site cookie domain', () => {
+  const layout = (app: string, sites: string, extra: Record<string, unknown> = {}) => ({
+    ...config({ ALLOWED_EMAIL_DOMAINS: 'example.test' }),
+    APP_ORIGIN: `https://${app}`,
+    SITES_DOMAIN: sites,
+    ...extra,
+  })
+  const cookieDomain = (c: ReturnType<typeof layout>) =>
+    (
+      renderWranglerConfig(readJsonc(TEMPLATE), c, '/tmp/dist') as unknown as {
+        vars: Record<string, string>
+      }
+    ).vars.SITE_COOKIE_DOMAIN
+
+  it('is the app host when the sites are under it', () => {
+    expect(cookieDomain(layout('fling.example.test', 'fling.example.test'))).toBe(
+      'fling.example.test'
+    )
+  })
+
+  it('refuses the zone apex (a sibling layout, or Fling on the apex) without the opt-in', () => {
+    for (const [app, sites] of [
+      ['fling.example.test', 'sites.example.test'],
+      ['example.test', 'example.test'],
+    ] as const) {
+      expect(() => checkDeployConfig(layout(app, sites))).toThrow(/SITE_COOKIE_ZONE_ONLY_FLING/)
+      for (const no of [false, 'true', 1]) {
+        expect(() =>
+          checkDeployConfig(layout(app, sites, { SITE_COOKIE_ZONE_ONLY_FLING: no }))
+        ).toThrow(/SITE_COOKIE_ZONE_ONLY_FLING/)
+      }
+      expect(cookieDomain(layout(app, sites, { SITE_COOKIE_ZONE_ONLY_FLING: true }))).toBe(
+        'example.test'
+      )
+    }
+  })
+})
+
 describe('renderWranglerConfig', () => {
   it('keeps the live rooms (their Durable Object and its migration) and points LIVE_URL at the Worker', () => {
     const out = renderWranglerConfig(

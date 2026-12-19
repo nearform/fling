@@ -32,7 +32,12 @@ import {
   SITE_SEEN_PATH,
 } from '@fling/shared/route-keys'
 import { SITE_COOKIE_NAME } from '@fling/shared/site-cookie'
-import { normalizeQuery, routeSiteRequest, type SiteInvoke } from '@fling/shared/site-routing'
+import {
+  normalizeQuery,
+  requestCookie,
+  routeSiteRequest,
+  type SiteInvoke,
+} from '@fling/shared/site-routing'
 import { serverCacheControl } from '@fling/shared/site-server'
 import type { RouteTable } from './route-table/types.ts'
 import { runInvoke } from './servers/shell.ts'
@@ -64,15 +69,6 @@ export interface SitesHostOptions {
 
 const hmac = (key: string, data: string) =>
   createHmac('sha256', key).update(data).digest('base64url')
-
-function cookieValue(header: string | null, name: string): string | null {
-  if (!header) return null
-  for (const part of header.split(';')) {
-    const i = part.indexOf('=')
-    if (i >= 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim()
-  }
-  return null
-}
 
 /** The sites' 404 page, filled for this instance. */
 async function notFound(opts: SitesHostOptions, status: number, method: string) {
@@ -129,8 +125,8 @@ export async function handleSiteRequest(
       host: url.host,
       uri: url.pathname,
       query: normalizeQuery(url.search),
-      cookie: cookieValue(cookies, SITE_COOKIE_NAME),
-      pass: cookieValue(cookies, SITE_PASS_COOKIE_NAME),
+      cookie: requestCookie(cookies, SITE_COOKIE_NAME),
+      pass: requestCookie(cookies, SITE_PASS_COOKIE_NAME),
       fetchSite: request.headers.get('sec-fetch-site'),
       origin: request.headers.get('origin'),
     },

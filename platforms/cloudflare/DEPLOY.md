@@ -32,7 +32,7 @@ The examples use these placeholders; substitute your own:
 | --- | --- | --- |
 | `$ZONE` | `example.com` | Your domain, a zone on the Cloudflare account |
 | `$APP_HOST` | `fling.example.com` | The app (UI + API) |
-| `$SITES_DOMAIN` | `fling.example.com` | Sites hang off it: `<name>.$SITES_DOMAIN` (may equal `$APP_HOST`; must sit under the app's registrable domain) |
+| `$SITES_DOMAIN` | `fling.example.com` | Sites hang off it: `<name>.$SITES_DOMAIN` (usually equal to `$APP_HOST`; see Requirements) |
 | `$WORKER` | `fling` | The Worker; also names the resources (`fling` D1, `fling-sites` R2, `fling-routes` KV) |
 
 ```
@@ -81,10 +81,15 @@ neither header (see
   request: about 10-15 ms of CPU (`pnpm --filter @fling/platform-cloudflare bench:publish`), over
   the Free plan's 10 ms. `wrangler.jsonc` sets `limits.cpu_ms: 30000`, which only Paid allows.
 - **A zone on the account** for `$APP_HOST` and `$SITES_DOMAIN`, both inside it.
-- **The sites domain must be under the app's registrable domain** (`fling.example.com` and
-  `*.fling.example.com`, or `fling.example.com` and `*.sites.example.com`): the app sets the
-  `fling_site` cookie, which lets members open private sites, on the domain both share. The deploy
-  sets `SITE_COOKIE_DOMAIN` to it.
+- **The sites under the app host** (`fling.example.com` and `*.fling.example.com`): the app sets
+  the `fling_site` cookie, which lets members open private sites, on the domain both share, and
+  the deploy sets `SITE_COOKIE_DOMAIN` to it. The browser sends that cookie to every host under
+  it. A layout whose shared domain is the zone apex (the app on `fling.example.com` and the sites
+  on `*.sites.example.com`, or the app on the apex) would send it to every host in the zone,
+  Fling's or not: a mail or marketing host, or a third-party service under a CNAME, would receive
+  visitors' cookies and could use them to open their private sites. The deploy refuses that
+  layout unless the deploy config sets `SITE_COOKIE_ZONE_ONLY_FLING: true`, which says every host
+  in the zone is this Fling (a zone of its own, below).
 - **A certificate for `*.$SITES_DOMAIN`.** Universal SSL covers `$ZONE` and `*.$ZONE` only. Sites
   one level further down (`*.fling.example.com`, the usual layout) need either:
   - an **Advanced Certificate** (Advanced Certificate Manager, $10/month): SSL/TLS → Edge
@@ -92,7 +97,8 @@ neither header (see
     **Total TLS** (also part of ACM), which issues certificates for every proxied hostname; or
   - **a zone of its own** for the instance, with the app on the apex and sites one level down
     (`$ZONE=flingsites.example`, `$APP_HOST=$SITES_DOMAIN=flingsites.example`): Universal SSL
-    covers both, at no cost.
+    covers both, at no cost. The site cookie is then on the zone apex, so this layout needs
+    `SITE_COOKIE_ZONE_ONLY_FLING: true`, and the zone must serve nothing but Fling.
 - Node 24 and pnpm (the repository's), and `wrangler` comes with `pnpm install`.
 - **For site servers (optional): the Worker Loader** (Dynamic Workers), in open beta since March
   2026, on Workers Paid only. Site servers are off unless `INSTANCE.SERVERS` turns them on
@@ -150,9 +156,20 @@ neither header (see
 5. **Sign-in**: register the OIDC client (next section) and put its secret on the Worker.
 6. **Email** (optional): onboard a sending domain and add `MAIL` to the deploy config
    ([Email](#email)).
-7. **GitHub** (repository → Settings → Environments → `cloudflare`, or repository-level):
+7. **GitHub**: create the environment `cloudflare` with deployments from `main` only, and put the
+   variable and the secret below on it, not on the repository. The branch rule is what keeps the
+   token from a workflow file pushed to another branch.
+
+   ```bash
+   gh api -X PUT repos/<owner>/<repo>/environments/cloudflare \
+     -F 'deployment_branch_policy[protected_branches]=false' \
+     -F 'deployment_branch_policy[custom_branch_policies]=true'
+   gh api -X POST repos/<owner>/<repo>/environments/cloudflare/deployment-branch-policies \
+     -f name=main -f type=branch
+   ```
+
    - variable `CF_DEPLOY_CONFIG`: the contents of `deploy-config.json`
-     (`gh variable set CF_DEPLOY_CONFIG < <path to deploy-config.json>`);
+     (`gh variable set CF_DEPLOY_CONFIG --env cloudflare < <path to deploy-config.json>`);
    - secret `CLOUDFLARE_API_TOKEN`: an account API token (My Profile or Manage Account → API
      Tokens) with **Account**: Workers Scripts Edit, D1 Edit, Workers KV Storage Edit, Workers R2
      Storage Edit, Account Settings Read; **Zone** (`$ZONE`): Workers Routes Edit, DNS Edit (the
@@ -186,12 +203,13 @@ Nothing in it is secret.
 | `D1_DATABASE_NAME`, `D1_DATABASE_ID` | The D1 database |
 | `R2_BUCKET` | The R2 bucket for site files |
 | `KV_NAMESPACE_ID` | The KV namespace for routes |
+| `SITE_COOKIE_ZONE_ONLY_FLING` | Optional, `true` or `false` (default). `true` says every host in `ZONE_NAME` is this Fling, which lets the site cookie be set on the zone apex (the app on the apex). Without it the deploy refuses a layout whose `SITE_COOKIE_DOMAIN` would be the apex ([Requirements](#requirements)) |
 | `INSTANCE` | The instance's own values, as on AWS: `ALLOWED_EMAIL_DOMAINS` and/or `ALLOWED_EMAILS` (at least one), `ADMIN_EMAILS` (optional), `OIDC_*`, `INSTANCE_NAME`, `SITE_DEFAULT_ACCESS` (optional), `INVITES` and `INVITES_PER_DAY` (optional; `INVITES` on needs `MAIL`), `VERSION_RETENTION`, `MAINTENANCE_SWEEP_ENABLED`, `PATHS_PER_SITE_MAX`, `SITE_VIEW_COUNTS`, `SITE_DELETE` and `SUGGESTIONS` (optional; `setup.mjs --suggestions on|off`), `ARCHIVE_INACTIVE_DAYS`, `ARCHIVE_WARN_DAYS`, `DELETE_ARCHIVED_DAYS` and `PURGE_DELETED_DAYS` (optional; [the archive policy](../aws/DEPLOY.md#archive-policy)), `BRAND_*`, … ([the table in the AWS guide](../aws/DEPLOY.md#instance-configuration)). They become the Worker's vars. Mail settings (`MAIL_*`, `SES_*`) are refused here: they go in `MAIL` |
 | `MAIL` | Optional: `{ "FROM": "fling@mail.fling.example.com", "FROM_NAME": "Example Fling", "REPLY_TO": "help@example.com" }`, email notifications through Email Service ([Email](#email)). `FROM` is required in it; `FROM_NAME` defaults to `INSTANCE_NAME`, `REPLY_TO` to none. Not in `INSTANCE`, because the binding needs `FROM` too. `setup.mjs` keeps it when rerun |
 
 The rendered config replaces the template's local-development vars wholesale: production gets
 `APP_ENV=production`, `APP_ORIGIN`, `SITES_DOMAIN`, `SITE_SCHEME=https`, `SITE_COOKIE_DOMAIN` (the
-domain the app and the sites share), `LIVE_URL=wss://$APP_HOST/api/live` (the live rooms, below),
+domain the app and the sites share; the zone apex only with `SITE_COOKIE_ZONE_ONLY_FLING`), `LIVE_URL=wss://$APP_HOST/api/live` (the live rooms, below),
 the `d1`/`r2`/`workers-kv` drivers, and `INSTANCE`, never the dev login. `LIVE=false` in `INSTANCE`
 turns the live rooms off. With `MAIL` it also gets the `send_email` binding `EMAIL`
 (`allowed_sender_addresses: [FROM]`), the every-minute cron `* * * * *` beside the maintenance one (`*/15 * * * *`), and
@@ -265,8 +283,8 @@ idles out; rolling back to a version whose isolate is still warm costs nothing.
 They are **off by default**, because the Worker Loader is in beta. To turn them on:
 
 1. Check the account has Workers Paid and the Worker Loader (Dynamic Workers) beta.
-2. Set `SERVERS` in `INSTANCE` (`admins`, `members`, or `groups:<slug>,<slug>`; setup's
-   `--servers`), and any of the values below; rerun `setup.mjs` if `SITE_SECRETS_KEY` isn't on the
+2. Set `SERVERS` in `INSTANCE` (`admins`, `members`, or `groups:<slug>,<slug>`, whose groups
+   only an admin can make or delete; setup's `--servers`), and any of the values below; rerun `setup.mjs` if `SITE_SECRETS_KEY` isn't on the
    Worker yet (it is added once, never replaced).
 3. Deploy. `/.well-known/fling` then advertises the `servers` capability.
 

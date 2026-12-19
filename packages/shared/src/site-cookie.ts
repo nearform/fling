@@ -32,6 +32,31 @@ export {
 export const SITE_COOKIE_NAME = 'fling_site'
 export const SITE_COOKIE_TTL_SECONDS = 7 * 24 * 60 * 60
 
+/**
+ * Whether `name` is one of Fling's own cookies: `fling_site`, `fling_pass`, the session and the
+ * sign-in flow, with or without a `__Host-`/`__Secure-` prefix. A site server may set none of them.
+ */
+export function isFlingCookieName(name: string): boolean {
+  return /^(__host-|__secure-)?fling_/.test(name.trim().toLowerCase())
+}
+
+/**
+ * The `Set-Cookie` values a site server's response may pass on to the browser: its own host-only
+ * cookies. A cookie with Fling's name, with a `Domain` (which would reach every site, and could
+ * replace or shadow `fling_site` there) or without a name is dropped. Every shell that returns a
+ * server's response applies this: the core's (servers/shell.ts) and AWS's Web Function entry.
+ */
+export function serverSetCookies(values: readonly string[]): string[] {
+  return values.filter(value => {
+    const [pair = '', ...attributes] = value.split(';')
+    const eq = pair.indexOf('=')
+    if (eq <= 0 || pair.slice(0, eq).trim() === '' || isFlingCookieName(pair.slice(0, eq))) {
+      return false
+    }
+    return !attributes.some(a => a.split('=')[0]?.trim().toLowerCase() === 'domain')
+  })
+}
+
 /** `g: 1`: a guest (auth/standing.ts), who sees only the restricted sites that name them. */
 export type SiteCookiePayload = { e: string; x: number; g?: 1 }
 

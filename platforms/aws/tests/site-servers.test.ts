@@ -434,6 +434,33 @@ describe('AwsSiteServers', () => {
     )
   })
 
+  it("passes on a server's own host-only cookies, never Fling's or a Domain cookie", async () => {
+    const h = make()
+    const s = site()
+    const server = `export default { fetch() {
+      const headers = new Headers()
+      for (const c of ${JSON.stringify([
+        'theme=dark; Path=/',
+        'fling_site=x; Domain=sites.example.test; Path=/',
+        'fling_pass=; Path=/api; Max-Age=0',
+        '__Host-fling_session=x; Path=/; Secure',
+        'wide=1; Path=/; Domain=.sites.example.test',
+      ])}) headers.append('set-cookie', c)
+      return new Response('ok', { headers })
+    } }`
+    const v = await h.putVersion(s, 'v1', { '_fling/server.mjs': server })
+    await h.servers.activate(s, v, options())
+    const res = await h.servers.invoke(
+      s,
+      v,
+      new Request('https://x.sites.example.test/api/x', {
+        headers: { 'x-fling-site': `${s.id}/v1/private` },
+      })
+    )
+    expect(res.status).toBe(200)
+    expect(res.headers.getSetCookie()).toEqual(['theme=dark; Path=/'])
+  })
+
   it('serves a request for at most as long as CloudFront waits', () => {
     expect(make().servers.maxTimeoutSeconds).toBe(EDGE_SERVER_READ_TIMEOUT_SECONDS)
   })

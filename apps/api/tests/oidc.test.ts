@@ -7,6 +7,7 @@ import { APP_ORIGIN, cookiesOf, type Env, json, setup, testConfig } from './help
 import { IDP_ISSUER, type Tamper, type TestIdp, testIdp } from './idp.ts'
 
 const SESSION = '__Host-fling_session'
+const FLOW = '__Host-fling_oauth'
 
 let env: Env
 beforeEach(() => {
@@ -33,7 +34,7 @@ async function signIn(
   )
   expect(start.status).toBe(302)
   const location = start.headers.get('location') as string
-  const flow = cookiesOf(start).fling_oauth?.value as string
+  const flow = cookiesOf(start)[FLOW]?.value as string
   const code = e.idp.authorize(location)
   if (opts.tamper) e.idp.tamperNext(opts.tamper)
   const auth = new URL(location).searchParams
@@ -42,7 +43,7 @@ async function signIn(
   back.searchParams.set('state', auth.get('state') as string)
   opts.editCallback?.(back.searchParams)
   return e.app.request(`${opts.callbackPath ?? back.pathname}${back.search}`, {
-    headers: { cookie: `fling_oauth=${flow}` },
+    headers: { cookie: `${FLOW}=${flow}` },
   })
 }
 
@@ -69,7 +70,7 @@ describe('OIDC sign-in', () => {
     expect(cookies[SESSION]?.raw).toMatch(/HttpOnly/)
     expect(cookies[SESSION]?.raw).toMatch(/Secure/)
     expect(cookies[SESSION]?.raw).not.toMatch(/Domain/)
-    expect(cookies.fling_oauth?.raw).toMatch(/Max-Age=0/)
+    expect(cookies[FLOW]?.raw).toMatch(/Max-Age=0/)
     const site = cookies[SITE_COOKIE_NAME]
     expect(site?.raw).toMatch(/Domain=\.fling\.test/)
     expect(site?.raw).toMatch(/HttpOnly/)
@@ -187,6 +188,22 @@ describe('OIDC sign-in', () => {
     expect(errorOf(res)).toBe(`/login?error=${reason}`)
     expect(cookiesOf(res)[SESSION]).toBeUndefined()
     expect(await env.store.getUser('eve@elsewhere.test')).toBeNull()
+  })
+
+  it('refuses an address an admin denied, though the policy admits it, until it is restored', async () => {
+    expect((await signIn(env)).headers.get('location')).toBe('https://hello.fling.test/page')
+    await env.store.endUserAccess('alice@example.test', env.deps.clock.now().toISOString())
+    const denied = await signIn(env)
+    expect(errorOf(denied)).toBe('/login?error=domain_not_allowed')
+    expect(cookiesOf(denied)[SESSION]).toBeUndefined()
+    await env.store.restoreUserAccess('alice@example.test')
+    env.advance(1000)
+    const back = await signIn(env)
+    expect(back.headers.get('location')).toBe('https://hello.fling.test/page')
+    const me = await env.app.request('/api/me', {
+      headers: { cookie: `${SESSION}=${cookiesOf(back)[SESSION]?.value}` },
+    })
+    expect(me.status).toBe(200)
   })
 
   it('admits an address listed in ALLOWED_EMAILS on a domain that is not allowed', async () => {
@@ -352,7 +369,7 @@ describe('two sign-in providers', () => {
     const res = await e.app.request(`/auth/login?return=${encodeURIComponent(ret)}`)
     expect(res.status).toBe(302)
     expect(res.headers.get('location')).toBe(`/login?return=${encodeURIComponent(ret)}`)
-    expect(cookiesOf(res).fling_oauth).toBeUndefined()
+    expect(cookiesOf(res)[FLOW]).toBeUndefined()
     const unknown = await e.app.request(
       `/auth/login?provider=nope&return=${encodeURIComponent(ret)}`
     )

@@ -63,6 +63,13 @@ function queryString(qs) {
   return out.length ? `?${out.join('&')}` : ''
 }
 
+// A cookie's value by soleCookie's rule (site-routing.ts): none for a name sent more than once,
+// which the runtime lists in multiValue. Written out here, as the function's size is tight.
+function cookie(request, name) {
+  const c = request.cookies && request.cookies[name]
+  return c && !(c.multiValue && c.multiValue.length > 1) ? c.value || '' : null
+}
+
 function header(request, name) {
   const h = request.headers[name]
   return h ? h.value : null
@@ -70,16 +77,14 @@ function header(request, name) {
 
 async function handler(event) {
   const request = event.request
-  const cookie = request.cookies && request.cookies.fling_site
-  const pass = request.cookies && request.cookies.fling_pass
   const decision = await routeSiteRequest(
     {
       method: request.method,
       host: header(request, 'host') || '',
       uri: request.uri,
       query: queryString(request.querystring),
-      cookie: cookie ? cookie.value || '' : null,
-      pass: pass ? pass.value || '' : null,
+      cookie: cookie(request, 'fling_site'),
+      pass: cookie(request, 'fling_pass'),
       fetchSite: header(request, 'sec-fetch-site'),
       origin: header(request, 'origin'),
     },

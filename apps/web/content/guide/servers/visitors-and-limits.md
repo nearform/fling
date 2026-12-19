@@ -5,7 +5,7 @@ order: 50
 summary: Who can call a site's server, what it knows about them, and the limits it runs within.
 requires: [servers]
 sources: [packages/shared/src/site-routing.ts, packages/shared/src/site-server.ts, apps/api/src/servers/shell.ts, apps/api/src/servers/index.ts, apps/api/src/config.ts, apps/api/src/deletion.ts, apps/web/src/pages/Review.tsx, apps/web/src/components/site/SiteServer.tsx]
-verified: 04c5651
+verified: 3a78aac
 ---
 
 A site's server sits behind the site's access, like its pages. It learns who is calling from
@@ -43,7 +43,9 @@ always passes, and so do `curl` and other servers, which carry no one's sign-in.
 - There is no header on a public site or through a share link.
 
 The browser's cookies never reach the server, and a header of that name sent by the browser is
-dropped, so neither can be forged.
+dropped, so neither can be forged. In the other direction, a `Set-Cookie` from your server that
+names one of Fling's cookies (`fling_…`, with or without a `__Host-` or `__Secure-` prefix) or
+sets a `Domain` never reaches the browser.
 
 ## Reviews
 

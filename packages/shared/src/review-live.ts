@@ -21,8 +21,10 @@ export const LIVE_MESSAGE_MAX_BYTES = 4096
 /** How often a client sends its pointer, at most. */
 export const LIVE_CURSOR_INTERVAL_MS = 80
 
-/** How often a client sends its caret while suggesting, at most; the room drops faster ones. */
+/** The least time between two carets of a peer the room passes on: at most ten a second. */
 export const LIVE_CARET_INTERVAL_MS = 100
+/** How often a client sends its caret while suggesting, at most: slower than the room's limit, so jitter drops none. */
+export const LIVE_CARET_SEND_MS = 150
 
 /** Characters in a block's key (its chain, as @fling/doc names blocks) in `editing` and `caret`. */
 export const LIVE_BLOCK_MAX = 1024

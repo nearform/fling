@@ -84,7 +84,7 @@ import {
   SELECTED_TEXT_MAX,
   shellMessage,
 } from '@fling/shared/review-bridge'
-import { LIVE_CARET_INTERVAL_MS, LIVE_CURSOR_INTERVAL_MS } from '@fling/shared/review-live'
+import { LIVE_CARET_SEND_MS, LIVE_CURSOR_INTERVAL_MS } from '@fling/shared/review-live'
 import { SITE_SEEN_PATH } from '@fling/shared/route-keys'
 import { notFoundAppOrigin } from './lib/app-origin'
 import { frameAt, type Loaded, loadAtVersion, servedVersion } from './lib/preview-version'
@@ -636,7 +636,7 @@ function drawPeers(st: NonNullable<typeof suggestState>) {
   )
 }
 
-// This reviewer's caret in the block they are typing in, at most every LIVE_CARET_INTERVAL_MS.
+// This reviewer's caret in the block they are typing in, at most every LIVE_CARET_SEND_MS.
 let caretSent = 0
 let caretTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -660,7 +660,7 @@ function sendCaret() {
 
 function onSuggestSelection() {
   if (!suggestState?.activeBlock || caretTimer) return
-  const wait = LIVE_CARET_INTERVAL_MS - (Date.now() - caretSent)
+  const wait = LIVE_CARET_SEND_MS - (Date.now() - caretSent)
   if (wait <= 0) sendCaret()
   else caretTimer = setTimeout(sendCaret, wait)
 }

@@ -5,7 +5,7 @@ order: 10
 summary: Publish a folder per ticket into one team site, each with its own versions and owners.
 requires: [paths]
 sources: [apps/api/src/paths.ts, apps/api/src/publication.ts, packages/shared/src/publish-path.ts, packages/shared/src/limits.ts, apps/cli/src/commands/paths.ts, apps/web/src/pages/Path.tsx, apps/web/src/components/site/Path*.tsx, apps/web/src/components/site/SitePaths.tsx, packages/shared/src/mcp-tools.ts, packages/shared/src/mcp/**, apps/web/src/lib/site-tabs.ts, packages/shared/src/deletion.ts, apps/api/src/target.ts, apps/api/src/deletion.ts]
-verified: 04c5651
+verified: 3a78aac
 ---
 
 A team site holds many pieces of work in one place: a plan per ticket, a report per week. Each
@@ -59,7 +59,8 @@ buttons. A long list gets a search box and a sort order.
 
 Click a Path's folder to open its own page. There you can:
 
-- see its **Versions**, and **Restore** an earlier one;
+- see its **Versions**<!-- requires: suggestEdits -->, with the suggested edits each took in or
+  rejected<!-- /requires -->, and **Restore** an earlier one;
 - change its **Owners and publishers**;
 - **Archive…** it (its address returns 404, its versions are kept) or **Delete…** it, in the
   **Danger zone**.<!-- requires: recoverableDeletes --> An admin can restore a deleted

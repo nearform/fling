@@ -92,7 +92,8 @@ function table(format: RouteFormat) {
   for (const [label, value] of Object.entries(sites)) {
     const encoded = encodeSiteValue(value, format)
     routes.set(siteKvsKey(label), encoded)
-    if (label === 'priv') routes.set(shareKvsKey(TOKEN), encodeShareValue(label, encoded, format))
+    if (label === 'priv')
+      routes.set(shareKvsKey(TOKEN), encodeShareValue(label, value.id, encoded, format))
   }
   routes.set(pathKvsKey('S5', 'PAY-1'), encodePathValue({ id: 'P1', v: 'W1', m: 1 }, format))
   return routes
@@ -142,5 +143,23 @@ describe('the routing decision', () => {
         }
       }
     }
+  })
+
+  it('serves a compact share link only for the site it names, as if no such link otherwise', async () => {
+    const share = request(`s--${TOKEN}`, '/')
+    const unknown = request(`s--${'z'.repeat(20)}`, '/')
+    const missing = await routeSiteRequest(unknown, ctx(table('json')) as never)
+    const routes = table('compact')
+    const served = await routeSiteRequest(share, ctx(routes) as never)
+    expect(served).not.toEqual(missing)
+
+    // The name now belongs to another site: the pointer names the one it was made for.
+    routes.set(siteKvsKey('priv'), encodeSiteValue({ ...sites.priv, id: 'S9' }, 'compact'))
+    expect(await routeSiteRequest(share, ctx(routes) as never)).toEqual(missing)
+
+    // A pointer that names no site follows the label alone.
+    routes.set(siteKvsKey('priv'), encodeSiteValue(sites.priv, 'compact'))
+    routes.set(shareKvsKey(TOKEN), '>priv')
+    expect(await routeSiteRequest(share, ctx(routes) as never)).toEqual(served)
   })
 })

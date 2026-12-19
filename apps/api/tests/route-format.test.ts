@@ -101,7 +101,7 @@ describe('the route table format', () => {
       })
       if (format === 'compact') {
         expect(value(env, keys[0] as string).startsWith('~')).toBe(true)
-        expect(value(env, keys[1] as string)).toBe('>team')
+        expect(value(env, keys[1] as string)).toBe(`>team|${site?.id}`)
         expect(value(env, keys[2] as string).startsWith('~')).toBe(true)
       } else {
         for (const k of keys) expect(value(env, k).startsWith('{')).toBe(true)

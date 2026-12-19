@@ -7,6 +7,11 @@
  * good (purges it) on Admin → Deleted.
  *
  * Soft delete (`removeTarget`: a site, or a Path deleted on its own), in this order:
+ *   0. A site is marked `deleting` with a save of its own (`markDeleting`), which lands only on
+ *      its latest save: from then on every save of it is refused (`writeSite`, 404) and its routes
+ *      are written as gone (route-sync.ts), so a share link made or a version published while the
+ *      delete runs never outlives it. The delete works from the copy marked, and removes the
+ *      share key of the link it read and of the one marked.
  *   1. The recovery file, `sites/<siteId>/deleted.json` (`deletedKey`), and one for each of the
  *      site's Paths at `sites/<pathId>/deleted.json` (a Path's files have their own prefix):
  *      `format: 1`, the domain records (never Table items): the site record, its versions,
@@ -20,8 +25,8 @@
  *   4. The teardown, as a hard delete does it but for the files: the site's route and share link,
  *      its Paths (each one's route and records), its server retired on its platform, then its
  *      records (secrets included) and the name claim, last.
- * If 1 or 2 fails the site is untouched and the delete fails; if a later step fails, deleting it
- * again finds the record and the snapshot and finishes. Blobs are keyed by the site's id, so a new
+ * If 1 or 2 fails the delete fails and the site, marked, takes no changes until it is deleted
+ * again; if a later step fails, deleting it again finds the record and the snapshot and finishes. Blobs are keyed by the site's id, so a new
  * site of the same name never touches the files kept. A hard delete is the teardown with the
  * files deleted, and writes no recovery file or record (but is audited).
  *
@@ -344,6 +349,10 @@ export async function deleteTarget(deps: Deps, user: User, name: string, folder?
 export async function removeTarget(deps: Deps, target: Target, by: string) {
   const { site, path } = target
   const soft = softDeletes(deps)
+  // A site is marked first, so the delete works from its last save: the share link it read may
+  // have been replaced since, and both keys go with its routes.
+  const readShare = site.shareToken ?? undefined
+  if (!path) await markDeleting(deps, site)
   const paths = path ? [] : (await deps.store.listPaths(site.id)).map(p => pathTarget(site, p))
   if (soft) {
     const at = deps.clock.now().toISOString()
@@ -418,12 +427,32 @@ export async function removeTarget(deps: Deps, target: Target, by: string) {
   })
   // The teardown, as a hard delete does it but for the files kept: the site's routes go first, so
   // its Paths are never served from the site's own copy of their folders meanwhile.
-  await syncRoutes(deps, target, { gone: true })
+  await syncRoutes(deps, target, { gone: true, oldShareToken: readShare })
   await mapLimit(paths, CONCURRENCY, async t => {
     await syncRoutes(deps, t, { gone: true })
     await tearDown(deps, t, soft)
   })
   await tearDown(deps, target, soft)
+}
+
+/**
+ * Mark the site as being deleted (`deleting`), through `writeSite`, so the mark lands only on its
+ * latest save and every save after it is refused: `site` becomes the copy marked, with the share
+ * link and routes it has now. A site already marked (a delete that stopped part way) is left as
+ * it is.
+ */
+async function markDeleting(deps: Deps, site: SiteRecord) {
+  if (site.deleting) return
+  const at = deps.clock.now().toISOString()
+  await writeSite(
+    deps,
+    site,
+    s => {
+      s.deleting = at
+      return true
+    },
+    { routes: false, touch: false }
+  )
 }
 
 /**
@@ -693,6 +722,7 @@ export async function restoreSite(
     paths: _paths,
     home: _home,
     revision: _revision,
+    deleting: _deleting,
     // The policy's marks: a restored site is an ordinary one, archived as an owner archives, so
     // the policy that deleted it never deletes it again (archive-policy.ts).
     archivedBy: _archivedBy,

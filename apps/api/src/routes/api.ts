@@ -14,6 +14,7 @@ import {
   GroupDetailSchema,
   GroupListSchema,
   GroupMembersRequestSchema,
+  HINTS_HEADER,
   isSiteSort,
   LiveTicketSchema,
   MeSchema,
@@ -78,6 +79,7 @@ import {
   VersionFilesSchema,
   VersionSuggestionsSchema,
   WhySiteSchema,
+  withHintsFor,
 } from '@fling/shared'
 import { SiteMetricsSchema } from '@fling/shared/metrics'
 import { type Context, Hono } from 'hono'
@@ -376,7 +378,7 @@ apiRoutes.post('/sites/:name/deploys', async c => {
     raw,
     principalOf(c)
   )
-  return c.json(DeployResponseSchema.parse(res))
+  return c.json(withHintsFor(DeployResponseSchema.parse(res), c.req.header(HINTS_HEADER)))
 })
 
 apiRoutes.post('/sites/:name/deploys/:versionId/finalize', async c => {
@@ -387,7 +389,7 @@ apiRoutes.post('/sites/:name/deploys/:versionId/finalize', async c => {
     c.req.param('versionId'),
     acting(c)
   )
-  return c.json(FinalizeResponseSchema.parse(res))
+  return c.json(withHintsFor(FinalizeResponseSchema.parse(res), c.req.header(HINTS_HEADER)))
 })
 
 apiRoutes.post('/sites/:name/uploads', async c => {
@@ -412,7 +414,7 @@ apiRoutes.post('/uploads/:id/finish', async c => {
     listHtml: req.listHtml,
     ...(req.confirmPublicServer ? { confirmPublicServer: true } : {}),
   })
-  return c.json(UploadFinishResponseSchema.parse(outcome))
+  return c.json(withHintsFor(UploadFinishResponseSchema.parse(outcome), c.req.header(HINTS_HEADER)))
 })
 
 apiRoutes.post('/sites/:name/current', async c => {

@@ -103,12 +103,25 @@ export async function createUser(env: Env, email = 'alice@example.test') {
 }
 
 /** Bearer-authenticated JSON request. */
-export function api(env: Env, key: string, method: string, path: string, body?: unknown) {
+/**
+ * A request as today's CLI sends it (with HINTS_HEADER: it reads any publish hint); `headers`
+ * adds to or replaces them (`{ [HINTS_HEADER]: '' }` is a client from before the header).
+ */
+export function api(
+  env: Env,
+  key: string,
+  method: string,
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = {}
+) {
   return env.app.request(path, {
     method,
     headers: {
       authorization: `Bearer ${key}`,
+      'x-fling-hints': 'any',
       ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      ...headers,
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   })

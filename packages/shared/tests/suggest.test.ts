@@ -82,3 +82,23 @@ describe('fileForPath and pathForFile', () => {
     expect(pathForFile('notes/page.html')).toBe('/notes/page.html')
   })
 })
+
+import { withHintsFor } from '../src/api.ts'
+
+describe('withHintsFor', () => {
+  const answer = {
+    status: 'published',
+    hints: [
+      { code: 'paths_index_missing', message: 'a' },
+      { code: 'suggestions_off', message: 'b' },
+    ],
+  }
+  it('gives every hint to a client that reads any code', () => {
+    expect(withHintsFor(answer, 'any')).toBe(answer)
+  })
+  it('gives an older client only the codes it knows, and no empty list', () => {
+    expect(withHintsFor(answer, null).hints?.map(h => h.code)).toEqual(['paths_index_missing'])
+    const only = { status: 'published', hints: [{ code: 'suggestions_off', message: 'b' }] }
+    expect(withHintsFor(only, undefined)).toEqual({ status: 'published' })
+  })
+})

@@ -1,15 +1,24 @@
 /**
- * `fling pull <name> [dir] [--version-id <id>] [--path <folder>] [--force]`: download a site's files
+ * `fling pull <name> [dir] [--version-id <id>] [--path <folder>] [--force] [--no-suggestions]`: download a site's files
  * into `dir` (default `./<name>`) to change them and deploy again (pull.ts; the `pull`
  * capability). Anyone who can open the site may pull its current version; another version needs
  * an owner, publisher or admin. `--path` pulls one folder of the site, its files at the top of
  * `dir`. A folder that isn't empty needs `--force`.
  *
- * `fling deploy` in the folder then publishes on the version pulled (commands/deploy.ts). A version
+ * The site's open suggested edits are spliced into the html files and listed, for someone who takes
+ * them in (pull.ts); `--no-suggestions` writes the published bytes.
+ *
+ * `fling deploy` in the folder then publishes on the version pulled (commands/deploy.ts), taking in
+ * the suggestions the pull spliced. A version
  * with a server comes as its built bundle and its `fling.json`, never its source: the pull says so.
  */
 import { relative, resolve } from 'node:path'
-import { normalizePathFolder, PULLED_SERVER_NOTE, SERVER_CONFIG_FILE } from '@fling/shared'
+import {
+  describeTakenIn,
+  normalizePathFolder,
+  PULLED_SERVER_NOTE,
+  SERVER_CONFIG_FILE,
+} from '@fling/shared'
 import chalk from 'chalk'
 import { type CommandContext, requireClient } from '../context.ts'
 import { CliError } from '../errors.ts'
@@ -22,6 +31,8 @@ export interface PullCommandOptions {
   versionId?: string
   path?: string
   force?: boolean
+  /** false: `--no-suggestions` */
+  suggestions?: boolean
 }
 
 export async function runPull(
@@ -57,6 +68,7 @@ export async function runPull(
       ...(opts.versionId ? { versionId: opts.versionId } : {}),
       ...(path === undefined ? {} : { path }),
       force: opts.force,
+      suggestions: opts.suggestions !== false,
       onProgress: p => {
         if (p.total === 0) return
         progressShown = true
@@ -72,6 +84,24 @@ export async function runPull(
   ctx.log.success(
     `Pulled ${name}${path ? ` /${path}/` : ''} into ${shown} ${chalk.dim(`(${pulled.fileCount} files, ${formatBytes(pulled.totalBytes)}, version ${pulled.versionId})`)}`
   )
+  const taken = pulled.suggestions
+    ? describeTakenIn(pulled.suggestions.took, pulled.suggestions.stale.length)
+    : null
+  if (taken && pulled.suggestions) {
+    ctx.log.info(taken)
+    for (const s of pulled.suggestions.took) {
+      ctx.log.info(
+        chalk.dim(
+          `  ${s.id} ${s.path} by ${s.byName ?? s.by}: "${s.beforeText}" → "${s.afterText}"`
+        )
+      )
+    }
+    ctx.log.info(
+      chalk.dim(
+        `Check them against your source; \`${ctx.binName} suggestions ${name} --reject <id>\` rejects one (undo its change in the folder first).`
+      )
+    )
+  }
   if (pulled.serverConfig) {
     ctx.log.info(`Its server's config is in ${SERVER_CONFIG_FILE}. ${PULLED_SERVER_NOTE}`)
   }

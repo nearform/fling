@@ -11,6 +11,7 @@ import {
   accessChangeHint,
   checkFormsConfig,
   describeDataAfterDeploy,
+  describeDeployTakeIn,
   describeFormsSummary,
   describeIndexChanges,
   describePublishHints,
@@ -184,7 +185,9 @@ async function publishResult(
     summary:
       `${head}${formsText}${serverText}${dataText}${describeIndexChanges(outcome.indexes)
         .map(l => `\n${l}`)
-        .join('')}${privacy}${notReady}${warnings}${describePublishHints(outcome.hints)}` +
+        .join(
+          ''
+        )}${privacy}${notReady}${warnings}${outcome.kind === 'published' && outcome.suggestions ? `\n${describeDeployTakeIn(outcome.suggestions)}.` : ''}${describePublishHints(outcome.hints)}` +
       `\nTo check exactly which files the site has, call fling_files with name "${site.name}".` +
       (forms && !forms.summary ? `\n${FORMS_HINT}` : ''),
     data: {
@@ -192,6 +195,9 @@ async function publishResult(
       name: site.name,
       ...(outcome.hints?.length ? { hints: outcome.hints } : {}),
       ...(outcome.indexes ? { indexes: outcome.indexes } : {}),
+      ...(outcome.kind === 'published' && outcome.suggestions
+        ? { suggestions: outcome.suggestions }
+        : {}),
       url: site.url,
       ...(review ? { reviewUrl: review } : {}),
       visibility: site.visibility,
@@ -442,6 +448,7 @@ function registerPublishing(
             ...(args.forms === undefined ? {} : { forms: args.forms }),
             ...(args.siteServer === undefined ? {} : { server: args.siteServer }),
             ...(args.confirmPublicServer ? { confirmPublicServer: true } : {}),
+            ...(args.suggestions?.length ? { suggestions: args.suggestions } : {}),
           })
         )
       )

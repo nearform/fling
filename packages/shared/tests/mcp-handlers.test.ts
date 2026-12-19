@@ -295,6 +295,75 @@ describe('shared MCP handlers', () => {
     ).rejects.toThrow('Acme Fling (fling.example.test) has comments turned off')
   })
 
+  it('the suggestion tools need suggested edits, set the level and list in words', async () => {
+    const on = instance({ suggestEdits: true })
+    expect(toolOffered('suggestionsList', instance({ suggestEdits: false }))).toBe(false)
+    expect(toolOffered('setSuggestions', on)).toBe(true)
+    const updateSite = vi.fn(async (_name: string, _patch: object) => ({
+      ...site('s'),
+      suggest: {
+        level: 'people' as const,
+        emails: [{ email: 'b@example.test', known: true }],
+        groups: [],
+      },
+    }))
+    const set = await runTool(
+      'setSuggestions',
+      { name: 's', level: 'people', emails: ['b@example.test'] },
+      fakeOps({ updateSite }),
+      ctx({ instance: on })
+    )
+    expect(updateSite).toHaveBeenCalledWith('s', {
+      suggest: { level: 'people', emails: ['b@example.test'], groups: [] },
+    })
+    expect(set.summary).toBe('s: The owners, the publishers, 1 person can suggest edits.')
+    const suggestion = {
+      id: 'g1',
+      file: 'index.html',
+      path: '/',
+      chain: [['p', 1]] as [string, number][],
+      blockKey: 'p:1',
+      kind: 'inner' as const,
+      table: false,
+      beforeHash: 'h',
+      after: 'Hi',
+      beforeText: 'Hello',
+      afterText: 'Hi',
+      by: 'ana@example.test',
+      byName: 'Ana',
+      at: '2026-12-19T00:00:00Z',
+      canDrop: false,
+      canDecide: true,
+    }
+    const listSuggestions = async () => ({
+      site: { name: 's', url: 'https://s.sites.example.test/' },
+      versionId: 'v1',
+      can: { suggest: true, take: true },
+      suggestions: [
+        { ...suggestion, status: 'open' as const },
+        { ...suggestion, id: 'g2', status: 'stale' as const },
+      ],
+    })
+    const listed = await runTool(
+      'suggestionsList',
+      { name: 's' },
+      fakeOps({ listSuggestions }),
+      ctx({ instance: on })
+    )
+    expect(listed.summary).toContain('2 suggestions waiting on s (1 stale')
+    expect(listed.summary).toContain('- g1 [open] / by Ana <ana@example.test>: "Hello" → "Hi"')
+    expect(listed.data).toMatchObject({ reviewUrl: 'https://fling.example.test/review/s' })
+    const deleteSuggestion = vi.fn(async () => {})
+    const rejected = await runTool(
+      'suggestionReject',
+      { name: 's', id: 'g1' },
+      fakeOps({ listSuggestions, deleteSuggestion }),
+      ctx({ instance: on })
+    )
+    expect(deleteSuggestion).toHaveBeenCalledWith('s', 'g1')
+    expect(rejected.data).toMatchObject({ status: 'rejected' })
+  })
+
   it('a Fling whose metadata can not be had is asked anyway, unless the gate refuses that', async () => {
     expect(gateRefusal(GATES.comments, null)).toBeUndefined()
     expect(gateRefusal(GATES.pull, null, ' (x.test)')).toBe(

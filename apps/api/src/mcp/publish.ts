@@ -109,6 +109,8 @@ export interface PublishOptions extends AccessOptions {
   server?: unknown
   /** a server on a public site: the publisher said yes (DeployRequest.confirmPublicServer) */
   confirmPublicServer?: boolean
+  /** with `base`: the suggested edits the files took in (DeployRequest.suggestions) */
+  suggestions?: readonly string[]
 }
 
 /** A `fling.json` as an agent sent it, checked; 400 `invalid_server_config` naming the problem. */
@@ -167,6 +169,8 @@ export type PublishOutcome =
       indexes?: SiteDataIndexChanges
       /** a publish on a base: the version it built on */
       base?: string
+      /** the publish's suggested edits: taken in, and skipped */
+      suggestions?: { took: string[]; skipped: string[] }
     }
 
 const tooLarge = (message: string) => new ApiError(413, 'too_large', message)
@@ -327,6 +331,7 @@ export async function publishFiles(
       ...(forms === undefined ? {} : { forms }),
       ...(server ? { server } : {}),
       ...(opts.confirmPublicServer ? { confirmPublicServer: true } : {}),
+      ...(base !== undefined && opts.suggestions?.length ? { suggestions: opts.suggestions } : {}),
     }
   )
   return {

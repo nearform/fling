@@ -4,6 +4,8 @@
  * Fling (`CliApiError` with its error envelope) comes out as an `OperationError`; the client's own
  * messages (a 404 said as who may read a site's metrics, and the like) pass through as they are.
  */
+import { createHash } from 'node:crypto'
+import { applySuggestions, type Chain } from '@fling/doc/html'
 import {
   CommentSchema,
   encodeForAgent,
@@ -14,6 +16,7 @@ import {
   pageOfFiles,
   recoverableDeletesOf,
   SiteWithAudienceSchema,
+  type Suggestion,
 } from '@fling/shared'
 import { type McpOperations, OperationError, withOperationErrors } from '@fling/shared/mcp'
 import { type ApiClient, CliApiError, type FetchLike } from './api.ts'
@@ -31,6 +34,7 @@ import {
   deleteComment,
   deleteGroup,
   deleteSite,
+  deleteSuggestion,
   editComment,
   getGroup,
   getNotifications,
@@ -43,6 +47,7 @@ import {
   listSharedPage,
   listSites,
   listSitesPage,
+  listSuggestions,
   pathVersionFiles,
   reactToComment,
   renameGroup,
@@ -97,11 +102,17 @@ export function httpOperations(opts: {
     pathVersionFiles: (name, folder, versionId) =>
       pathVersionFiles(client, name, folder, versionId),
 
-    async readFiles(name, { versionId, path, paths, cursor }) {
+    async readFiles(name, { versionId, path, paths, cursor, suggestions }) {
       const pulled = await client.request('GET', `${sitePath(name)}/pull`, {
         schema: PullResponseSchema,
-        query: { version: versionId, path },
+        query: { version: versionId, path, ...(suggestions ? { suggestions: '1' } : {}) },
       })
+      const byFile = new Map<string, (Suggestion & { chain: Chain })[]>()
+      for (const s of pulled.suggestions ?? []) {
+        byFile.set(s.file, [...(byFile.get(s.file) ?? []), s])
+      }
+      const took: Suggestion[] = []
+      const stale: string[] = [...(pulled.staleSuggestions ?? [])]
       // A Path's files, named within it as fling_publish with `path` takes them.
       const prefix = path === undefined ? '' : `${path}/`
       const within = pulled.files.map(f => ({ ...f, path: f.path.slice(prefix.length) }))
@@ -114,7 +125,16 @@ export function httpOperations(opts: {
         page.map(async ({ url, ...f }) => {
           const res = await opts.fetch(url)
           if (!res.ok) throw new CliError(`Could not read ${f.path}: HTTP ${res.status}`)
-          return { ...f, ...encodeForAgent(f.path, new Uint8Array(await res.arrayBuffer())) }
+          let bytes = new Uint8Array(await res.arrayBuffer())
+          const list = byFile.get(`${prefix}${f.path}`)
+          if (!list) return { ...f, ...encodeForAgent(f.path, bytes) }
+          const out = await applySuggestions(new TextDecoder().decode(bytes), list)
+          stale.push(...out.stale.map(s => s.id))
+          if (out.applied.length === 0) return { ...f, ...encodeForAgent(f.path, bytes) }
+          took.push(...out.applied)
+          bytes = new TextEncoder().encode(out.output)
+          const sha256 = createHash('sha256').update(bytes).digest('hex')
+          return { ...f, size: bytes.byteLength, sha256, ...encodeForAgent(f.path, bytes) }
         })
       )
       const files = [
@@ -129,6 +149,7 @@ export function httpOperations(opts: {
         missing,
         ...(nextCursor ? { nextCursor } : {}),
         ...(pulled.server ? { server: pulled.server } : {}),
+        ...(pulled.suggestions ? { suggestions: { took, stale } } : {}),
       }
     },
 
@@ -214,6 +235,8 @@ export function httpOperations(opts: {
     editComment: (name, id, body) => editComment(client, name, id, body),
     reactToComment: (name, id, emoji, on) => reactToComment(client, name, id, emoji, on),
     resolveComment: (name, id, resolved) => resolveComment(client, name, id, resolved),
+    listSuggestions: (name, { path }) => listSuggestions(client, name, { path }),
+    deleteSuggestion: (name, id) => deleteSuggestion(client, name, id),
     async deleteComment(name, id) {
       await deleteComment(client, name, id)
     },

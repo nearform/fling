@@ -45,6 +45,8 @@ import {
   type SiteSort,
   type SiteWithAudience,
   SiteWithAudienceSchema,
+  type SuggestionList,
+  SuggestionListSchema,
   siteUrl,
   sortSites,
   splitEmails,
@@ -718,6 +720,23 @@ export async function deleteComment(
 ): Promise<{ name: string; id: string; deleted: true }> {
   await client.request('DELETE', `${sitePath(name)}/comments/${encodeURIComponent(id)}`)
   return { name, id, deleted: true }
+}
+
+/** A site's suggested edits (or one Path's, with `path`) and what you may do with them. */
+export function listSuggestions(
+  client: ApiClient,
+  name: string,
+  opts: { path?: string } = {}
+): Promise<SuggestionList> {
+  return client.request('GET', `${sitePath(name)}/suggestions`, {
+    schema: SuggestionListSchema,
+    query: { path: opts.path },
+  })
+}
+
+/** Drop a suggestion you made, or reject one as an owner or publisher of its page. */
+export async function deleteSuggestion(client: ApiClient, name: string, id: string): Promise<void> {
+  await client.request('DELETE', `${sitePath(name)}/suggestions/${encodeURIComponent(id)}`)
 }
 
 /**

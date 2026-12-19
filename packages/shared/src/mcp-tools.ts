@@ -80,6 +80,7 @@ import {
   ServerConfigSchema,
 } from './site-server.ts'
 import { SITE_LIST_PAGE_MAX, SITE_SORTS } from './site-sort.ts'
+import { SUGGEST_LEVELS } from './suggest.ts'
 import { isStorableText, STORABLE_TEXT_RULE } from './text.ts'
 
 /** fling_publish: total decoded bytes per call (fits a ~6 MB request once base64-encoded). */
@@ -916,6 +917,12 @@ export function mcpToolsFor(w: McpWording) {
           .max(100)
           .optional()
           .describe('Version id (from fling_info); omit for the version being served'),
+        suggestions: z
+          .boolean()
+          .optional()
+          .describe(
+            "Splice the site's open suggested edits into the files (default true, for an owner or publisher reading the version being served); false gives the published files"
+          ),
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
     }),
@@ -978,6 +985,13 @@ export function mcpToolsFor(w: McpWording) {
           ),
         siteServer: serverConfig.optional(),
         confirmPublicServer,
+        suggestions: z
+          .array(z.string().min(1).max(64))
+          .max(500)
+          .optional()
+          .describe(
+            'With `base`: the ids of the suggested edits fling_read_files spliced in that you kept. Those still open and fitting the base are taken in and credited to the new version'
+          ),
       },
       annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
     }),
@@ -1432,6 +1446,63 @@ export function mcpToolsFor(w: McpWording) {
         'Delete a comment; deleting a thread deletes its replies. People can delete their own comments, and ' +
         "a site's owner anyone's. Cannot be undone: prefer fling_comment_resolve, and confirm with the user first.",
       inputSchema: { name: siteName, id: commentId.describe('The comment id') },
+      annotations: { destructiveHint: true, openWorldHint: false },
+    }),
+
+    setSuggestions: tool({
+      name: 'fling_set_suggestions',
+      title: 'Set who can suggest edits to a site',
+      description:
+        "Set who can suggest edits to an html site's pages, on its review page in the browser: `off` (nobody, " +
+        'the default), `people` (its owners and publishers, plus the addresses in `emails` and the groups in ' +
+        '`groups`; replaces the whole list) or `everyone` (everyone signed in who can open it). A suggestion ' +
+        "changes a page's text, lists or tables only once an owner or publisher takes it in with a publish; its " +
+        "Paths follow the site's setting. Only change it when the user asks and has said who: never turn it on " +
+        `unasked. ${addressRule(w)}`,
+      inputSchema: {
+        name: siteName,
+        level: z.enum(SUGGEST_LEVELS).describe('off, people or everyone'),
+        emails: emails.optional().describe('For people: the addresses that may suggest'),
+        groups: groupSlugs
+          .optional()
+          .describe('For people: the groups (slugs, fling_groups) whose members may suggest'),
+      },
+      annotations: { idempotentHint: true, openWorldHint: true },
+    }),
+
+    suggestionsList: tool({
+      name: 'fling_suggestions_list',
+      title: 'List suggested edits',
+      description:
+        `List the edits people suggested to a site's pages on its review page (${w.reviewPattern}): each with ` +
+        'its id, page, author, the block before and after, and whether it is still open or stale (its block ' +
+        'changed since, so it is left out). To take them in: fling_pull the site (it splices the open ones into ' +
+        "the files it writes and lists them), check each against the site's source and make the same change " +
+        'there, then fling_deploy on the pulled base, which credits them to the new version. Reject any you ' +
+        'disagree with (fling_suggestion_reject). Only owners and publishers see what others suggested.',
+      inputSchema: {
+        name: siteName,
+        path: z
+          .string()
+          .min(1)
+          .max(100)
+          .optional()
+          .describe("Only this Path's suggestions (its folder, e.g. PAY-412)"),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    }),
+
+    suggestionReject: tool({
+      name: 'fling_suggestion_reject',
+      title: 'Reject a suggested edit',
+      description:
+        'Reject a suggested edit (an id from fling_suggestions_list) so it is never taken in; the next version ' +
+        'credits it as rejected. Owners and publishers reject; a suggestion the user made is dropped instead. Only ' +
+        'reject one the user, or your check of it against the source, disagrees with.',
+      inputSchema: {
+        name: siteName,
+        id: z.string().min(1).max(64).describe('The suggestion id'),
+      },
       annotations: { destructiveHint: true, openWorldHint: false },
     }),
 

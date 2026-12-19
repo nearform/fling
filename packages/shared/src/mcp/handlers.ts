@@ -34,6 +34,9 @@ import {
   describeSiteArchive,
   describeSiteData,
   describeSiteMetrics,
+  describeSuggest,
+  describeSuggestions,
+  describeTakenIn,
   describeVersionFiles,
   editAudienceInput,
   editRoleInput,
@@ -298,9 +301,17 @@ export const mcpHandlers: { [K in SharedTool]: McpHandler<ToolInput<K>> } = {
         path,
         paths: args.paths,
         cursor: args.cursor,
+        suggestions: args.suggestions !== false,
       })
+      const taken = read.suggestions
+        ? describeTakenIn(read.suggestions.took, read.suggestions.stale.length)
+        : null
       return {
-        summary: describeReadFiles(read.name, read),
+        summary:
+          describeReadFiles(read.name, read) +
+          (taken && read.suggestions
+            ? `\n${taken}, spliced into the files above: ${read.suggestions.took.map(s => `${s.id} (${s.file})`).join(', ') || 'none'}. Check each against the site's source; publish on this base with \`suggestions\` listing the ids you keep, and reject the rest (fling_suggestion_reject).`
+            : ''),
         data: {
           name: read.name,
           versionId: read.versionId,
@@ -308,6 +319,7 @@ export const mcpHandlers: { [K in SharedTool]: McpHandler<ToolInput<K>> } = {
           missing: read.missing,
           ...(read.nextCursor ? { nextCursor: read.nextCursor } : {}),
           ...(read.server ? { server: read.server } : {}),
+          ...(read.suggestions ? { suggestions: read.suggestions } : {}),
         },
       }
     },
@@ -370,6 +382,51 @@ export const mcpHandlers: { [K in SharedTool]: McpHandler<ToolInput<K>> } = {
           : {}),
       })
       return { summary: `${site.name}: ${describeAudience(site, membersOf(ctx))}`, data: site }
+    },
+  },
+
+  setSuggestions: {
+    gate: GATES.suggestEdits,
+    async run(args, ops) {
+      const site = await ops.updateSite(args.name, {
+        suggest: {
+          level: args.level,
+          ...(args.level === 'people'
+            ? { emails: args.emails ?? [], groups: args.groups ?? [] }
+            : {}),
+        },
+      })
+      const setting = site.suggest ?? { level: args.level }
+      return { summary: `${site.name}: ${describeSuggest(setting)}`, data: site }
+    },
+  },
+
+  suggestionsList: {
+    gate: GATES.suggestEdits,
+    async run(args, ops, ctx) {
+      const list = await ops.listSuggestions(args.name, {
+        ...(args.path ? { path: folderOf(args.path) } : {}),
+      })
+      const review = reviewUrl(appOf(ctx), list.site.name)
+      return {
+        summary: describeSuggestions(list, { reviewUrl: review }),
+        data: { ...list, reviewUrl: review },
+      }
+    },
+  },
+
+  suggestionReject: {
+    gate: GATES.suggestEdits,
+    async run(args, ops) {
+      const list = await ops.listSuggestions(args.name, {})
+      const own = list.suggestions.find(s => s.id === args.id)?.canDrop === true
+      await ops.deleteSuggestion(args.name, args.id)
+      return {
+        summary: own
+          ? `Dropped your suggestion ${args.id} on ${args.name}.`
+          : `Rejected suggestion ${args.id} on ${args.name}: it won't be taken in, and the next version credits it as rejected.`,
+        data: { name: args.name, id: args.id, status: own ? 'dropped' : 'rejected' },
+      }
     },
   },
 

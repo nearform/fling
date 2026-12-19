@@ -5,7 +5,7 @@ order: 60
 summary: Every publish is kept as a version; put an earlier one back in an instant.
 requires: [rollback]
 sources: [apps/api/src/sites.ts, apps/api/src/publication.ts, apps/cli/src/commands/sites.ts, apps/web/src/components/site/SiteVersions.tsx, apps/web/src/components/site/PathVersions.tsx, apps/web/src/pages/Path.tsx, apps/web/src/lib/site-tabs.ts, apps/api/src/pull.ts, apps/api/src/target.ts]
-verified: e205059
+verified: 04c5651
 ---
 
 Each time you publish new files, Fling keeps them as a version and serves the newest. The earlier
@@ -52,6 +52,12 @@ Open the site from **Sites** and choose its **Versions** tab. It shows the files
 **Current**.<!-- requires: servers --> A version that carries a [site server](/guide/servers/what-is-a-site-server)
 is marked **Server**.<!-- /requires -->
 
+<!-- requires: suggestEdits -->
+A version that took in [suggested edits](/guide/feedback/suggested-edits) says so under it, such as
+"took in 4 suggestions by Ana and Ben, 1 rejected". Click that line to see each suggestion, who made
+it and who accepted or rejected it.
+<!-- /requires -->
+
 A Path's own page has the same **Versions** section for that Path.
 
 ## When it goes wrong
@@ -67,7 +73,8 @@ A Path's own page has the same **Versions** section for that Path.
 ## Good to know
 
 - Rolling back changes only the files<!-- requires: servers --> and the site server they carry<!-- /requires -->. Who can open the site, and its share link, stay as
-  they are.
+  they are.<!-- requires: suggestEdits --> A version keeps its credit for the suggestions it took
+  in. Rolling back to an earlier version doesn't reopen the suggestions taken in since.<!-- /requires -->
 <!-- requires: servers -->
 - A rollback runs the old version's server with the site's secrets as they are today. If that
   version needs a secret that isn't set, the rollback is refused (`secrets_missing`): set it and

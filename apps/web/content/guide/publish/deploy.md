@@ -4,7 +4,7 @@ part: publish
 order: 10
 summary: Fling a folder, a page or a zip and get its address back.
 sources: [apps/web/src/lib/arrival.ts, apps/cli/src/commands/deploy.ts, apps/cli/src/deploy.ts, apps/cli/src/inputs.ts, apps/cli/src/cli.ts, apps/api/src/publication.ts, packages/shared/src/mcp-tools.ts]
-verified: e205059
+verified: 04c5651
 ---
 
 Publishing (flinging) puts your files online at `https://<name>.{{instance:sites}}`. Fling the same
@@ -73,6 +73,11 @@ The address of the site, `{{instance:site:my-app}}`, and who can open it.
 With it comes a review link, `{{instance:origin}}/review/my-app`. That is the
 one to share when you want feedback: reviewers sign in and see the site beside its comments. See
 [Comments](/guide/feedback/comments).
+<!-- /requires -->
+<!-- requires: suggestEdits -->
+When you publish HTML and nobody can suggest edits to the site, the result also says how to let
+people [suggest edits](/guide/feedback/suggested-edits). It says so only to someone who can change
+who suggests.
 <!-- /requires -->
 
 Fling the same files again and nothing happens: the result says `Unchanged`. Fling files you

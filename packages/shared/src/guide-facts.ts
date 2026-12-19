@@ -80,6 +80,10 @@ export const PINNED_GUIDE_FACTS = {
   'counted-pages-max': '2,000',
   /** the largest HTML page a version can have and still count views (`MAX_COUNTED_BYTES`) */
   'counted-page-max-size': '5 MB',
+  /** the most a suggested edit's new contents may weigh (@fling/doc's `MAX_AFTER_BYTES`) */
+  'suggestion-max': '64 KB',
+  /** the suggestions a site or Path keeps waiting at once (`SUGGESTIONS_PER_TARGET_MAX`) */
+  'suggestions-max': '500',
 } as const
 
 export const GUIDE_FACTS: Readonly<Record<string, string>> = {

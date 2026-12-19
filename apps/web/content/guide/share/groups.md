@@ -5,11 +5,12 @@ order: 30
 summary: Named lists of people, such as a team, to open sites to or make owners and publishers.
 requires: [groups]
 sources: [packages/shared/src/groups.ts, apps/api/src/groups.ts, apps/api/src/policy.ts, apps/cli/src/commands/groups.ts, apps/web/src/pages/Groups.tsx, apps/web/src/components/GroupEditor.tsx, packages/shared/src/mcp-tools.ts, packages/shared/src/mcp/**]
-verified: e205059
+verified: 04c5651
 ---
 
 A group is a named list of people, such as a team. Name the group once instead of listing
-everyone: in who can open a site, and in its owners and publishers. When someone joins or leaves the
+everyone: in who can open a site, and in its owners and publishers<!-- requires: suggestEdits -->,
+and in who can suggest edits to it<!-- /requires -->. When someone joins or leaves the
 group, every site it is named on follows.
 
 Anyone signed in can see every group, see who is in it and use it on their own sites. Only the

@@ -1,7 +1,7 @@
 /**
  * A Path's files and history, as the site's Versions section shows the site's: the files being
- * served, then every version of the Path, newest first, with who published it, its files on
- * demand and a restore for any but the current one, which serves it at the Path alone. Restoring
+ * served, then every version of the Path, newest first, with who published it, the suggested
+ * edits it took in (opened to the suggestions), its files on demand and a restore for any but the current one, which serves it at the Path alone. Restoring
  * is for whoever publishes to the Path (`canRestore`); an archived Path waits to be unarchived.
  */
 import type { PathDetail } from '@fling/shared'
@@ -10,6 +10,7 @@ import { usePathActions } from '../../hooks/queries'
 import { formatBytes, fullDate, shortVersion, timeAgo } from '../../lib/format'
 import { VersionFiles } from '../VersionFiles'
 import { SiteSection } from './SiteSection'
+import { VersionCreditCards, VersionCreditLine } from './VersionCredit'
 
 export function PathVersions({
   name,
@@ -25,6 +26,7 @@ export function PathVersions({
 }) {
   const { restoreVersion } = usePathActions(name, path.folder)
   const [filesOf, setFilesOf] = useState<string | null>(null)
+  const [creditOf, setCreditOf] = useState<string | null>(null)
   const servedUrl = served && !path.archived ? path.url : undefined
 
   return (
@@ -66,6 +68,7 @@ export function PathVersions({
                 {path.versions.map(version => {
                   const current = version.id === path.currentVersionId
                   const open = filesOf === version.id
+                  const credit = creditOf === version.id
                   return (
                     <Fragment key={version.id}>
                       <tr>
@@ -79,6 +82,11 @@ export function PathVersions({
                           {version.publishedBy && (
                             <span className="text-muted"> by {version.publishedBy}</span>
                           )}
+                          <VersionCreditLine
+                            version={version}
+                            open={credit}
+                            onToggle={() => setCreditOf(credit ? null : version.id)}
+                          />
                         </td>
                         <td className="tabular-nums">{version.fileCount}</td>
                         <td className="tabular-nums">{formatBytes(version.totalBytes)}</td>
@@ -107,6 +115,17 @@ export function PathVersions({
                           )}
                         </td>
                       </tr>
+                      {credit && (
+                        <tr>
+                          <td colSpan={5} className="p-2">
+                            <VersionCreditCards
+                              name={name}
+                              versionId={version.id}
+                              folder={path.folder}
+                            />
+                          </td>
+                        </tr>
+                      )}
                       {open && (
                         <tr>
                           <td colSpan={5} className="p-2">

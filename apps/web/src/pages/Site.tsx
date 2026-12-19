@@ -42,6 +42,7 @@ import { SiteOverview } from '../components/site/SiteOverview'
 import { SitePaths } from '../components/site/SitePaths'
 import { SiteSecrets } from '../components/site/SiteSecrets'
 import { SiteServer } from '../components/site/SiteServer'
+import { SiteSuggest } from '../components/site/SiteSuggest'
 import { SiteTabPanel, SiteTabs } from '../components/site/SiteTabs'
 import { SiteTeam } from '../components/site/SiteTeam'
 import { SiteVersions } from '../components/site/SiteVersions'
@@ -185,6 +186,9 @@ export default function Site() {
         {tab === 'access' && (
           <>
             {showAccess && <SiteAccess site={site} {...(othersSite && { owner: site.owner })} />}
+            {showAccess && instance?.capabilities.suggestEdits === true && (
+              <SiteSuggest site={site} />
+            )}
             {showTeam && <SiteTeam site={site} />}
           </>
         )}

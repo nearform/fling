@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Editable docs and decks on Fling: two editor spikes</title>
+<style>
+*, *::before, *::after { box-sizing: border-box; min-width: 0; }
+:root {
+  text-wrap: pretty; overflow-wrap: break-word; -webkit-font-smoothing: antialiased;
+  color-scheme: light dark;
+  --bg: light-dark(oklch(98.5% 0.006 85), oklch(15% 0.02 285));
+  --bg-2: light-dark(oklch(95.5% 0.01 85), oklch(19.5% 0.025 285));
+  --card: light-dark(oklch(100% 0 none), oklch(22% 0.028 285));
+  --ink: light-dark(oklch(20% 0.03 285), oklch(96% 0.01 285));
+  --muted: light-dark(oklch(45% 0.025 285), oklch(72% 0.02 285));
+  --line: light-dark(oklch(88% 0.012 285), oklch(32% 0.03 285));
+  --outline: light-dark(oklch(24% 0.05 285), oklch(82% 0.03 285));
+  --red: oklch(65% 0.23 15); --orange: oklch(76% 0.18 60); --yellow: oklch(88% 0.18 95);
+  --green: oklch(75% 0.2 150); --blue: oklch(62% 0.2 255); --violet: oklch(65% 0.22 310);
+  --accent: var(--blue);
+  --accent-soft: color-mix(in oklch, var(--accent) 14%, transparent);
+  --rainbow: linear-gradient(100deg, var(--red), var(--orange), var(--yellow), var(--green), var(--blue), var(--violet));
+  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Inter, Roboto, sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --step-0: clamp(1rem, 0.96rem + 0.2vw, 1.1rem);
+  --step-1: clamp(1.15rem, 1.05rem + 0.5vw, 1.4rem);
+  --step-2: clamp(1.5rem, 1.2rem + 1.4vw, 2.2rem);
+  --step-3: clamp(2.2rem, 1.5rem + 3.4vw, 4.2rem);
+  --gap: clamp(1rem, 0.7rem + 1.2vw, 1.75rem);
+  --radius: 18px;
+}
+[data-theme="light"] { color-scheme: light; }
+[data-theme="dark"] { color-scheme: dark; }
+body { margin: 0; font-family: var(--font); font-size: var(--step-0); line-height: 1.6; color: var(--ink); background: var(--bg); }
+h1, h2, h3 { text-wrap: balance; margin: 0; }
+p, ul, ol { margin: 0; }
+ul, ol { padding-inline-start: 1.2em; display: grid; gap: 0.35em; }
+a { color: inherit; text-decoration-color: color-mix(in oklch, var(--accent) 60%, transparent); text-underline-offset: 3px; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+code { font-family: var(--mono); font-size: 0.88em; background: var(--accent-soft); padding: 0.08em 0.35em; border-radius: 6px; }
+::selection { background: color-mix(in oklch, var(--accent) 30%, transparent); }
+
+.layout { display: grid; grid-template-columns: minmax(0, 15rem) minmax(0, 52rem); gap: clamp(1.5rem, 4vw, 4rem); justify-content: center; padding: clamp(1rem, 3vw, 3rem); }
+@media (width < 60rem) { .layout { grid-template-columns: minmax(0, 1fr); } .toc { display: none; } }
+.toc { position: sticky; inset-block-start: 1.5rem; align-self: start; font-size: 0.88rem; display: grid; gap: 0.2rem; }
+.toc b { font-size: 0.72rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); margin-block-end: 0.4rem; }
+.toc a { text-decoration: none; color: var(--muted); padding: 0.2rem 0.6rem; border-radius: 8px; }
+.toc a:hover { background: var(--bg-2); color: var(--ink); }
+main { display: grid; gap: clamp(2.5rem, 6vw, 4.5rem); }
+section { display: grid; gap: 1rem; scroll-margin-block-start: 1.5rem; }
+.eyebrow { font-size: 0.78rem; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
+h1 { font-size: var(--step-3); line-height: 1.02; letter-spacing: -0.035em; font-weight: 850; }
+h2 { font-size: var(--step-2); line-height: 1.1; letter-spacing: -0.025em; font-weight: 800; }
+h3 { font-size: var(--step-1); letter-spacing: -0.01em; }
+.lead { font-size: var(--step-1); color: var(--muted); max-inline-size: 48ch; }
+.rainbow-text { background: var(--rainbow); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.hero { display: grid; gap: 1.1rem; padding-block: 1rem 0.5rem; }
+.meta { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: clamp(1rem, 0.8rem + 0.8vw, 1.4rem); display: grid; gap: 0.6rem; align-content: start; }
+.card p, .card li { color: var(--muted); font-size: 0.95rem; }
+.card h3 { display: flex; gap: 0.5rem; align-items: center; }
+.grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); }
+.callout { background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--accent) 30%, transparent); padding: 1rem 1.2rem; border-radius: 14px; display: grid; gap: 0.4rem; }
+.callout.warn { box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--orange) 40%, transparent); background: color-mix(in oklch, var(--orange) 14%, transparent); }
+.callout.ok { box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--green) 40%, transparent); background: color-mix(in oklch, var(--green) 14%, transparent); }
+
+.chip { display: inline-flex; align-items: center; gap: 0.35em; font-size: 0.78rem; font-weight: 700; padding: 0.25em 0.7em; border-radius: 999px; border: 1px solid var(--line); background: var(--card); white-space: nowrap; }
+.chip::before { content: ""; inline-size: 0.55em; block-size: 0.55em; border-radius: 50%; background: var(--c, var(--muted)); }
+.chip.green { --c: var(--green); } .chip.orange { --c: var(--orange); } .chip.red { --c: var(--red); } .chip.blue { --c: var(--blue); } .chip.violet { --c: var(--violet); }
+
+.term { background: oklch(17% 0.03 285); color: oklch(94% 0.01 285); border-radius: var(--radius); border: 2px solid var(--outline); box-shadow: 5px 5px 0 var(--outline); overflow: clip; }
+.term-bar { display: flex; align-items: center; gap: 6px; padding: 0.6rem 0.9rem; background: oklch(22% 0.03 285); }
+.term-bar i { inline-size: 10px; block-size: 10px; border-radius: 50%; }
+.term-bar i:nth-child(1) { background: var(--red); } .term-bar i:nth-child(2) { background: var(--yellow); } .term-bar i:nth-child(3) { background: var(--green); }
+.term-bar span { margin-inline-start: auto; font-size: 0.78rem; color: oklch(70% 0.02 285); font-family: var(--mono); }
+.term pre { margin: 0; padding: 1rem 1.2rem 1.2rem; font-family: var(--mono); font-size: clamp(0.76rem, 0.7rem + 0.3vw, 0.9rem); line-height: 1.6; white-space: pre-wrap; }
+.term .t-k { color: oklch(78% 0.15 310); }
+.term .t-s { color: oklch(82% 0.14 150); }
+.term .t-c { color: oklch(66% 0.02 285); font-style: italic; }
+.term .t-n { color: oklch(80% 0.14 60); }
+.term .t-t { color: oklch(86% 0.13 95); }
+.term .t-f { color: oklch(78% 0.12 235); }
+.term .t-a { color: oklch(80% 0.1 200); }
+.term .t-p { color: var(--green); font-weight: 700; }
+.term .t-u { color: oklch(80% 0.13 230); text-decoration: underline; }
+.term .c { color: oklch(70% 0.02 285); } .term .k { color: oklch(78% 0.15 310); } .term .s { color: oklch(82% 0.14 150); } .term .p { color: var(--green); } .term .y { color: var(--yellow); }
+
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
+table { border-collapse: collapse; inline-size: 100%; font-size: 0.9rem; }
+th, td { text-align: start; padding: 0.6rem 0.85rem; border-block-end: 1px solid var(--line); vertical-align: top; }
+th { font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); background: var(--bg-2); }
+tr:last-child td { border-block-end: 0; }
+td.num { font-family: var(--mono); white-space: nowrap; }
+
+.flow { display: grid; gap: 0.5rem; }
+.step { display: grid; grid-template-columns: 2.2rem 1fr; gap: 0.8rem; align-items: start; }
+.step b.n { inline-size: 2.2rem; block-size: 2.2rem; border-radius: 50%; display: grid; place-items: center; background: var(--ink); color: var(--bg); font-size: 0.9rem; }
+.step div { padding-block-start: 0.2rem; }
+.step div small { display: block; color: var(--muted); font-size: 0.88rem; }
+
+.decision { border: 2px solid var(--outline); border-radius: var(--radius); padding: 1rem 1.2rem; box-shadow: 4px 4px 0 var(--outline); background: var(--card); display: grid; gap: 0.4rem; }
+.decision .eyebrow { color: var(--accent); }
+.decision p { color: var(--muted); font-size: 0.95rem; }
+
+.theme { position: fixed; inset-block-start: 1rem; inset-inline-end: 1rem; z-index: 20; inline-size: 2.5rem; block-size: 2.5rem; border-radius: 50%; border: 1px solid var(--line); background: var(--card); cursor: pointer; display: grid; place-items: center; font: inherit; color: inherit; }
+footer { color: var(--muted); font-size: 0.85rem; border-block-start: 1px solid var(--line); padding-block-start: 1.5rem; }
+
+.spike { border: 2px solid var(--outline); border-radius: var(--radius); box-shadow: 5px 5px 0 var(--outline); overflow: clip; background: var(--card); }
+.spike-bar { display: flex; align-items: center; gap: 0.75rem; padding: 0.55rem 0.9rem; background: var(--bg-2); border-block-end: 1px solid var(--line); font-size: 0.85rem; }
+.spike-bar a { margin-inline-start: auto; font-weight: 700; }
+.spike iframe { display: block; inline-size: 100%; block-size: min(80dvh, 48rem); border: 0; background: var(--bg); }
+.layout:has(.wide) { grid-template-columns: minmax(0, 15rem) minmax(0, 64rem); }
+td.lost { color: var(--red); font-weight: 700; white-space: nowrap; }
+td.same { color: var(--green); font-weight: 700; white-space: nowrap; }
+td.norm { color: var(--orange); font-weight: 700; white-space: nowrap; }
+
+
+</style>
+</head>
+<body>
+<button class="theme" type="button" aria-label="Toggle light and dark">◐</button>
+<div class="layout">
+<nav class="toc" aria-label="Contents"><b>Contents</b><a href="#ask">1. The ask</a><a href="#try">2. Try the spikes</a><a href="#anthropic">3. Why not Claude's editor</a><a href="#compare">4. Tiptap or Plate</a><a href="#format">5. The format</a><a href="#export">6. Google Docs and Word</a><a href="#weight">7. Bundle weight</a><a href="#decks">8. Decks</a><a href="#types">9. Types and versions</a><a href="#store">10. Drafts and publishing</a><a href="#roles">11. Who can do what</a><a href="#live">12. Live rooms</a><a href="#agents">13. Agents</a><a href="#decided">14. Decided</a><a href="#delivery">15. Delivery</a></nav>
+<main class="wide">
+<header class="hero">
+  <p class="eyebrow">Fling design · December 2026 · reviewed design with two working spikes</p>
+  <h1>Editable <span class="rainbow-text">docs and decks</span></h1>
+  <p class="lead">Sites that people edit together in the browser, that agents write as easily as Markdown, and that publish as a new version, with export to Word and Google Docs.</p>
+  <div class="meta">
+    <span class="chip green">Plate: comments and suggestions work</span>
+    <span class="chip blue">Agents write Markdown, the editor stores JSON</span>
+    <span class="chip orange">The full kit is heavy: trim it and load it on Edit</span>
+    <span class="chip violet">Docs and decks in both spikes</span>
+    <span class="chip blue">Manual or live publishing, per version</span>
+  </div>
+</header>
+<div id="built-by-script"></div>
+
+<section id="ask"><p class="eyebrow">1 · The ask</p><h2>What Claude artifacts do, on Fling</h2>
+  <p>Claude artifacts can now publish docs and slides that several people edit at once. Fling already hosts the result, with comments, access rules, versions and rollback. What it lacks is a way to change a page without a publish from the CLI or an agent. This design adds that for two kinds of site: a <b>doc</b> and a <b>deck</b>. Three requirements came out of review:</p>
+  <div class="grid">
+    <div class="card"><h3>Close to Google Docs</h3><p>Comments on a passage, suggestions others accept or reject, rich blocks (callouts, columns, tables, maths), not just Markdown's set.</p></div>
+    <div class="card"><h3>Easy for an agent to write</h3><p>An agent should produce a doc in one go, in a format it already writes well, and edit one alongside people.</p></div>
+    <div class="card"><h3>Out to Google Docs and Word</h3><p>A doc has to leave Fling as a Google Doc or a <code>.docx</code> that someone outside can open and keep working on.</p></div>
+  </div>
+</section>
+
+<section id="try"><p class="eyebrow">2 · Try the spikes</p><h2>The editing experience, twice</h2>
+  <p>Both spikes are the editing half only: one person, no sockets, and edits kept in your browser's storage. <b>A</b> is the lean option, <b>B</b> the rich one.</p>
+  <div class="spike">
+    <div class="spike-bar"><b>B · Plate</b><span>full kit, less AI · doc and deck · stored as JSON</span><a href="spike-plate/" target="_blank" rel="noopener">Open full screen ↗</a></div>
+    <iframe src="../../spike-plate/" title="Plate editor spike" loading="lazy"></iframe>
+  </div>
+  <p>In B, select text for the toolbar and the comment button, switch <b>Editing</b> to <b>Suggestion</b> (top right) and type to suggest a change, type <code>/</code> for blocks, drag the handle beside a block, and right-click a block. <b>Markdown</b>, <b>JSON</b> and <b>HTML</b> show the doc in each form, and <b>From an agent</b> replaces it with Markdown you paste. Export (the download arrow) gives Word, Markdown, HTML, PDF or an image. In <b>Deck</b>, each slide is edited with the same toolbar, comments and suggestions; drag slides in the strip (or Alt+↑/↓) to reorder, and press <b>Present</b>.</p>
+  <div class="spike">
+    <div class="spike-bar"><b>A · Tiptap</b><span>Markdown in and out · doc and deck</span><a href="spike/" target="_blank" rel="noopener">Open full screen ↗</a></div>
+    <iframe src="../../spike/" title="Tiptap editor spike" loading="lazy"></iframe>
+  </div>
+  <p>Both spikes have decks: switch the top bar from <b>Doc</b> to <b>Deck</b>, or open them full screen: <a href="spike-plate/#deck" target="_blank" rel="noopener">B's deck (Plate)</a>, <a href="spike/#deck" target="_blank" rel="noopener">A's deck (Tiptap)</a>.</p>
+</section>
+
+<section id="anthropic"><p class="eyebrow">3 · Why not Claude's editor</p><h2>There's nothing to reuse, except the route in</h2>
+  <p>We looked at the latest Claude Desktop install. Its <code>docs</code> skill says one thing: everything about docs is served by the docs connector. The skill has no format, schema or code. The app bundle has no doc or slide editor; the editor runs on claude.ai inside Anthropic's service. Even if the code were there, it is proprietary. What we can reuse is the way content moves: a Claude doc exports as Markdown or Word, and both open in spike B.</p>
+</section>
+
+<section id="compare"><p class="eyebrow">4 · Tiptap or Plate</p><h2>Plate gives the Google Docs features without building them</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th></th><th>A · Tiptap 3</th><th>B · Plate 53</th></tr></thead>
+    <tbody>
+      <tr><td>Built on</td><td>ProseMirror · MIT</td><td>Slate · MIT · React only; UI is shadcn components copied into the app</td></tr>
+      <tr><td>Comments on a passage</td><td>Paid add-on; we'd build our own</td><td class="same">In the kit, working in the spike</td></tr>
+      <tr><td>Suggestions (tracked changes)</td><td>Paid add-on</td><td class="same">In the kit, working in the spike</td></tr>
+      <tr><td>Blocks beyond Markdown</td><td>What we write</td><td>Callouts, columns, toggles, maths, dates, mentions, table of contents, embeds, font colour and size, alignment</td></tr>
+      <tr><td>Block handles, drag, block menu</td><td>We'd build them</td><td>In the kit</td></tr>
+      <tr><td>Word export</td><td>None</td><td>In the kit (<code>@platejs/docx-io</code>), and Word import too</td></tr>
+      <tr><td>Markdown in and out</td><td>Official extension; drops front matter, footnotes and raw HTML</td><td>remark-based, with MDX tags for its extra blocks; footnotes, maths and dates survive</td></tr>
+      <tr><td>Yjs collaboration</td><td>Official extension</td><td><code>@platejs/yjs</code></td></tr>
+      <tr><td>Bundle (gzipped)</td><td class="same">250 KB</td><td class="lost">1.8 MB as installed (section 7)</td></tr>
+      <tr><td>Code we own</td><td>~770 lines</td><td>~120 component files from the registry, ours to change</td></tr>
+    </tbody>
+  </table></div>
+  <div class="callout warn"><b>What the Plate spike took to work</b><p>The kit's comment form published the new discussion before marking the text, so the document re-rendered against a text node that was being replaced, and submitting a comment blanked the page. Swapping the order fixed it. pnpm also installs several copies of Plate and Slate (one per peer-dependency set), so the spike dedupes them in Vite as a precaution. Bugs like this are ours to fix once the components are in our repo, and they show the kit needs its own tests before we rely on it.</p></div>
+  <div class="decision"><p class="eyebrow">Proposed</p><h3>Plate</h3><p>Comments, suggestions, rich blocks and Word export are what make it feel like Google Docs, and Plate has all four working today. Tiptap would need the paid add-ons or months of our own work to match. The cost is weight (section 7) and owning a large set of copied components, under the rules in section 14.</p></div>
+</section>
+
+<section id="format"><p class="eyebrow">5 · The format</p><h2>Agents write Markdown, the editor stores JSON, viewers get HTML</h2>
+  <p>Markdown can't hold suggestions, comment anchors, colours or column widths. In the spike, a suggestion that replaces "Median" with "Typical" comes out of Markdown as "MedianTypical". So Markdown is the way in and out for agents, not the stored file.</p>
+  <div class="flow">
+    <div class="step"><b class="n">1</b><div><b>At rest: Plate JSON</b><small>A tree of blocks and text with marks. It holds everything the editor can, and is what the Yjs document mirrors. The spike's seed is 10 KB of JSON.</small></div></div>
+    <div class="step"><b class="n">2</b><div><b>In from agents: Markdown, with MDX-style tags for the extras</b><small><code>&lt;callout icon="💡"&gt;</code>, <code>&lt;column_group&gt;&lt;column width="50%"&gt;</code>, <code>&lt;date value="2027-03-31" /&gt;</code>, <code>&lt;u&gt;</code>, <code>&lt;mark&gt;</code>, plus GFM tables, checklists, footnotes and <code>$…$</code> maths. The spike's seed is written this way and all of it arrives intact. Agents that want exactness can send JSON.</small></div></div>
+    <div class="step"><b class="n">3</b><div><b>Out to agents: the same Markdown</b><small>Reading a doc gives Markdown, which is compact and familiar. It leaves out suggestions and comment threads.</small></div></div>
+    <div class="step"><b class="n">4</b><div><b>Out to viewers: static HTML</b><small>Plate renders the JSON to HTML without the editor (<code>serializeHtml</code>; 31 KB for the seed). Publishing writes that HTML as the version's page, so viewers load no editor at all.</small></div></div>
+  </div>
+  <div class="term"><div class="term-bar"><i></i><i></i><i></i><span>what an agent writes</span></div><pre># Quarterly review
+
+<span class="t-k">&lt;callout</span> <span class="t-a">icon</span>=<span class="t-s">"💡"</span><span class="t-k">&gt;</span>Written by an agent, stored as JSON.<span class="t-k">&lt;/callout&gt;</span>
+
+<span class="t-k">&lt;column_group&gt;</span>
+<span class="t-k">&lt;column</span> <span class="t-a">width</span>=<span class="t-s">"50%"</span><span class="t-k">&gt;</span>
+
+### What went well
+
+Site data shipped with <span class="t-k">&lt;u&gt;</span>no new infrastructure<span class="t-k">&lt;/u&gt;</span>.
+
+<span class="t-k">&lt;/column&gt;</span>
+<span class="t-c">…</span>
+<span class="t-k">&lt;/column_group&gt;</span>
+
+- [ ] Editable docs, due <span class="t-k">&lt;date</span> <span class="t-a">value</span>=<span class="t-s">"2027-03-31"</span> <span class="t-k">/&gt;</span></pre></div>
+  <p>A doc is one file in its version, <code>index.fling-doc.json</code>, rendered at go-live to <code>index.html</code> by <code>packages/doc</code>, the same code the editor uses (section 9). <code>fling pull</code> gives the doc as this Markdown, and deploying it back merges.</p>
+</section>
+
+<section id="export"><p class="eyebrow">6 · Google Docs and Word</p><h2>A <code>.docx</code> is the bridge</h2>
+  <p>Plate's Word export works in the spike: a 46 KB <code>.docx</code> with headings, lists, tables and the callout. Google Drive converts an uploaded <code>.docx</code> into a Google Doc, so one export covers both.</p>
+  <div class="flow">
+    <div class="step"><b class="n">1</b><div><b>Download as Word, on every instance</b><small>In the browser, no server work. It also works for viewers who can't edit, if the owner allows it.</small></div></div>
+    <div class="step"><b class="n">2</b><div><b>Open in Google Docs, where the instance has a Google client ID</b><small>The browser asks Google for a <code>drive.file</code> token (Google Identity Services; consent once), uploads the <code>.docx</code> to Drive with conversion to a Google Doc, and opens it. The core holds no Google secret; the instance publishes the client ID in <code>/.well-known/fling</code> and a <code>googleDocsExport</code> capability.</small></div></div>
+  </div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>In the spike's Word export</th><th></th></tr></thead>
+    <tbody>
+      <tr><td>Headings, lists, bold and italic, tables, quotes, code, callouts, dates</td><td class="same">kept</td></tr>
+      <tr><td>Columns</td><td class="norm">become a table, as Word has no columns per block</td></tr>
+      <tr><td>Formatted words inside a column</td><td class="lost">split into separate paragraphs (a kit bug to fix)</td></tr>
+      <tr><td>Maths</td><td class="lost">LaTeX source as text</td></tr>
+      <tr><td>Footnotes</td><td class="lost">a plain "[1]" and the note as text</td></tr>
+      <tr><td>Checklist boxes</td><td class="lost">dropped; the items stay</td></tr>
+      <tr><td>Comments and suggestions</td><td class="lost">not exported (Word and Google Docs have both, so a later version could map them)</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="weight"><p class="eyebrow">7 · Bundle weight</p><h2>1.8 MB gzipped as installed, most of it optional</h2>
+  <p>Viewers never load the editor; it loads when someone presses Edit. Even so, 1.8 MB is too much. Here is where the source bytes go:</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Package</th><th>Source</th><th>Why it's there</th><th>Fix</th></tr></thead>
+    <tbody>
+      <tr><td>highlight.js</td><td class="num">1.5 MB</td><td>every language, for code blocks</td><td>a dozen common languages</td></tr>
+      <tr><td>KaTeX</td><td class="num">594 KB</td><td>maths</td><td>load when a doc has maths</td></tr>
+      <tr><td>xmlbuilder2, parse5, validator, entities</td><td class="num">1.3 MB</td><td>Word export and import</td><td>load on Export</td></tr>
+      <tr><td>acorn</td><td class="num">474 KB</td><td>MDX parsing for Markdown in</td><td>load on paste or import</td></tr>
+      <tr><td>Plate, Slate, React DOM, UI</td><td class="num">~2 MB</td><td>the editor</td><td>stays</td></tr>
+    </tbody>
+  </table></div>
+  <p>With those split out, the editor itself should be around 400 to 500 KB gzipped, loaded on Edit. We'll measure that in the build, not in the spike.</p>
+</section>
+
+<section id="decks"><p class="eyebrow">8 · Decks</p><h2>Markdown decks now, a PowerPoint-style canvas later</h2>
+  <p><b>For now: Markdown decks, in both spikes.</b> A deck is Markdown with a <code>---</code> line between slides, as an agent writes it, edited a slide at a time on a 16:9 stage, with a slide strip (drag to reorder) and full-screen Present. In B (Plate) each slide is a Plate value, so a slide gets everything a doc has: columns, callouts, tables, colours, comments and suggestions. Slides are drawn at 1280×720 and zoomed to fit, so the thumbnail, the stage and Present are the same slide at three sizes. What neither can do is place things freely: content flows down the slide as on a doc page.</p>
+  <div class="callout warn"><b>What the Plate deck took</b><p>Plate's block dragging listens on the window for HTML drag events and swallowed the slide strip's, so the strip reorders by pointer events (and Alt+↑/↓). Serialising to Markdown through a headless editor with the static kit dropped the contents of columns once the editor had added block ids; going through the full kit fixed it. Static thumbnails can't sit inside a <code>&lt;button&gt;</code> because a code block renders its own copy button.</p></div>
+  <p><b>Decided for the first build:</b> no deck export yet. Anyone who can edit can Present, and readers follow the presenter through presence; in manual mode the presenter shows the published deck, so presenter and audience see the same slides.</p>
+  <p><b>What a free canvas would take:</b> we found no open-source React slide editor to adopt.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Option</th><th>Verdict</th></tr></thead>
+    <tbody>
+      <tr><td>tldraw (canvas SDK)</td><td class="lost">Needs a commercial licence key in production (no published price), and agents place shapes by coordinates poorly</td></tr>
+      <tr><td>Excalidraw (MIT)</td><td class="norm">A whiteboard, not slides</td></tr>
+      <tr><td>pptx-react-viewer (Apache-2.0)</td><td class="norm">Edits <code>.pptx</code> in React; maturity unconfirmed; PPTX is hard for agents to write</td></tr>
+      <tr><td>Marp, Slidev, reveal.js, Spectacle</td><td class="norm">Slides as Markdown or code, with no visual editor</td></tr>
+      <tr><td>Our own, on Plate: the PowerPoint model</td><td class="same">Proposed for later</td></tr>
+    </tbody>
+  </table></div>
+  <div class="decision"><p class="eyebrow">Proposed for later</p><h3>Boxes on a slide, with layouts as starting points</h3><p>This is how PowerPoint works. A slide is a list of boxes, each with a position, a size, a kind (text, image or shape) and its content; each text box is a small Plate editor with the same toolbar, comments and suggestions as a doc. A layout (title, two columns, image and text, big number, quote) only places the starting boxes; people can then drag, resize, add and delete freely, with handles, snapping and guides from react-moveable (MIT). Agents keep writing a layout name plus Markdown per box, never coordinates. The slide is drawn on a fixed 1280×720 grid and scaled, so thumbnails, editing and Present match, and a theme comes from the instance's brand.</p></div>
+  <div class="callout ok"><b>Out to Google Slides and PowerPoint</b><p>Because every box has a position and size, pptxgenjs (MIT) can write a <code>.pptx</code> that matches the slide, free-form boxes included. Google Drive converts an uploaded <code>.pptx</code> into Google Slides, so decks get the same "Open in Google" route as docs (section 6).</p></div>
+</section>
+
+<section id="types"><p class="eyebrow">9 · Types and versions</p><h2>Every version says what it is</h2>
+  <p>A version has a type: <code>html</code> (a static site, as today), <code>md</code> (rendered Markdown, read-only), <code>doc</code> or <code>deck</code>. A site server is not a type: it stays an add-on any type can have (<code>_fling/server.mjs</code>), so a deck can keep a small <code>/api</code> beside it.</p>
+  <div class="flow">
+    <div class="step"><b class="n">1</b><div><b>Declared, or inferred</b><small>The deploy request's <code>type</code>, or <code>"type"</code> in the folder's <code>fling.json</code>. Without one: a <code>.fling-doc.json</code> or <code>.fling-deck.json</code> at the top makes <code>doc</code> or <code>deck</code>, Markdown without an <code>index.html</code> makes <code>md</code>, the rest is <code>html</code>. Existing sites need no migration.</small></div></div>
+    <div class="step"><b class="n">2</b><div><b>Checked by Publication, carried by rollback</b><small>A <code>doc</code> version holds exactly one doc, <code>index.fling-doc.json</code>, plus its <code>assets/</code>. A version that doesn't match is refused. The Target shows its live version's type; rolling back brings the old type back with the files.</small></div></div>
+    <div class="step"><b class="n">3</b><div><b>One doc per Target; several docs are several Paths</b><small>A project site can be <code>html</code> at the root, with <code>/spec</code> a <code>doc</code> Path and <code>/pitch</code> a <code>deck</code> Path, each with its own editors and history.</small></div></div>
+    <div class="step"><b class="n">4</b><div><b>Rendered in the core, from one package</b><small><code>packages/doc</code> holds the schema, Markdown+MDX ↔ JSON and the static renderer; <code>apps/web</code>, <code>apps/cli</code> and <code>apps/api</code> (go-live and the MCP tools) all use it, so the editor and the published page can't drift. The core loads it lazily, only for doc and deck versions; highlight.js, KaTeX and the Word libraries stay out of it (code and maths are finished in the reader's browser). A doc that fails to render never fails a publish.</small></div></div>
+    <div class="step"><b class="n">5</b><div><b>Pull gives Markdown, deploy merges</b><small><code>fling pull</code> of a doc writes <code>index.md</code> (<code>--json</code> for the exact tree). Deploying it back is applied as a block diff through the room, so suggestions, comment anchors and colours that Markdown can't hold are kept. Removing a block with open comment threads needs <code>--force</code>.</small></div></div>
+  </div>
+</section>
+
+<section id="store"><p class="eyebrow">10 · Drafts and publishing</p><h2>Two modes, one mechanism: <code>manual</code> and <code>live</code></h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th></th><th><code>"publish": "manual"</code> (default)</th><th><code>"publish": "live"</code></th></tr></thead>
+    <tbody>
+      <tr><td>Readers see</td><td>The published version only</td><td>The doc as it's typed (keystroke-live), up to a reader cap</td></tr>
+      <tr><td>Editors see</td><td>The draft, with each other's changes live, and "3 unpublished changes"</td><td>The same doc readers see</td></tr>
+      <tr><td>A version is made</td><td>When a publisher presses Publish (or Discard drops the draft)</td><td>After 30 s without an edit, marked <code>auto</code>, no notifications, grouped in history; the Tick catches drafts left mid-pause</td></tr>
+      <tr><td>A deploy lands</td><td colspan="2">As an edit in the room (decision 10): the deployed version goes live, and the change from the old base is applied to the draft, credited to the deployer. Where both sides changed a block, the deploy's text arrives as a suggestion.</td></tr>
+    </tbody>
+  </table></div>
+  <p>The mode is set per version in <code>fling.json</code>, like the type. Choosing <code>live</code> is the owner trusting editors to publish as they type.</p>
+  <div class="flow">
+    <div class="step"><b class="n">1</b><div><b>The <code>DocLog</code> port holds drafts</b><small>Append, read, compact. Its one adapter is written once over the <code>Table</code> and used by every platform; a Durable Object or Node process holding the doc in memory is only a cache. Clients send at most 4 updates a second; the room writes one row per doc per second (<code>EDIT#&lt;target&gt;#&lt;seq&gt;</code>); presence is never stored. At ~500 rows, or when the room empties, the log compacts to one snapshot (in Blobs past the Table's item limit). Cloudflare can later get a Durable Object storage adapter if D1's single writer is pressed; the conformance suite holds both to the same behaviour.</small></div></div>
+    <div class="step"><b class="n">2</b><div><b>Uploads go to a draft area in Blobs</b><small>Audio, video, images and files upload straight to Blobs by signed URL, content-addressed (<code>drafts/&lt;target&gt;/&lt;sha256&gt;</code>). Editors (and live-mode readers) fetch them by short-lived signed URL. Publish copies the ones the doc uses into the version's <code>assets/</code>; maintenance deletes unreferenced draft files after 7 days.</small></div></div>
+    <div class="step"><b class="n">3</b><div><b>Comment threads are Fling comments</b><small>Comment marks anchor to Fling's own threads (<code>COMMENT#</code>), so notifications, the review page and the MCP tools see them. Suggestions live in the doc until accepted or rejected; accepting is an ordinary edit.</small></div></div>
+  </div>
+</section>
+
+<section id="roles"><p class="eyebrow">11 · Who can do what</p><h2>A new <code>editor</code> role, and content that can't run code</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th></th><th>read</th><th>comment</th><th>edit the draft</th><th>Publish (manual mode)</th><th>settings, roles</th></tr></thead>
+    <tbody>
+      <tr><td>reader (audience)</td><td class="same">✓</td><td class="same">✓</td><td></td><td></td><td></td></tr>
+      <tr><td><b>editor</b> (new, per Target, people and groups)</td><td class="same">✓</td><td class="same">✓</td><td class="same">✓</td><td></td><td></td></tr>
+      <tr><td>publisher</td><td class="same">✓</td><td class="same">✓</td><td class="same">✓</td><td class="same">✓</td><td></td></tr>
+      <tr><td>owner</td><td class="same">✓</td><td class="same">✓</td><td class="same">✓</td><td class="same">✓</td><td class="same">✓</td></tr>
+    </tbody>
+  </table></div>
+  <div class="callout warn"><b>Editors must not become publishers through the back door</b><p>Whatever an editor types becomes HTML on the site's origin. So the format carries content, never code: <code>packages/doc</code> checks every doc against a zod schema on every write path (room, deploy, MCP) and drops what it doesn't know; links allow only <code>http</code>, <code>https</code>, <code>mailto</code> and site paths; media must come from <code>assets/</code> or the draft area; docs hold no raw HTML, and MDX from agents parses only the known tags. Media embeds become sandboxed iframes only for known providers (YouTube, Vimeo, Loom, Google Drive, Docs, Slides and Maps, Figma, Miro, Spotify), built from each provider's own embed URL pattern; anything else is a link card. Instances can extend the provider list in config.</p></div>
+</section>
+
+<section id="live"><p class="eyebrow">12 · Live rooms</p><h2>One more room kind, with readers in it</h2>
+  <p>Today's rooms carry cursors and the core's pings, and each client message is limited to 4 KB (<code>LIVE_MESSAGE_MAX_BYTES</code>). Yjs needs a room that relays opaque sync and awareness messages.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Need</th><th>How</th></tr></thead>
+    <tbody>
+      <tr><td>A room per Target</td><td><code>doc:&lt;siteId&gt;:&lt;target&gt;</code>. An edit ticket (<code>site.edit</code>) joins as an editor; a read ticket (<code>site.read</code>) joins as a reader, whose document updates the room drops</td></tr>
+      <tr><td>Messages bigger than 4 KB</td><td>Chunking for a long doc's first sync; API Gateway's frame limit is 32 KB</td></tr>
+      <tr><td>Keystroke-live readers, cheaply</td><td>Readers get the static page first, then a read-only viewer (Yjs plus <code>packages/doc</code>'s renderer, well under the editor's weight) joins the room. Updates to readers are merged and sent at most ~4 times a second</td></tr>
+      <tr><td>Many readers</td><td>A live-reader cap per instance (default 20, set in config, with platform defaults: higher on Cloudflare). Readers past it get near-live: the static page republished on a pause, with an update ping. Nobody is turned away</td></tr>
+      <tr><td>Clients that know about it</td><td>A <code>collabEdit</code> capability, only where <code>live</code> exists; without it, one editor at a time</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="agents"><p class="eyebrow">13 · Agents</p><h2>Agents do what people do, as the person they act for</h2>
+  <div class="flow">
+    <div class="step"><b class="n">1</b><div><b>The first deploy makes the doc; every later change goes through the room</b><small><code>fling deploy</code>, <code>fling_publish</code> and <code>fling_doc_edit</code> on an existing doc all join the room as a peer.</small></div></div>
+    <div class="step"><b class="n">2</b><div><b>Shown as the person and the client</b><small>"Ana · via Claude Code": Ana's name and picture, the client's badge, a cursor of its own colour, and history credited to both. It can do only what Ana's role allows.</small></div></div>
+    <div class="step"><b class="n">3</b><div><b>Edit, suggest and comment, block by block</b><small>Each changed block is its own transaction, about 150 ms apart, with the agent's cursor moving to it. No fake character-by-character typing. <code>as: "suggest"</code> files a suggestion; the tool hints at it when others are in the room. An owner can set a Target to "agents suggest only".</small></div></div>
+    <div class="step"><b class="n">4</b><div><b>Quotes, not ids</b><small><code>fling_doc_read</code> returns plain Markdown with MDX tags. <code>fling_doc_edit</code> takes <code>{ old, new }</code> pairs where <code>old</code> matches exactly once (or <code>{ after, new }</code>), like Claude's Edit tool; no match returns the closest, several ask for more context. <code>fling_comment_add</code> takes a <code>quote</code> to anchor a thread. The server maps quotes onto block ids, so edits land precisely even while people type elsewhere.</small></div></div>
+  </div>
+</section>
+
+<section id="decided"><p class="eyebrow">14 · Decided</p><h2>What the review settled</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Question</th><th>Decision</th></tr></thead>
+    <tbody>
+      <tr><td>Editor</td><td>Plate. Only the agreed blocks are copied in (editor UI in <code>apps/web</code> as a lazy chunk, renderers in <code>packages/doc</code>); Plate pinned, upgrades by a PR that diffs the registry; a round-trip test per block (MDX → JSON → MDX, JSON → HTML, JSON → docx) and a browser test per interaction</td></tr>
+      <tr><td>At rest</td><td>Plate JSON, validated by our schema; Markdown with MDX tags in and out for agents</td></tr>
+      <tr><td>Rendering</td><td>In the core at go-live, through <code>packages/doc</code>, so a bare <code>fling_publish</code> of Markdown gives a finished page</td></tr>
+      <tr><td>Types</td><td><code>html</code>, <code>md</code>, <code>doc</code>, <code>deck</code>, per version; a server is an add-on</td></tr>
+      <tr><td>Docs per version</td><td>One; several docs are several Paths</td></tr>
+      <tr><td>Publishing</td><td>Both modes, per version: <code>manual</code> (default) and <code>live</code></td></tr>
+      <tr><td>Live mode for readers</td><td>Keystroke-live, throttled, capped (default 20 per instance, platform defaults), near-live past the cap</td></tr>
+      <tr><td>Who edits</td><td>A new <code>editor</code> role per Target, for people and groups</td></tr>
+      <tr><td>Deploys during a draft</td><td>Merged in as an edit; conflicts become suggestions</td></tr>
+      <tr><td>Agents</td><td>Same abilities as people (edit, suggest, comment), shown as person and client, per block, quote-based</td></tr>
+      <tr><td>Drafts</td><td>The <code>DocLog</code> port, one Table adapter for every platform, batched to one row per doc per second</td></tr>
+      <tr><td>Uploads</td><td>Content-addressed draft area in Blobs, copied to <code>assets/</code> on Publish</td></tr>
+      <tr><td>Security</td><td>Strict schema, safe URLs, embeds from a provider list only</td></tr>
+      <tr><td>Blocks in</td><td>Headings, paragraphs, quotes, rule; bulleted, numbered and checklists; tables; code (~12 languages); images, links; callouts, columns, toggles; maths; dates; audio, video, files and media embeds; bold, italic, underline, strike, code, highlight, font colour, font family, line height, alignment including justify; comments and suggestions</td></tr>
+      <tr><td>Blocks out (for now)</td><td>Excalidraw, font size, mentions, table of contents, the emoji picker, AI</td></tr>
+      <tr><td>Doc export</td><td>Word download everywhere, Open in Google Docs where the instance has a Google client ID</td></tr>
+      <tr><td>Decks</td><td>Markdown decks (slides at <code>---</code>), no export for now; anyone who can edit can Present, and readers follow the presenter through presence (in manual mode the presenter shows the published deck). The box canvas later</td></tr>
+    </tbody>
+  </table></div>
+  <p>The Positions form on the review page asks whether you agree with these, area by area.</p>
+</section>
+
+<section id="delivery"><p class="eyebrow">15 · Delivery</p><h2>Four releases, each useful on its own</h2>
+  <div class="flow">
+    <div class="step"><b class="n">1</b><div><b>Docs as a format</b><small><code>packages/doc</code>, version types, rendering at go-live, pull and deploy as Markdown, <code>fling_doc_read</code>. Agents make and republish docs; readers get the page. No editor yet.</small></div></div>
+    <div class="step"><b class="n">2</b><div><b>Editing, one person at a time</b><small>The <code>editor</code> role, <code>DocLog</code>, drafts with Publish and Discard, draft uploads, the Plate editor, comments on Fling comments, suggestions, Word and Google Docs export. <code>fling_doc_edit</code> and quote comments apply to the draft on the server.</small></div></div>
+    <div class="step"><b class="n">3</b><div><b>Multiplayer and live mode</b><small>The relaying room kind on every hub, chunking, edit and read tickets, <code>collabEdit</code>, the throttle and reader cap, agents as peers, keystroke-live readers, auto versions. The platform risk (AWS fan-out, D1's writer) lands on a stable base.</small></div></div>
+    <div class="step"><b class="n">4</b><div><b>Decks</b><small>The <code>deck</code> type, the slide strip and stage, Present and follow-the-presenter.</small></div></div>
+    <div class="step"><b class="n">5</b><div><b>Later</b><small>The box canvas, deck export (<code>.pptx</code> and Google Slides), and the blocks left out.</small></div></div>
+  </div>
+</section>
+<footer><a href="notes/page.html">Review notes</a> (a second page of this site). Written for the Fling team. Comment on any passage on the review page. The spikes' source is in <code>fling-design/collab-docs/spike/</code> (Tiptap) and <code>spike-plate/</code> (Plate).</footer>
+</main>
+</div>
+<script>
+(function () {
+  var root = document.documentElement, key = 'fling-design-theme', saved = null
+  try { saved = localStorage.getItem(key) } catch (e) {}
+  if (saved) root.setAttribute('data-theme', saved)
+  document.querySelector('.theme').addEventListener('click', function () {
+    var cur = root.getAttribute('data-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+    var next = cur === 'dark' ? 'light' : 'dark'
+    root.setAttribute('data-theme', next)
+    try { localStorage.setItem(key, next) } catch (e) {}
+  })
+  document.getElementById('built-by-script').innerHTML = '<p class="lead">This paragraph is built by the page\'s script, so it isn\'t in the file and can\'t be edited.</p>'
+  var eyebrow = document.querySelector('.hero .eyebrow')
+  eyebrow.textContent = eyebrow.textContent + ' · opened ' + new Date().toLocaleDateString('en-GB')
+})()
+</script>
+</body>
+</html>

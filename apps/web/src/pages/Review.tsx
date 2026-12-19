@@ -59,6 +59,7 @@ import {
   ShellMessageSchema,
   type Suggestion,
   type SuggestionList,
+  targetForFile,
 } from '@fling/shared'
 import {
   ArrowLeftIcon,
@@ -622,34 +623,50 @@ function ReviewSession({
       },
       onError: error => showToast(errorMessage(error), 'error'),
     })
-  const publishAccepted = () => {
-    if (!sugg?.versionId || accepted.length === 0) return
-    sActions.publish.mutate(
-      { ids: accepted, base: sugg.versionId },
-      {
-        onSuccess: result => {
-          const took = `${result.took.length} ${result.took.length === 1 ? 'suggestion' : 'suggestions'}`
-          showToast(
-            result.stale.length
-              ? `Published, taking in ${took}. ${result.stale.length} had changed since and were left out.`
-              : `Published, taking in ${took}.`,
-            'success',
-            6000
-          )
-          setUnticked(new Set())
-          post({ type: 'reload' })
-        },
-        onError: error => {
-          if (error instanceof ApiError && error.code === 'base_changed') {
-            showToast(
-              'Someone published the site since these suggestions were checked. They have been checked again: look them over, then publish.',
-              'warning',
-              10000
-            )
-          } else showToast(errorMessage(error), 'error')
-        },
+  // Publish accepted makes one version per target: the site's for its own pages, a Path's for
+  // its pages, each on the version its suggestions were checked against.
+  const publishAccepted = async () => {
+    if (!sugg || accepted.length === 0) return
+    const chosen = new Set(accepted)
+    const byTarget = new Map<string, { ids: string[]; base: string | null }>()
+    for (const s of sugg.suggestions) {
+      if (!chosen.has(s.id)) continue
+      const folder = s.pathFolder ?? ''
+      const base = sugg.targets.find(t => (t.pathFolder ?? '') === folder)?.versionId ?? null
+      const group = byTarget.get(folder) ?? { ids: [], base }
+      group.ids.push(s.id)
+      byTarget.set(folder, group)
+    }
+    let took = 0
+    let stale = 0
+    try {
+      for (const { ids, base } of byTarget.values()) {
+        if (!base) continue
+        const result = await sActions.publish.mutateAsync({ ids, base })
+        took += result.took.length
+        stale += result.stale.length
       }
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'base_changed') {
+        showToast(
+          'Someone published the site since these suggestions were checked. They have been checked again: look them over, then publish.',
+          'warning',
+          10000
+        )
+      } else showToast(errorMessage(error), 'error')
+      return
+    } finally {
+      if (took > 0) post({ type: 'reload' })
+    }
+    const words = `${took} ${took === 1 ? 'suggestion' : 'suggestions'}`
+    showToast(
+      stale
+        ? `Published, taking in ${words}. ${stale} had changed since and were left out.`
+        : `Published, taking in ${words}.`,
+      'success',
+      6000
     )
+    setUnticked(new Set())
   }
   const copyForAgent = () =>
     copyText(agentInstructions(name, waiting)).then(
@@ -847,7 +864,7 @@ function ReviewSession({
         })
         break
       case 'suggestCommit': {
-        const versionId = sugg?.versionId
+        const versionId = sugg ? targetForFile(sugg, m.file)?.versionId : null
         if (!versionId || !canSuggest) break
         const { fling: _f, type: _t, ...body } = m
         void inOrder(JSON.stringify([m.file, m.chain]), () =>
@@ -939,7 +956,7 @@ function ReviewSession({
   const showing = showSuggestions && seeSuggestions
   const laidRef = useRef(laid)
   laidRef.current = laid
-  const versionId = sugg?.versionId ?? null
+  const versionId = (sugg && file ? targetForFile(sugg, file)?.versionId : null) ?? null
   const suggestKnown = sugg !== null
   useEffect(() => {
     if (!ready || !suggestKnown) return

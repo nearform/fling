@@ -338,6 +338,7 @@ describe('shared MCP handlers', () => {
     const listSuggestions = async () => ({
       site: { name: 's', url: 'https://s.sites.example.test/' },
       versionId: 'v1',
+      targets: [{ versionId: 'v1' }],
       can: { suggest: true, take: true },
       suggestions: [
         { ...suggestion, status: 'open' as const },

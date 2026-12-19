@@ -78,13 +78,25 @@ describe('analyse', () => {
     expect(analyse(f.doc, source).tables.get('table:1')?.spans).toBe(true)
   })
 
-  it('leaves code, media, forms and custom elements alone', async () => {
+  it('leaves code, raw text, media, forms, foreign content and custom elements alone', async () => {
     const source =
-      '<!doctype html><body><pre>code</pre><button>b</button><my-widget><p>inside</p></my-widget><textarea>t</textarea><p>text</p></body>'
+      '<!doctype html><body><pre>code</pre><button>b</button><my-widget><p>inside</p></my-widget><textarea>t</textarea><xmp>x</xmp><noembed>n</noembed><title>t</title><svg><text>s</text></svg><p>text</p></body>'
     const f = await loadFrame(source)
     const a = analyse(f.doc, source)
     expect([...a.editable.keys()]).toEqual(['p:1'])
     expect(a.refused).toEqual([])
+  })
+
+  it('takes only the elements a text block may be, and looks inside the rest', async () => {
+    const source =
+      '<!doctype html><body><form><b>bold</b> <i>it</i></form><dl><dt>term</dt><dd>says</dd></dl></body>'
+    const f = await loadFrame(source)
+    expect([...analyse(f.doc, source).editable.keys()]).toEqual([
+      'form:1>b:1',
+      'form:1>i:1',
+      'dl:1>dt:1',
+      'dl:1>dd:1',
+    ])
   })
 })
 

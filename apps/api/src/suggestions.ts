@@ -28,7 +28,9 @@
  *
  * The log is compacted to the entries the fold still needs (`keepSuggestions`): what is open, the
  * replaced (marked so in its own entry, `replacedBy`) and what was rejected since the last version,
- * so the fold of the compacted log is the fold of the whole one.
+ * so the fold of the compacted log is the fold of the whole one. That happens when a version takes
+ * suggestions in, and when a new suggestion finds the log holding much more than its fold needs
+ * (suggestion-service.ts), so suggesting the same block again and again doesn't grow it.
  *
  * A block is named as @fling/doc names it (`Chain`: `[tag, n]` at each level from `<body>`, n
  * counting same-tag siblings from 1), and checked against a file with its `isStale`.
@@ -47,7 +49,7 @@ import { z } from 'zod'
 import type { Blobs } from './blobs/types.ts'
 import { suggestionsCreditKey } from './blobs/types.ts'
 import type { Config } from './config.ts'
-import type { DocLog, DocLogEntry } from './doc-log/types.ts'
+import type { DocLog, DocLogEntry, DocLogRead } from './doc-log/types.ts'
 import { publishQuietly } from './live.ts'
 import type { Deps } from './types.ts'
 
@@ -243,23 +245,70 @@ export function keepSuggestions(entries: readonly DocLogEntry[]): DocLogEntry[] 
   return kept
 }
 
-/** Append entries to a target's suggestions, as `who` at `at`; returns them as logged. */
+/**
+ * Append entries to a target's suggestions, as `who` at `at`; returns them as logged. With
+ * `ifLast`, only if nothing was appended since the read that gave it (`DocLog.append`).
+ */
 export function appendSuggestions(
   docLog: DocLog,
   doc: string,
   who: string,
   at: string,
-  entries: readonly SuggestionEntry[]
+  entries: readonly SuggestionEntry[],
+  opts: { ifLast?: number } = {}
 ) {
   return docLog.append(
     doc,
-    entries.map(e => ({ at, who, kind: e.kind, body: e.body }))
+    entries.map(e => ({ at, who, kind: e.kind, body: e.body })),
+    opts
   )
 }
 
 /** A target's suggestions now: its whole log, folded. */
 export async function readSuggestions(docLog: DocLog, doc: string): Promise<SuggestionsFold> {
   return foldSuggestions((await docLog.read(doc)).entries)
+}
+
+const utf8 = new TextEncoder()
+
+/** What an entry's body weighs in the log, in bytes of UTF-8 of its JSON. */
+export const entryBytes = (body: unknown) => utf8.encode(JSON.stringify(body ?? null)).length
+
+/** A target's suggestions log as read, for a change that first checks what it holds. */
+export interface SuggestionsLog {
+  fold: SuggestionsFold
+  /** the read's `last`: what an append `ifLast` that relies on this read passes */
+  last: number
+  /** what the entries the fold needs weigh (`keepSuggestions`), in bytes */
+  bytes: number
+  /** what the log holds beyond those: entries, and their bytes. Compaction drops it */
+  waste: { entries: number; bytes: number }
+}
+
+/** A target's suggestions now, with what its log holds (`SuggestionsLog`). */
+export async function readSuggestionsLog(docLog: DocLog, doc: string): Promise<SuggestionsLog> {
+  const read: DocLogRead = await docLog.read(doc)
+  const kept = keepSuggestions(read.entries)
+  const total = read.entries.reduce((n, e) => n + entryBytes(e.body), 0)
+  const bytes = kept.reduce((n, e) => n + entryBytes(e.body), 0)
+  return {
+    fold: foldSuggestions(read.entries),
+    last: read.last,
+    bytes,
+    waste: { entries: read.entries.length - kept.length, bytes: Math.max(0, total - bytes) },
+  }
+}
+
+/**
+ * The open suggestions of `by`'s that a new one of theirs to `s`'s unit replaces quietly (the
+ * fold's rule: one's own earlier suggestion to the same block, or to a table and its cells).
+ */
+export function ownReplaced(
+  fold: SuggestionsFold,
+  s: Pick<Suggestion, 'file' | 'blockKey' | 'table'>,
+  by: string
+): Suggestion[] {
+  return fold.open.filter(o => o.by === by && o.file === s.file && sameUnit(o, s))
 }
 
 /** Compact a target's suggestions to what their fold still needs. */

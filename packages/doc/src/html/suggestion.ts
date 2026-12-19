@@ -8,6 +8,7 @@
  */
 import { type DefaultTreeAdapterTypes, parseFragment } from 'parse5'
 import { z } from 'zod'
+import { takesSuggestion } from './clean-rules.ts'
 
 /** The most a suggestion's new contents may weigh, in UTF-8 bytes. */
 export const MAX_AFTER_BYTES = 64 * 1024
@@ -50,6 +51,10 @@ export const SuggestionInputSchema = z
   .refine(s => !(s.table && s.kind === 'outer'), {
     message: 'a table suggestion replaces the table’s contents, not the table',
     path: ['kind'],
+  })
+  .refine(takesSuggestion, {
+    message: 'names no block that takes suggestions in that shape',
+    path: ['chain'],
   })
 
 export type SuggestionInput = z.infer<typeof SuggestionInputSchema>

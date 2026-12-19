@@ -1,6 +1,6 @@
 /**
- * The rules for what a suggestion may hold, as data: the elements, attributes and URLs allowed, and
- * the shape each kind of suggestion has. Shared by the core's cleaner (clean.ts, sanitize-html) and
+ * The rules for what a suggestion may hold, as data: the elements, attributes and URLs allowed, the
+ * blocks a suggestion may land on, and the shape each kind of suggestion has. Shared by the core's cleaner (clean.ts, sanitize-html) and
  * the browser's (editor/clean-browser.ts, DOMPurify), and free of both, so the editor's bundle
  * carries neither the core's cleaner nor its dependencies.
  */
@@ -113,6 +113,117 @@ export const DROP_WITH_CONTENTS: ReadonlySet<string> = new Set([
   'video',
   'xmp',
 ])
+
+/**
+ * Elements that are never a block nor hold one: code, raw text, media, form controls, embedded
+ * documents and foreign content (SVG, MathML). Text in most of these is code or is never parsed as
+ * HTML, so a suggestion's plain text there would be something other than text.
+ */
+export const NOT_BLOCKS: ReadonlySet<string> = new Set([
+  'audio',
+  'button',
+  'canvas',
+  'datalist',
+  'embed',
+  'frame',
+  'frameset',
+  'head',
+  'iframe',
+  'img',
+  'input',
+  'listing',
+  'math',
+  'noembed',
+  'noframes',
+  'noscript',
+  'object',
+  'optgroup',
+  'option',
+  'picture',
+  'plaintext',
+  'pre',
+  'script',
+  'select',
+  'style',
+  'svg',
+  'template',
+  'textarea',
+  'title',
+  'video',
+  'xmp',
+])
+
+/** Whether an element may lie on a block's chain: not in NOT_BLOCKS, and not a custom element. */
+export const mayHoldBlocks = (tag: string) => !NOT_BLOCKS.has(tag) && !tag.includes('-')
+
+/**
+ * The elements a text block may be: those that hold a paragraph's worth of text and inline
+ * formatting, as pages use them. Anything else holding only text is looked inside, never taken.
+ */
+export const TEXT_BLOCKS: ReadonlySet<string> = new Set([
+  ...[...INLINE].filter(t => t !== 'br' && t !== 'wbr'),
+  'address',
+  'article',
+  'aside',
+  'big',
+  'blockquote',
+  'caption',
+  'center',
+  'dd',
+  'del',
+  'details',
+  'div',
+  'dt',
+  'fieldset',
+  'figcaption',
+  'figure',
+  'font',
+  'footer',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'header',
+  'hgroup',
+  'ins',
+  'label',
+  'legend',
+  'li',
+  'main',
+  'nav',
+  'p',
+  'search',
+  'section',
+  'strike',
+  'summary',
+  'td',
+  'th',
+  'tt',
+])
+
+/** The blocks that may become a list (a suggestion that replaces the whole element). */
+export const LIST_FROM: ReadonlySet<string> = new Set(['p', 'div'])
+
+/**
+ * Whether a suggestion lands on a block the editor offers, in a shape that block takes: every
+ * element on its chain may hold blocks; a table's suggestion is to a table's contents; one that
+ * replaces the whole element is to a list, or to a paragraph or div outside a cell; and contents
+ * are a list's or a text block's. Checked wherever a suggestion is accepted, cleaned or taken in,
+ * so nothing reaches an element whose text is not text (a <script>, a <style>, an <svg>'s parts).
+ */
+export function takesSuggestion(s: { chain: Chain; kind: Kind; table: boolean }): boolean {
+  const tags = s.chain.map(([tag]) => tag)
+  const last = tags.at(-1)
+  if (last === undefined || !tags.every(mayHoldBlocks)) return false
+  const list = last === 'ul' || last === 'ol'
+  if (s.table) return last === 'table' && s.kind === 'inner'
+  if (s.kind === 'outer') {
+    return list || (LIST_FROM.has(last) && !tags.some(t => t === 'td' || t === 'th'))
+  }
+  return list || TEXT_BLOCKS.has(last)
+}
 
 export const isSafeUrl = (url: string) => SAFE_URL.test(url.replace(URL_WHITESPACE, ''))
 

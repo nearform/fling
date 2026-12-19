@@ -5,14 +5,12 @@
  *
  * The page is another realm, so nothing here uses instanceof on its nodes.
  */
+import { LIST_FROM } from '../clean-rules.ts'
 import { CELLS } from './analyse.ts'
 
 export type ListTag = 'ul' | 'ol'
 
 export const isList = (el: Element) => el.localName === 'ul' || el.localName === 'ol'
-
-/** The blocks that may become a list. */
-const LIST_FROM = new Set(['p', 'div'])
 
 /** Whether bullets and numbers apply to the block: a list, or a paragraph outside a table. */
 export const takesLists = (el: Element) =>

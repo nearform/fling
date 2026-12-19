@@ -14,6 +14,12 @@ import {
   type VersionSuggestionCounts,
   VersionSuggestionCountsSchema,
 } from '@fling/shared'
+import {
+  parseTableSummary,
+  type TableChangeLine,
+  tableChangeLines,
+  tableChanges,
+} from './table-diff'
 import { compactDiff, type DiffPart, wordDiff } from './word-diff'
 
 /** The localStorage key of Show suggestions: one setting for both modes, on by default. */
@@ -94,9 +100,6 @@ export function laidFor(list: readonly Suggestion[], file: string | null): Bridg
     }))
 }
 
-/** A table's shape and text, as `tableSummary` (@fling/doc) writes a table suggestion's summary. */
-const TABLE = /^Table: (\d+) rows? × (\d+) columns? · ?([\s\S]*)$/
-
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`
 
 function shapeChange(before: [number, number], after: [number, number]): string[] {
@@ -114,6 +117,11 @@ export interface SuggestionCard {
   shape: string[]
   /** "3 rows × 3 columns → 4 rows × 3 columns" for a table, "List" for a list */
   kindLine: string | null
+  /**
+   * a table's changes row by row ("1 row added: …", "February → March"), when its summaries
+   * read back as rows and cells (lib/table-diff.ts); else null and `diff` says it
+   */
+  table: { lines: TableChangeLine[]; more: number } | null
   diff: DiffPart[]
 }
 
@@ -124,18 +132,21 @@ const isList = (s: Pick<Suggestion, 'kind' | 'after'>) =>
 export function suggestionCard(
   s: Pick<Suggestion, 'kind' | 'table' | 'after' | 'beforeText' | 'afterText'>
 ): SuggestionCard {
-  const before = s.table ? TABLE.exec(s.beforeText) : null
-  const after = s.table ? TABLE.exec(s.afterText) : null
+  const before = s.table ? parseTableSummary(s.beforeText) : null
+  const after = s.table ? parseTableSummary(s.afterText) : null
   if (before && after) {
-    const from: [number, number] = [Number(before[1]), Number(before[2])]
-    const to: [number, number] = [Number(after[1]), Number(after[2])]
+    const from: [number, number] = [before.rows, before.columns]
+    const to: [number, number] = [after.rows, after.columns]
     const shape = shapeChange(from, to)
     const sized = (n: [number, number]) => `${plural(n[0], 'row')} × ${plural(n[1], 'column')}`
+    const rows =
+      before.cells && after.cells ? tableChangeLines(tableChanges(before.cells, after.cells)) : null
     return {
       kind: 'table',
       shape,
       kindLine: shape.length ? `${sized(from)} → ${sized(to)}` : sized(to),
-      diff: compactDiff(wordDiff(before[3] ?? '', after[3] ?? '')),
+      table: rows && rows.lines.length > 0 ? rows : null,
+      diff: compactDiff(wordDiff(before.text, after.text)),
     }
   }
   const list = isList(s)
@@ -143,6 +154,7 @@ export function suggestionCard(
     kind: list ? 'list' : 'text',
     shape: [],
     kindLine: list ? 'List' : null,
+    table: null,
     diff: compactDiff(wordDiff(s.beforeText, s.afterText)),
   }
 }

@@ -104,17 +104,32 @@ function rowsOf(parent: ParentNode, rows: Element[] = []): Element[] {
   return rows
 }
 
-/** A table's contents in a line: "Table: 3 rows × 2 columns · its text". */
+/** Between a table's cells, and between its rows, in its summary. */
+export const TABLE_CELL_SEP = ' · '
+export const TABLE_ROW_SEP = ' / '
+
+const cellsOf = (row: Element) =>
+  row.childNodes.filter((c): c is Element => isElement(c) && /^t[dh]$/.test(c.tagName))
+
+/**
+ * A table's contents in a line, row by row: "Table: 2 rows × 2 columns · Q · Owner / Who? ·
+ * Design" (cells joined by TABLE_CELL_SEP, rows by TABLE_ROW_SEP), so the panel can say which rows
+ * and cells a suggestion changed.
+ */
 export function tableSummary(html: string, label = 'Table'): string {
   const table = parseFragment(`<table>${html}</table>`).childNodes.find(
     (n): n is Element => isElement(n) && n.tagName === 'table'
   )
   const rows = table ? rowsOf(table) : []
-  const columns = Math.max(
-    0,
-    ...rows.map(r => r.childNodes.filter(c => isElement(c) && /^t[dh]$/.test(c.tagName)).length)
-  )
-  return `${label}: ${plural(rows.length, 'row')} × ${plural(columns, 'column')} · ${textOf(html)}`
+  const columns = Math.max(0, ...rows.map(r => cellsOf(r).length))
+  const text = rows
+    .map(r =>
+      cellsOf(r)
+        .map(c => textIn(c).replace(/\s+/g, ' ').trim())
+        .join(TABLE_CELL_SEP)
+    )
+    .join(TABLE_ROW_SEP)
+  return `${label}: ${plural(rows.length, 'row')} × ${plural(columns, 'column')} · ${text}`
 }
 
 /** How a block's markup reads in the list of suggestions: a table's shape and text, else its text. */

@@ -1,10 +1,10 @@
 // The live room: one per site, where everyone with the site's review page open sees each other's
-// pointers and hears that comments changed. The protocol is plain JSON over one WebSocket, the
+// pointers and hears that comments or suggested edits changed. The protocol is plain JSON over one WebSocket, the
 // same on every platform (a Durable Object on Cloudflare, API Gateway WebSockets on AWS, an
 // in-process hub locally); clients learn the socket URL from `POST /api/sites/:name/live`, never
 // from which cloud they are on. Browser-safe (zod only).
 //
-// A comment change carries no comment: clients refetch the list, which applies policy.
+// A comment or suggestion change carries neither: clients refetch the list, which applies policy.
 
 import { z } from 'zod'
 import { COMMENT_PATH_MAX, CommentAnchorSchema } from './comments.ts'
@@ -72,6 +72,8 @@ export const LiveServerMessageSchema = z.discriminatedUnion('type', [
   }),
   /** the site's comments changed: refetch them */
   z.object({ type: z.literal('comments') }),
+  /** the site's suggested edits changed (suggestions.ts): refetch them */
+  z.object({ type: z.literal('suggestions') }),
   z.object({ type: z.literal('pong') }),
 ])
 export type LiveServerMessage = z.infer<typeof LiveServerMessageSchema>

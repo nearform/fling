@@ -108,6 +108,14 @@
  * version is named by its files, so an `unchanged` or `repointed` deploy that sends `forms` (or is
  * on a base) sets that version's config. A Path's version keeps its own, beside its manifest. The
  * config is scanned for secrets like a file sent.
+ *
+ * Suggested edits (suggestions.ts): a deploy's `suggestions` are the ids its files took in (a pull
+ * spliced them, or Publish accepted did, suggestion-service.ts). As a new version goes live as a
+ * publish, those still open whose block is as it was in the version it replaces are taken in
+ * (`planTakeIn`): the version records their counts (`VersionRecord.suggestions`) and, once it is
+ * live, its credit is kept beside it with what was rejected since (`recordTakeIn`). The rest are
+ * reported back as skipped. A publish of html where nobody can suggest edits tells whoever could
+ * change that (`suggestions_off`, `suggestionsHint`).
  */
 import { createHash, randomUUID } from 'node:crypto'
 import {
@@ -220,6 +228,13 @@ import {
   writeSite,
 } from './sites.ts'
 import type { PathRecord, ServerMark, SiteRecord, User, VersionRecord } from './store/types.ts'
+import {
+  planTakeIn,
+  recordTakeIn,
+  suggestEditsOn,
+  type TakeIn,
+  takeInCounts,
+} from './suggestions.ts'
 import { ConditionFailed } from './table/types.ts'
 import { type Target, targetOf } from './target.ts'
 import type { Deps } from './types.ts'
@@ -248,6 +263,8 @@ export type Published = {
   hints?: PublishHint[]
   /** how the site's indexes changed to the version's (SiteDataIndexChangesSchema) */
   indexes?: SiteDataIndexChanges
+  /** the publish's suggested edits: taken in, and skipped (DeployRequest.suggestions) */
+  suggestions?: { took: string[]; skipped: string[] }
 }
 
 // --- admission ----------------------------------------------------------------------------------
@@ -744,6 +761,7 @@ async function prepare(
     files,
     layer,
     held,
+    suggestions: req.suggestions,
     made: !existing,
     pending: { spa: req.spa, visibility: req.visibility, ...(mark ? { server: mark } : {}) },
     live: {
@@ -835,6 +853,8 @@ async function prepareTarget(
     repoint?: (version: VersionRecord) => Promise<VersionRecord>
     stored?: (version: VersionRecord) => Promise<void>
     recorded?: (version: VersionRecord) => Promise<void>
+    /** the suggested edits a pull spliced in (DeployRequest.suggestions), kept for going live */
+    suggestions?: readonly string[] | undefined
   }
 ): Promise<Prepared> {
   const { store, blobs, clock } = deps
@@ -885,6 +905,7 @@ async function prepareTarget(
     files,
     ...(generatedIndex === undefined ? {} : { generatedIndex }),
     ...(layer ? { layer } : {}),
+    ...(opts.suggestions?.length ? { suggestions: [...opts.suggestions] } : {}),
   } satisfies StoredManifest)
   await opts.stored?.(version)
   await store.putVersion(target.ref, version)
@@ -1091,6 +1112,7 @@ async function preparePath(
     files,
     layer,
     held,
+    suggestions: req.suggestions,
     made,
     ...(paths ? { paths } : {}),
     pending: { path: folder },
@@ -1269,6 +1291,8 @@ export interface GoLive {
   generatedIndex?: boolean
   /** the site's Paths, when the caller read them before (for the room check) */
   paths?: readonly PathRecord[]
+  /** a publish's suggested edits, spliced into its files (DeployRequest.suggestions) */
+  suggestions?: readonly string[]
 }
 
 /**
@@ -1298,6 +1322,8 @@ export async function goLive(deps: Deps, target: Target, opts: GoLive): Promise<
   // Only a publish restores: a rollback (`site.rollback`, publishers too) leaves an archived
   // target archived, since taking it out of the archive is its owners' (`site.archive`).
   const restores = as === 'publish'
+  // What a new version takes in is checked against the version it replaces.
+  const replaces = target.current
   if (layer && target.current !== layer.base) throw baseChanged(target.what, layer.base)
   if (path && (restores || !path.archived) && !isLivePath(path)) {
     await ensureRoomForLivePath(deps, site, path, opts.paths)
@@ -1328,6 +1354,8 @@ export async function goLive(deps: Deps, target: Target, opts: GoLive): Promise<
     }
   }
   const counting = await viewCountingOn(deps)
+  const takeIn =
+    pending && as === 'publish' ? await takeInFor(deps, target, replaces, opts.suggestions) : null
   let live = version
   if (pending) {
     const files = opts.files ?? []
@@ -1349,7 +1377,14 @@ export async function goLive(deps: Deps, target: Target, opts: GoLive): Promise<
       counting,
       read,
     })
-    live = { ...version, ...rendered, status: 'complete', publishedBy: user.email }
+    const counts = takeIn ? takeInCounts(takeIn) : undefined
+    live = {
+      ...version,
+      ...rendered,
+      status: 'complete',
+      publishedBy: user.email,
+      ...(counts ? { suggestions: counts } : {}),
+    }
     await deps.store.putVersion(target.ref, live)
   }
   // A site with Paths has its routes written once, after its home page follows (`refreshHome`).
@@ -1373,6 +1408,7 @@ export async function goLive(deps: Deps, target: Target, opts: GoLive): Promise<
     throw err
   }
   if (!path) await noteLive(deps, user.email, site, live)
+  if (takeIn) await recordTakeIn(deps, site, target.storage, live.id, takeIn, user.email)
   // Started on an archived site, or one an admin stopped: it stays dark with it.
   if (starts && as === 'start' && deps.servers && (site.archived || site.server?.stopped)) {
     await deps.servers.setEnabled(serverSite(site), false)
@@ -1412,6 +1448,10 @@ export async function goLive(deps: Deps, target: Target, opts: GoLive): Promise<
       hints = await pathHints(deps, site, path ? [] : (opts.files ?? []), paths, home)
     }
   }
+  if (as === 'publish') {
+    const hint = suggestionsHint(deps, actor, target, opts.files)
+    if (hint) hints.push(hint)
+  }
   return {
     status: opts.status ?? 'live',
     versionId: version.id,
@@ -1419,6 +1459,54 @@ export async function goLive(deps: Deps, target: Target, opts: GoLive): Promise<
     ...(first && as === 'publish' ? { first } : {}),
     ...(hints.length ? { hints } : {}),
     ...(indexes ? { indexes } : {}),
+    ...(opts.suggestions?.length
+      ? {
+          suggestions: {
+            took: takeIn?.took.map(s => s.id) ?? [],
+            skipped: takeIn?.skipped ?? [...new Set(opts.suggestions)],
+          },
+        }
+      : {}),
+  }
+}
+
+/**
+ * What a new version of `target` takes in (suggestions.ts `planTakeIn`): the deploy's suggested
+ * edits that still fit the version it replaces, and what was rejected since. Read only while
+ * suggested edits are on, and only for a deploy that carries some or a site that takes them.
+ */
+async function takeInFor(
+  deps: Deps,
+  target: Target,
+  replaces: string | null,
+  ids: readonly string[] = []
+): Promise<TakeIn | null> {
+  if (!suggestEditsOn(deps.config)) return null
+  if (ids.length === 0 && (target.site.suggest?.level ?? 'off') === 'off') return null
+  const prefix = target.path ? `${target.path.folder}/` : ''
+  return planTakeIn(deps, target.storage, prefix, replaces, ids)
+}
+
+/**
+ * The `suggestions_off` hint: an html version published where nobody can suggest edits, to
+ * someone who could let them (`site.suggestions`). A Path follows its site's setting.
+ */
+function suggestionsHint(
+  deps: Deps,
+  actor: Actor,
+  target: Target,
+  files: readonly ManifestFile[] = []
+): PublishHint | null {
+  const { site, path } = target
+  if (!suggestEditsOn(deps.config) || (site.suggest?.level ?? 'off') !== 'off') return null
+  if (!files.some(f => /\.html?$/i.test(f.path))) return null
+  if (!can(actor, 'site.suggestions', site)) return null
+  const root = toSite(deps, actor, site).url
+  const url = path ? `${root}${encodeURIComponent(path.folder)}/` : root
+  return {
+    code: 'suggestions_off',
+    message: `If you want people to suggest edits to this page in the browser, tell me who: specific people or teams, or everyone who can open it. ${url}`,
+    url,
   }
 }
 
@@ -1682,7 +1770,13 @@ export async function publish(
       manifest.files.filter(f => !kept.has(f.path)),
       async () => (await deps.store.getVersion(target.ref, versionId))?.status === 'pending'
     )
-    return goLive(deps, target, { ...live(pending), files: manifest.files, layer, bytes: held })
+    return goLive(deps, target, {
+      ...live(pending),
+      files: manifest.files,
+      layer,
+      bytes: held,
+      ...(manifest.suggestions ? { suggestions: manifest.suggestions } : {}),
+    })
   })
   // Made live (or deleted) by the finalize before: answered as a finalize of what it is now.
   return claimed ?? publish(deps, user, name, versionId, acting)
@@ -1785,6 +1879,8 @@ export async function publishBytes(
     server?: ServerConfig
     /** a server on a public site (DeployRequest.confirmPublicServer) */
     confirmPublicServer?: boolean
+    /** the suggested edits these bytes take in (DeployRequest.suggestions) */
+    suggestions?: readonly string[]
   }
 ): Promise<Published> {
   const bytesByPath = new Map(input.map(f => [f.path, f.bytes]))
@@ -1811,6 +1907,7 @@ export async function publishBytes(
     ...(opts.forms === undefined ? {} : { forms: opts.forms }),
     ...(opts.server ? { server: opts.server } : {}),
     ...(opts.confirmPublicServer ? { confirmPublicServer: true } : {}),
+    ...(opts.suggestions?.length ? { suggestions: opts.suggestions } : {}),
   })
   const bundle = bytesByPath.get(SERVER_BUNDLE)
   if (bundle && opts.path === undefined) checkBundle(bundle)
@@ -1847,5 +1944,6 @@ export async function publishBytes(
     ...(prepared.generatedIndex === undefined ? {} : { generatedIndex: prepared.generatedIndex }),
     ...(prepared.paths ? { paths: prepared.paths } : {}),
     ...(path ? {} : { settings: (s, a) => settingsFor(a, s, version) }),
+    ...(req.suggestions ? { suggestions: req.suggestions } : {}),
   })
 }

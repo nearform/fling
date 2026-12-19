@@ -12,6 +12,7 @@ import type {
   NotificationPreferences,
   RouteFormat,
   SuggestLevel,
+  VersionSuggestionCounts,
   Visibility,
 } from '@fling/shared'
 import { accessLevelOf } from '@fling/shared'
@@ -626,6 +627,12 @@ export interface VersionRecord {
    * data's indexes.
    */
   server?: ServerMark
+  /**
+   * The suggested edits it took in and those rejected since the version before it, counted, with
+   * who made those it took (suggestions.ts): its credit is the blob beside its manifest. Absent:
+   * none of either.
+   */
+  suggestions?: VersionSuggestionCounts
   createdAt: string
 }
 

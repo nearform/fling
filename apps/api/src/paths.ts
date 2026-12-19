@@ -334,6 +334,7 @@ export async function pathDetail(
         ...(v.publishedBy ? { publishedBy: v.publishedBy } : {}),
         path: path.folder,
         ...(v.base ? { base: v.base } : {}),
+        ...(v.suggestions ? { suggestions: v.suggestions } : {}),
         createdAt: v.createdAt,
       })),
   }

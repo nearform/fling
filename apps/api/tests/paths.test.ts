@@ -198,7 +198,8 @@ describe('Paths', () => {
 
 describe('publish hints', () => {
   it('paths_index_missing from the second Path on a home page without a block; paths_block_hidden', async () => {
-    const env = setup()
+    // Without suggested edits, whose hint (suggestions.test.ts) every html publish would get.
+    const env = setup({ suggestions: false })
     const alice = await createUser(env, ALICE)
     await deploy(env, alice.key, 'plain', [file('index.html', '<h1>plain</h1>')])
     const first = await deploy(env, alice.key, 'plain', plan('PAY-1'), { path: 'PAY-1' })

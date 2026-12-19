@@ -160,6 +160,8 @@ const MAX_LISTING_BYTES = 1024 * 1024
 export type StoredManifest = Manifest & {
   generatedIndex?: boolean
   layer?: { base: string; kept: string[] }
+  /** the suggested edits a pull spliced in, taken in as it goes live (publication.ts) */
+  suggestions?: string[]
 }
 
 /**
@@ -1069,6 +1071,7 @@ export async function siteDetail(deps: Deps, user: User, name: string): Promise<
         ...(v.path ? { path: v.path } : {}),
         ...(v.base ? { base: v.base } : {}),
         ...(v.server ? { server: true } : {}),
+        ...(v.suggestions ? { suggestions: v.suggestions } : {}),
         createdAt: v.createdAt,
       })),
     ...(serversOn(deps) && site.server?.live

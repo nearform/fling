@@ -61,10 +61,9 @@ describe('parseCallback', () => {
   const u = (q: string) => new URL(`http://127.0.0.1:8765/callback?${q}`)
   it('extracts the key', () => {
     expect(parseCallback(u('key=k1&state=s'), 's')).toEqual({ ok: true, key: 'k1' })
-    expect(parseCallback(u('key=k1'), 's')).toEqual({ ok: true, key: 'k1' })
   })
   it('rejects error, mismatched state and missing key', () => {
-    expect(parseCallback(u('error=access_denied'), 's')).toMatchObject({
+    expect(parseCallback(u('error=access_denied&state=s'), 's')).toMatchObject({
       ok: false,
       message: /access_denied/,
     })
@@ -73,6 +72,11 @@ describe('parseCallback', () => {
       message: /state mismatch/,
     })
     expect(parseCallback(u('state=s'), 's')).toMatchObject({ ok: false, message: /missing.*key/ })
+  })
+  it("rejects a key or an error that comes without this login's state", () => {
+    expect(parseCallback(u('key=k1'), 's')).toMatchObject({ ok: false, forged: true })
+    expect(parseCallback(u('error=access_denied'), 's')).toMatchObject({ ok: false, forged: true })
+    expect(parseCallback(u('key=k1&state='), 's')).toMatchObject({ ok: false, forged: true })
   })
 })
 
@@ -94,13 +98,13 @@ describe('callback server', () => {
   })
 
   it('moves to the next port when one is taken; 404s other paths; rejects ?error=', async () => {
-    const a = await startCallbackServer({ timeoutMs: 5_000 })
-    const b = await startCallbackServer({ timeoutMs: 5_000 })
+    const a = await startCallbackServer({ state: 's', timeoutMs: 5_000 })
+    const b = await startCallbackServer({ state: 's', timeoutMs: 5_000 })
     try {
       // Another test file may hold the port right after `a`: `b` takes the next free one.
       expect(b.port).toBeGreaterThan(a.port)
       expect((await fetch(`http://127.0.0.1:${a.port}/other`)).status).toBe(404)
-      const res = await fetch(`${a.url}?error=domain_not_allowed`)
+      const res = await fetch(`${a.url}?error=domain_not_allowed&state=s`)
       expect(res.status).toBe(400)
       expect((await captureError(a.result)).message).toMatch(/domain_not_allowed/)
     } finally {
@@ -109,8 +113,21 @@ describe('callback server', () => {
     }
   })
 
+  it('answers 400 to a callback without its state and keeps waiting for the real one', async () => {
+    const cb = await startCallbackServer({ state: 's', timeoutMs: 5_000 })
+    try {
+      expect((await fetch(`${cb.url}?key=attacker`)).status).toBe(400)
+      expect((await fetch(`${cb.url}?error=access_denied`)).status).toBe(400)
+      expect((await fetch(`${cb.url}?key=attacker&state=other`)).status).toBe(400)
+      expect((await fetch(`${cb.url}?key=${TEST_KEY}&state=s`)).status).toBe(200)
+      await expect(cb.result).resolves.toEqual({ key: TEST_KEY })
+    } finally {
+      cb.close()
+    }
+  })
+
   it('times out', async () => {
-    const cb = await startCallbackServer({ timeoutMs: 20 })
+    const cb = await startCallbackServer({ state: 's', timeoutMs: 20 })
     try {
       expect((await captureError(cb.result)).message).toMatch(/Timed out/)
     } finally {
@@ -154,7 +171,7 @@ describe('loginFlow', () => {
     expect(log.lines.join('\n')).not.toContain(TEST_KEY)
   })
 
-  it('fails (and stores nothing) when the key is rejected or the state does not match', async () => {
+  it('fails (and stores nothing) when the key is rejected or only forged callbacks arrive', async () => {
     const { store } = await tempStore()
     const m = mockFetch({
       ...instanceRoute,
@@ -179,9 +196,11 @@ describe('loginFlow', () => {
         log: createMemoryLogger(),
         open: bad.open,
         fetch: m.fetch,
+        timeoutMs: 300,
       })
     )
-    expect(e2.message).toMatch(/state mismatch/)
+    expect(e2.message).toMatch(/Timed out/)
+    expect(m.calls.filter(c => c.url.pathname === '/api/me')).toHaveLength(1)
     expect(await store.load()).toEqual({ servers: {} })
   })
 

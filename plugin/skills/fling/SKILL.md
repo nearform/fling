@@ -98,7 +98,8 @@ Notes:
   files that contain secrets; it stops and tells you which file and line.** There is no override:
   never rename, re-encode or split a file to get past it. Tell the user which file and line, and
   suggest removing the secret (and rotating it if it was shared) or leaving the file out. Skipped
-  dotfiles and gitignored files are listed in the result (`skipped`).
+  dotfiles and gitignored files are listed in the result (`skipped`). A path through a dot-folder
+  (`~/.ssh/…`) or into `~/.fling` (the user's API keys) is refused outright.
 - `node_modules` and anything in a `.flingignore` (gitignore syntax) are skipped too. Limits:
   25 MB per file, 100 MB per deploy.
 - **No home page at the root, but HTML pages.** No `index.html`, and no Markdown standing in for
@@ -514,7 +515,9 @@ The full guide is `docs/site-servers.md` in the Fling repository, linked from th
   `default { fetch(request) }` (or a Node `createServer` that listens). `fling_deploy` bundles it
   with its npm dependencies; run `npm install` first. A `fling.json` declares the `secrets` it
   needs and a `health` path the start probe calls. Run it first with `fling_dev { path, as? }`,
-  try the routes with curl, call `fling_dev` again to read its log, then deploy.
+  try the routes with curl, call `fling_dev` again to read its log, then deploy. Locally the
+  server runs under Node's permission model: it reads only its folder, and can't write files or
+  start processes.
 - **Remote (fling_publish):** there is no bundler, so start from `fling_server_template` and send a
   dependency-free `_fling/server.mjs` (importing only `node:*` and `@nearform/fling/server`), with
   `fling.json` among the files or as `siteServer`.

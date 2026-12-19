@@ -52,6 +52,7 @@ const FAKE = {
   sendgrid: j('SG', '.', alnum(22), '.', alnum(43)),
   azure: j('DefaultEndpointsProtocol=https;AccountName=x;Account', 'Key=', alnum(86), '=='),
   databaseUrl: j('postgres://app:', 'Hunter2', 'Zz9@db.prod.internal:5432/app'),
+  fling: j('fling', '_', alnum(43, 'aB3x-K9_mQ2pL7')),
 }
 
 describe('isValidSitePath', () => {
@@ -155,6 +156,8 @@ describe('scanForSecrets', () => {
     expect(rules(FAKE.github)).toEqual(['github-token'])
     expect(rules(FAKE.anthropic)).toEqual(['anthropic-api-key'])
     expect(rules(FAKE.databaseUrl)).toEqual(['database-url-password'])
+    expect(rules(FAKE.fling)).toEqual(['fling-api-key'])
+    expect(rules(`{"apiKey":"${FAKE.fling}"}`)).toEqual(['fling-api-key'])
   })
 
   it('reports the right line numbers, once per rule and line, sorted', () => {
@@ -184,6 +187,13 @@ describe('scanForSecrets', () => {
       'sk-1234',
       j('AI', 'za', alnum(35)), // browser API keys are public by design: not flagged
       'just some text with key=value and password=hunter2',
+      // Fling names that are not keys: snake_case identifiers, a short or long run, an example.
+      j('fling', '_', 'server_templates_for_the_site_data_handlers'),
+      j('fling', '_', 'SITE_DATA_TOKEN_FOR_THE_SERVER_AND_THE_EDGE'),
+      j('fling', '_', alnum(42)),
+      j('fling', '_', alnum(44)),
+      j('my_fling', '_', alnum(43)),
+      j('fling', '_', 'xxxx', alnum(39)),
     ]
     for (const text of ok) expect(scanForSecrets(text, 'f'), text).toEqual([])
   })

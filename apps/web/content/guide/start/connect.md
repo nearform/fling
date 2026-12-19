@@ -5,7 +5,7 @@ order: 20
 summary: Add your Fling as a connector, so your assistant can publish what it makes for you.
 requires: [remoteMcp]
 sources: [apps/api/src/config.ts, apps/api/src/mcp/**, packages/shared/src/sandbox-upload.ts, apps/api/src/oauth/**, packages/shared/src/mcp-tools.ts, packages/shared/src/mcp/**, apps/web/src/pages/GetStarted.tsx, apps/web/src/pages/ApiKeys.tsx, apps/web/src/pages/Authorize.tsx]
-verified: 04c5651
+verified: 3a78aac
 ---
 
 Connect {{instance:name}} to your assistant once, and it can publish the pages, reports and
@@ -78,7 +78,8 @@ Click **Revoke**, then **Disconnect**, to disconnect one: it is signed out at on
   operators allowed: Claude, ChatGPT, Gemini, Cursor and the assistants on your own computer,
   unless they changed that. If yours can't connect, ask whoever runs {{instance:name}}.
 - **Your assistant says it isn't signed in.** You revoked it, or its sign-in expired. Connect it
-  again from the connector's settings.
+  again from the connector's settings. If an admin of {{instance:name}} ended your access, it
+  stays signed out until they restore it.
 - **The name is taken.** Site names are first come, first served. Your assistant shows free names
   to pick from: see [Site names](/guide/publish/names).
 

@@ -835,6 +835,8 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
         }
         const prepared = await prepareInput(located.path, {
           markdown: (await t.instance())?.capabilities.markdown === true,
+          cwd: locate.cwd,
+          configDir: store.dir,
         })
         try {
           // A pulled folder builds on its pull, unless the call names another site, path or Fling.

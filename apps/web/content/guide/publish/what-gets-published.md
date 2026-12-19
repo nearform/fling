@@ -4,7 +4,7 @@ part: publish
 order: 30
 summary: The files Fling leaves out, the secrets it refuses, the home page it can make, and the limits.
 sources: [apps/cli/src/manifest.ts, apps/cli/src/gitignore.ts, apps/cli/src/inputs.ts, packages/shared/src/secrets.ts, packages/shared/src/limits.ts, apps/api/src/publication.ts]
-verified: 04c5651
+verified: 3a78aac
 ---
 
 Fling publishes the files a browser needs and nothing else. It leaves out what is private to your
@@ -39,8 +39,13 @@ Fling refuses to publish:
 
 - **Files that are secrets by name**: private keys and certificates (`*.pem`, `*.key`, `id_rsa`…),
   keystores, `credentials.json`, `secrets.json`, Terraform state and variables.
-- **Files that contain a secret**: private keys, cloud and API keys and tokens (AWS, GitHub, npm,
-  Slack, Stripe, OpenAI, Anthropic and others), and database addresses with a password in them.
+- **Files that contain a secret**: private keys, Fling API keys, cloud and API keys and tokens
+  (AWS, GitHub, npm, Slack, Stripe, OpenAI, Anthropic and others), and database addresses with a
+  password in them.
+- **A path through a dot-folder**, such as `~/.ssh/…`, or into the folder where the CLI keeps your
+  API keys (`~/.fling`), or a folder that holds it, such as your home folder. When the path is inside
+  the folder you are working in, only the part below that folder counts; otherwise the whole path
+  does.
 
 Nothing is published. Fling names the file, the line and the kind of secret, never the secret
 itself. Remove it, and if it was ever shared, change it where it came from (rotate it). Or leave
@@ -71,6 +76,9 @@ whose Markdown is its home page is not offered the listing.
   Leave it out.
 - **"Refusing to publish secret files" or "found secrets".** See [Secrets stop the
   publish](#secrets-stop-the-publish).
+- **"Not flung: … is inside a dot-folder" or "holds Fling's own settings".** The path goes through
+  a dot-folder, or would publish the folder with your API keys. Fling just the folder you meant,
+  from the folder you are working in: when the path is inside it, only the part below it counts.
 - **A file you expected is missing.** It is gitignored, in `.flingignore`, in `node_modules`, or a
   dotfile. The result lists the dotfiles and gitignored files it skipped.
 - **"Nothing to deploy".** Everything in the folder was skipped. Check you flung the right folder.

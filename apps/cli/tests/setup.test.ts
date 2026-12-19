@@ -1,6 +1,6 @@
 import { REPO_SLUG, REPO_URL } from '@fling/shared'
 import { afterEach, describe, expect, it } from 'vitest'
-import { type ClaudeResult, extensionSources, releaseExtensionUrl } from '../src/claude.ts'
+import { type ClaudeResult, releaseExtensionUrl } from '../src/claude.ts'
 import { runSetup } from '../src/commands/setup.ts'
 import { VERSION } from '../src/package-info.ts'
 import {
@@ -166,9 +166,12 @@ describe('fling setup', () => {
     expect(process.exitCode).toBe(1)
   })
 
-  it("opens the extension of the CLI's version: the server's when it runs that release", async () => {
+  it("opens only the GitHub Release's extension of the CLI's version, never the server's copy", async () => {
+    expect(releaseExtensionUrl('0.8.0')).toBe(`${REPO_URL}/releases/download/v0.8.0/fling.mcpb`)
+
     const claude = fakeClaude({ '--version': { code: -1 } })
     const { store } = await tempStore()
+    // The server claims this CLI's release: its copy is still not used.
     await store.putServer(SERVER, {
       instance: { ...INSTANCE, release: VERSION },
       apiKey: TEST_KEY,
@@ -190,22 +193,13 @@ describe('fling setup', () => {
         },
       }
     )
-    expect(downloaded).toEqual([`${SERVER}/downloads/fling.mcpb`])
+    expect(downloaded).toEqual([releaseExtensionUrl(VERSION)])
     expect(opened).toEqual(['/tmp/x/fling.mcpb'])
     expect(log.lines.join('\n')).toContain(`Opened fling.mcpb ${VERSION} in Claude Desktop`)
     expect(JSON.parse(out.content()).claudeDesktop).toBe('done')
   })
 
-  it("otherwise the GitHub Release of the CLI's version, then the server's copy", async () => {
-    expect(extensionSources(SERVER, '0.7.0', '0.8.0')).toEqual([
-      { url: `${REPO_URL}/releases/download/v0.8.0/fling.mcpb`, version: '0.8.0' },
-      { url: `${SERVER}/downloads/fling.mcpb`, version: '0.7.0' },
-    ])
-    expect(extensionSources(SERVER, undefined, '0.8.0').map(s => s.url)).toEqual([
-      `${REPO_URL}/releases/download/v0.8.0/fling.mcpb`,
-      `${SERVER}/downloads/fling.mcpb`,
-    ])
-
+  it("fails the step, opening nothing, when the release's extension can't be downloaded", async () => {
     const claude = fakeClaude({ '--version': { code: -1 } })
     const { ctx, out } = await setupCtx()
     const downloaded: string[] = []
@@ -219,14 +213,13 @@ describe('fling setup', () => {
         findClaudeDesktop: async () => '/Applications/Claude.app',
         downloadExtension: async url => {
           downloaded.push(url)
-          if (url.startsWith(REPO_URL)) throw new Error('HTTP 404')
-          return '/tmp/x/fling.mcpb'
+          throw new Error('HTTP 404')
         },
       }
     )
-    expect(downloaded).toEqual([releaseExtensionUrl(VERSION), `${SERVER}/downloads/fling.mcpb`])
-    expect(opened).toEqual(['/tmp/x/fling.mcpb'])
-    expect(JSON.parse(out.content()).claudeDesktop).toBe('done')
+    expect(downloaded).toEqual([releaseExtensionUrl(VERSION)])
+    expect(opened).toEqual([])
+    expect(JSON.parse(out.content()).claudeDesktop).toBe('failed')
   })
 
   it('refreshes the stored metadata of a server it is already signed in to', async () => {

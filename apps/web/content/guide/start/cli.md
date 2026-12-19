@@ -4,7 +4,7 @@ part: start
 order: 50
 summary: Install the fling command, sign in, and keep it up to date.
 sources: [apps/cli/src/cli.ts, apps/cli/src/commands/setup.ts, apps/cli/src/commands/auth.ts, apps/cli/src/commands/doctor.ts, apps/cli/src/doctor.ts, apps/cli/src/update-check.ts, apps/cli/src/config.ts, apps/cli/package.json, apps/web/src/pages/GetStarted.tsx]
-verified: 04c5651
+verified: 3a78aac
 ---
 
 The `fling` command publishes from a terminal: a build folder, a page, a zip. It suits scripts,
@@ -31,7 +31,8 @@ Setup does what a new computer needs:
    key for this computer. It skips this if you are already signed in.
 2. **Adds Fling to Claude Code**, if it is installed: it asks first, then installs the plugin.
 3. **Adds Fling to Claude Desktop**, if it is installed on macOS or Windows: it asks first, then
-   opens the extension for Claude Desktop to confirm.
+   downloads the extension of the CLI's own version from its release on GitHub and opens it for
+   Claude Desktop to confirm.
 
 Add `--yes` to do every step without being asked. Later runs can leave out the address.
 
@@ -59,6 +60,10 @@ fling --server other.example.com ls     # one command on another Fling
 another and forgets it.
 
 In CI, set `FLING_URL` to your Fling's address and `FLING_API_KEY` to a key instead of signing in.
+The CLI sends that key only to the Fling `FLING_URL` names (without `FLING_URL`, the current one):
+`--server` naming another Fling uses that Fling's own sign-in. A key unused for
+{{fact:api-key-idle}} stops working (unless {{instance:name}} sets another limit), so a job that runs
+rarely needs a fresh one.
 
 ## Staying up to date
 
@@ -86,8 +91,12 @@ problem, each warning and problem with its fix. It only looks; it changes nothin
 
 - **"No Fling server set".** Run `fling setup {{instance:origin}}` or `fling login
   {{instance:origin}}`. The CLI has no Fling built in.
-- **"Not logged in", or exit code 2.** Your key was revoked or the sign-in expired. Run `fling
-  login` to sign in again.
+- **"Not logged in", or exit code 2.** Your key was revoked, or went unused for
+  {{fact:api-key-idle}} (unless {{instance:name}} sets another limit). Run `fling login` to sign in
+  again.
+- **Setup can't download the Claude Desktop extension.** It comes from GitHub; if your network
+  blocks that, use **Download Fling for Claude Desktop** on the **Get started** page of the web
+  app instead.
 - **`fling` is not found after installing.** Your npm's global folder is not on your `PATH`. Use
   the `npx` form above, or ask whoever looks after your computer.
 - **A command needs a feature your Fling lacks.** The CLI says the Fling can't do it yet. Ask

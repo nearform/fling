@@ -163,6 +163,15 @@ const RULES: Rule[] = [
     allow: isPlaceholder,
   },
   {
+    id: 'fling-api-key',
+    label: 'Fling API key',
+    // `fling_` and 43 base64url characters (apps/api auth/api-keys.ts). A random key mixes cases and
+    // digits; a name of that length that doesn't (`fling_site_data_…`) is not a key.
+    re: /\bfling_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g,
+    allow: m =>
+      isPlaceholder(m) || !/[A-Z]/.test(m[0]) || !/[a-z]/.test(m[0].slice(6)) || !/\d/.test(m[0]),
+  },
+  {
     id: 'database-url-password',
     label: 'database URL with a password',
     re: /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?):\/\/[^:\s/@"'`<>]+:([^@\s/"'`<>]{3,})@([^\s/?#"'`<>]+)/g,

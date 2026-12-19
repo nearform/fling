@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises'
+import { request } from 'node:http'
 import { join } from 'node:path'
 import type * as Core from '@fling/api/servers/node/data-client'
 import {
@@ -16,7 +17,7 @@ import {
 import { afterEach, describe, expect, it } from 'vitest'
 import { runDeploy } from '../src/commands/deploy.ts'
 import { runLogs, runSecretsList, runSecretsSet } from '../src/commands/servers.ts'
-import { startDevServer } from '../src/dev-server.ts'
+import { permissionArgs, startDevServer } from '../src/dev-server.ts'
 import { localSecrets, pickEnv } from '../src/dotenv.ts'
 import type * as Helpers from '../src/server/index.d.ts'
 import { buildSiteManifest, describeBundle, findServer, isBuildInput } from '../src/server-build.ts'
@@ -617,6 +618,96 @@ describe('fling dev', () => {
       expect(cross.status).toBe(403)
       expect((await fetch(`${url}/contact`, { method: 'POST' })).status).toBe(405)
       expect(dev.recentLogs().some(l => l.kind === 'request' && l.path === '/api/me')).toBe(true)
+    } finally {
+      await dev.close()
+    }
+  })
+})
+
+/** A GET to the dev server's port with a Host header fetch would not let a test choose. */
+function getWithHost(url: string, host: string, path = '/'): Promise<number> {
+  const { port } = new URL(url)
+  return new Promise((resolve, reject) => {
+    request({ host: '127.0.0.1', port, path, headers: { host } }, res => {
+      res.resume()
+      resolve(res.statusCode ?? 0)
+    })
+      .on('error', reject)
+      .end()
+  })
+}
+
+describe('fling dev runs the server under Node’s permission model', () => {
+  it('picks the flag this Node knows, and none when it has neither', () => {
+    const reads = ['/a', '/b c']
+    expect(permissionArgs(new Set(['--permission', '--allow-fs-read']), reads)).toEqual([
+      '--permission',
+      '--allow-fs-read=/a',
+      '--allow-fs-read=/b c',
+    ])
+    expect(permissionArgs(new Set(['--experimental-permission']), reads)?.[0]).toBe(
+      '--experimental-permission'
+    )
+    expect(permissionArgs(new Set(['--permission', '--allow-net']), [])).toEqual([
+      '--permission',
+      '--allow-net',
+    ])
+    expect(permissionArgs(new Set(), reads)).toBe(null)
+  })
+
+  it('reads the folder and its helpers, nothing else, and starts no process', async () => {
+    const root = await tempDir()
+    const dir = join(root, 'sandboxed')
+    const outside = join(root, 'outside.txt')
+    await writeTree(root, { 'outside.txt': 'private' })
+    await writeTree(dir, {
+      'index.html': '<h1>hi</h1>',
+      'server.js': [
+        "import { file } from '" + SERVER_HELPER_MODULE + "'",
+        "import { readFileSync } from 'node:fs'",
+        "import { execFileSync } from 'node:child_process'",
+        'const tryIt = f => { try { return f() } catch (e) { return e.code ?? String(e) } }',
+        'export default { fetch: async () => Response.json({',
+        `  outside: tryIt(() => readFileSync(${JSON.stringify(outside)}, 'utf8')),`,
+        "  spawn: tryIt(() => String(execFileSync('node', ['-e', '1']))),",
+        "  own: (await file('index.html'))?.status ?? null,",
+        '}) }',
+      ].join('\n'),
+    })
+    const dev = await startDevServer({ dir, port: 0, watch: false })
+    try {
+      const answer = await fetch(`${dev.status().url}/api/x`).then(r => r.json())
+      expect(answer).toEqual({ outside: 'ERR_ACCESS_DENIED', spawn: 'ERR_ACCESS_DENIED', own: 200 })
+    } finally {
+      await dev.close()
+    }
+  })
+})
+
+describe('fling dev and other hosts', () => {
+  it('answers only localhost, 127.0.0.1 and [::1] at its own port (no DNS rebinding)', async () => {
+    const root = await tempDir()
+    const dir = join(root, 'dev-site')
+    await writeTree(dir, {
+      'index.html': '<h1>hi</h1>',
+      'server.js': 'export default { fetch: () => new Response("server") }',
+    })
+    const dev = await startDevServer({ dir, port: 0, watch: false })
+    try {
+      const url = dev.status().url
+      const { port } = new URL(url)
+      expect(await getWithHost(url, `localhost:${port}`)).toBe(200)
+      expect(await getWithHost(url, `127.0.0.1:${port}`)).toBe(200)
+      for (const host of [
+        `abc.rebind.example:${port}`,
+        `localhost:${Number(port) + 1}`,
+        'localhost',
+        `localhost.evil.test:${port}`,
+        `user@localhost:${port}`,
+      ]) {
+        expect(await getWithHost(url, host), host).toBe(421)
+        expect(await getWithHost(url, host, '/api/x'), host).toBe(421)
+      }
     } finally {
       await dev.close()
     }

@@ -61,6 +61,44 @@ describe('config store', () => {
     })
   })
 
+  it('attaches FLING_API_KEY only to the server FLING_URL names, or else the current one', async () => {
+    const dir = await tempDir()
+    const store = createConfigStore({ dir: join(dir, '.fling'), env: {} })
+    await store.putServer('http://file.test', { apiKey: 'file-key' })
+    await store.putServer('http://other.test', { apiKey: 'other-key' }, { makeCurrent: false })
+    const pinned = createConfigStore({
+      dir: join(dir, '.fling'),
+      env: { FLING_URL: 'http://env.test', FLING_API_KEY: 'env-key' },
+    })
+    // A flag, a tool argument or a site link naming another address never gets the env key.
+    expect(await pinned.resolve({ serverUrl: 'http://evil.test' })).toMatchObject({
+      serverUrl: 'http://evil.test',
+      apiKey: undefined,
+      apiKeySource: 'none',
+    })
+    expect(await pinned.resolve({ serverUrl: 'http://other.test' })).toMatchObject({
+      apiKey: 'other-key',
+      apiKeySource: 'config',
+    })
+    expect(await pinned.resolve({ serverUrl: 'http://env.test/' })).toMatchObject({
+      apiKey: 'env-key',
+    })
+    const unpinned = createConfigStore({
+      dir: join(dir, '.fling'),
+      env: { FLING_API_KEY: 'env-key' },
+    })
+    expect(await unpinned.resolve()).toMatchObject({
+      serverUrl: 'http://file.test',
+      apiKey: 'env-key',
+    })
+    expect(await unpinned.resolve({ serverUrl: 'http://evil.test' })).toMatchObject({
+      apiKeySource: 'none',
+    })
+    expect(await unpinned.resolve({ serverUrl: 'http://other.test' })).toMatchObject({
+      apiKey: 'other-key',
+    })
+  })
+
   it('FLING_CONFIG_DIR relocates the file; clearCredentials keeps the server and instance', async () => {
     const dir = await tempDir()
     const store = createConfigStore({ env: { FLING_CONFIG_DIR: dir } })

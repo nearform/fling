@@ -5,7 +5,7 @@ order: 20
 summary: Run a site and its server on your computer with fling dev, then publish both together.
 requires: [servers]
 sources: [apps/cli/src/commands/dev.ts, apps/cli/src/dev-server.ts, apps/cli/src/dotenv.ts, apps/cli/src/server-build.ts, apps/cli/src/commands/deploy.ts, apps/cli/src/site-server.ts, apps/cli/src/mcp.ts, packages/shared/src/mcp/**, apps/api/src/servers/index.ts, apps/api/src/mcp/publish.ts, packages/shared/src/mcp-tools.ts, packages/shared/src/server-template.ts]
-verified: 04c5651
+verified: 3a78aac
 ---
 
 `fling dev` runs a folder on your computer the way its site will be served, with its server beside
@@ -72,9 +72,13 @@ Each request and everything the server prints appears in the terminal. Try it wi
 curl -s localhost:47180/api/health
 ```
 
-`fling dev` runs the server in Node on your computer, which allows a little more than a published
-server gets. Bundling is the same as at deploy, so an import that won't work once published fails
-here first.
+`fling dev` runs the server in Node on your computer, walled off with Node's permission model: it
+can read the folder and nothing else on your computer, and can't write files or start other
+programs. It can reach the network<!-- requires: serversEgress -->, as a published server can<!-- /requires -->. Bundling
+is the same as at deploy, so an import that won't work once published fails here first.
+
+Only `localhost`, `127.0.0.1` and `[::1]` at its port are answered. A request that reaches the port
+under another name gets `421`.
 
 ### Publish it
 
@@ -148,6 +152,7 @@ with a server asks you to confirm too.
 | "Could not bundle server.ts" | The bundler couldn't build the server | Fix the file and line it names; try `fling dev` |
 | "A Path can't have a server", `server_on_path` | You published a folder with a server as a [Path](/guide/team-sites/paths) | Publish the server to the site itself, without `--path` |
 | `path_conflict` | The site has a Path called `api`, where the server would answer | Delete or rename that Path first |
+| "This Node … has no permission model" | `fling dev` runs a server only on a Node with the permission model | Use Node 22 or later |
 
 ## Good to know
 

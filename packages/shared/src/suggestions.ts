@@ -1,0 +1,148 @@
+// Suggested edits on a site: the API contract (`/api/sites/:name/suggestions`) every client reads.
+// Browser-safe (zod only).
+//
+// A suggestion changes one block of one file of the version being served: its contents (`inner`),
+// or the whole element when a paragraph becomes a list (`outer`). Once someone adds or removes a
+// table's row or column, the table is the block and its suggestion holds its cells' (`table`). A
+// block is named by its chain from `<body>`: the tag and the position among same-tag siblings
+// (1-based) at each level, as @fling/doc's `Chain` has it. The latest suggestion to a block wins.
+// Suggestions reach the site only when an owner or publisher takes them in: by pulling them and
+// deploying on that base, or with Publish accepted on the review page. Until then the site serves
+// the published files.
+
+import { z } from 'zod'
+
+/** One level of a block's place in its file: [tag, position among same-tag siblings, from 1]. */
+export const SuggestionStepSchema = z.tuple([
+  z
+    .string()
+    .regex(/^[a-z][a-z0-9-]*$/)
+    .max(64),
+  z.number().int().min(1),
+])
+export const SuggestionChainSchema = z.array(SuggestionStepSchema).min(1).max(64)
+export type SuggestionChain = z.infer<typeof SuggestionChainSchema>
+
+/** What the review shell sends when someone suggests a change to a block. */
+export const CreateSuggestionRequestSchema = z.object({
+  /** the version's file the block is in (`notes/index.html`), as the manifest maps the page */
+  file: z.string().min(1).max(1024),
+  chain: SuggestionChainSchema,
+  kind: z.enum(['inner', 'outer']),
+  table: z.boolean().default(false),
+  /** SHA-256 (hex) of the block's bytes in the published file, as @fling/doc's `hash` gives it */
+  beforeHash: z.string().regex(/^[0-9a-f]{64}$/),
+  /** the new contents (or element, for `outer`), cleaned in the browser; the core cleans it again */
+  after: z.string().max(64 * 1024),
+  /** the version the shell read the file from; a suggestion on an older one is refused as stale */
+  versionId: z.string().min(1).max(128),
+})
+export type CreateSuggestionRequest = z.input<typeof CreateSuggestionRequestSchema>
+
+export const SuggestionStatusSchema = z.enum(['open', 'stale', 'replaced', 'rejected'])
+export type SuggestionStatus = z.infer<typeof SuggestionStatusSchema>
+
+/** A suggestion as clients see it. */
+export const SuggestionSchema = z.object({
+  id: z.string(),
+  file: z.string(),
+  /** the page it is on, as the review page names pages (`/notes/`) */
+  path: z.string(),
+  /** a Path's folder, when the file belongs to a Path */
+  pathFolder: z.string().optional(),
+  chain: SuggestionChainSchema,
+  /** the block's key in its file (`@fling/doc`'s `chainKey`) */
+  blockKey: z.string(),
+  kind: z.enum(['inner', 'outer']),
+  table: z.boolean(),
+  beforeHash: z.string(),
+  after: z.string(),
+  /** plain-text summaries of the block before and after, for the panel and the CLI */
+  beforeText: z.string(),
+  afterText: z.string(),
+  /** its author, their display name when known, and when they made it */
+  by: z.string(),
+  byName: z.string().optional(),
+  at: z.string(),
+  /**
+   * `open`: waiting to be taken in; `stale`: the block changed in a later version, so it is left out
+   * and kept for its author to redo or drop; `replaced`: someone else's suggestion to the same block
+   * came later (listed only for its author); `rejected`: rejected since the last version.
+   */
+  status: SuggestionStatusSchema,
+  replacedBy: z.object({ id: z.string(), by: z.string() }).optional(),
+  decidedBy: z.string().optional(),
+  /** what this reader may do with it */
+  canDrop: z.boolean(),
+  canDecide: z.boolean(),
+})
+export type Suggestion = z.infer<typeof SuggestionSchema>
+
+/** Why someone can't suggest, for the disabled Suggest switch. */
+export const SuggestBlockedSchema = z.enum(['off', 'not_chosen', 'sign_in', 'feature_off'])
+export type SuggestBlocked = z.infer<typeof SuggestBlockedSchema>
+
+/** `GET /api/sites/:name/suggestions[?path=<folder>]` */
+export const SuggestionListSchema = z.object({
+  site: z.object({ name: z.string(), url: z.string() }),
+  /** the version being served, which suggestions are checked against */
+  versionId: z.string().nullable(),
+  can: z.object({
+    /** may make suggestions */
+    suggest: z.boolean(),
+    /** may accept, reject and publish them (owners and publishers) */
+    take: z.boolean(),
+  }),
+  /** set when `can.suggest` is false */
+  blocked: SuggestBlockedSchema.optional(),
+  /** empty for people who can neither suggest nor take suggestions in */
+  suggestions: z.array(SuggestionSchema),
+})
+export type SuggestionList = z.infer<typeof SuggestionListSchema>
+
+/** `POST /api/sites/:name/suggestions/publish`: makes a version with these suggestions taken in. */
+export const PublishSuggestionsRequestSchema = z.object({
+  ids: z.array(z.string().min(1).max(64)).min(1).max(500),
+  /** the version they were reviewed on; a different live version is `base_changed` */
+  base: z.string().min(1).max(128),
+})
+export type PublishSuggestionsRequest = z.infer<typeof PublishSuggestionsRequestSchema>
+
+export const PublishSuggestionsResponseSchema = z.object({
+  versionId: z.string(),
+  url: z.string(),
+  /** taken in, and left out because their block changed */
+  took: z.array(z.string()),
+  stale: z.array(z.string()),
+})
+export type PublishSuggestionsResponse = z.infer<typeof PublishSuggestionsResponseSchema>
+
+/** A suggestion in a version's credit: who made it, what it changed and who decided. */
+export const SuggestionCreditSchema = z.object({
+  id: z.string(),
+  file: z.string(),
+  by: z.string(),
+  byName: z.string().optional(),
+  at: z.string(),
+  beforeText: z.string(),
+  afterText: z.string(),
+  decidedBy: z.string(),
+  decidedAt: z.string(),
+})
+export type SuggestionCredit = z.infer<typeof SuggestionCreditSchema>
+
+/** `GET /api/sites/:name/versions/:versionId/suggestions` */
+export const VersionSuggestionsSchema = z.object({
+  took: z.array(SuggestionCreditSchema),
+  rejected: z.array(SuggestionCreditSchema),
+})
+export type VersionSuggestions = z.infer<typeof VersionSuggestionsSchema>
+
+/** The counts a version carries for the history line ("took in 4 suggestions by Ana, 1 rejected"). */
+export const VersionSuggestionCountsSchema = z.object({
+  took: z.number().int().min(0),
+  rejected: z.number().int().min(0),
+  /** who made the suggestions it took in, by email */
+  by: z.array(z.string()),
+})
+export type VersionSuggestionCounts = z.infer<typeof VersionSuggestionCountsSchema>

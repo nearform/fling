@@ -91,9 +91,9 @@ export const SuggestionListSchema = z.object({
    * The version each target listed is serving: the site's (no `pathFolder`) and each live Path's.
    * A suggestion is made on, and published from, its own target's version.
    */
-  targets: z.array(
-    z.object({ pathFolder: z.string().optional(), versionId: z.string().nullable() })
-  ),
+  targets: z
+    .array(z.object({ pathFolder: z.string().optional(), versionId: z.string().nullable() }))
+    .default([]),
   can: z.object({
     /** may make suggestions */
     suggest: z.boolean(),
@@ -260,9 +260,11 @@ export function describeDeployTakeIn(result: {
  * site's (`pathFolder` absent), with the version it is serving. Null when the list names neither.
  */
 export function targetForFile(
-  list: Pick<SuggestionList, 'targets'>,
+  list: Pick<SuggestionList, 'targets' | 'versionId'>,
   file: string
 ): { pathFolder?: string; versionId: string | null } | null {
+  // a server that names no targets serves every page from the site's version
+  if (list.targets.length === 0) return { versionId: list.versionId }
   const slash = file.indexOf('/')
   const folder = slash === -1 ? null : file.slice(0, slash)
   const path = folder === null ? undefined : list.targets.find(t => t.pathFolder === folder)

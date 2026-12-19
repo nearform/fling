@@ -57,7 +57,7 @@
  * them, sees their members and uses them in an audience; only the group's owner, who made it,
  * changes or deletes it.
  */
-import type { CommentAuthor } from '@fling/shared'
+import type { CommentAuthor, SuggestLevel } from '@fling/shared'
 import type { GroupRecord, SiteRecord } from './store/types.ts'
 
 /** How an admin is signed in: their browser session, or an API key or OAuth token. */
@@ -103,7 +103,7 @@ export const ROLES: readonly Role[] = [
 /** What policy needs to know about a site. */
 export type PolicySite = Pick<
   SiteRecord,
-  'owners' | 'publishers' | 'visibility' | 'shareToken' | 'audience' | 'restricted'
+  'owners' | 'publishers' | 'visibility' | 'shareToken' | 'audience' | 'restricted' | 'suggest'
 >
 
 /**
@@ -194,6 +194,20 @@ export const accessOf = (site: AccessFields): Access =>
  *                       deploy code that uses the data, but don't read it
  *   data.write          PUT, DELETE …/data…, the import: change or delete documents and files, or
  *                       everything. Owners, and admins from their browser session (audited)
+ *   site.suggestions    PATCH { suggest }: who can suggest edits (suggest.ts in @fling/shared).
+ *                       Owners, and admins from their browser session (audited)
+ *   site.suggest        suggest edits to the site's pages (suggestions.ts), and change or drop
+ *                       one's own. Depends on the site's setting (`suggest`, `canSuggest`): `off`
+ *                       (the default) lets nobody, its owners included; otherwise its owners and
+ *                       publishers, and of everyone else signed in who can open it, `everyone`
+ *                       lets all and `people` those it names, by address or through a group.
+ *                       Never a guest, a share-link holder or anyone signed out. An admin is no
+ *                       exception: they suggest where the setting would let them as anyone
+ *   suggestion.take     take suggestions in (a publish that carries them) or reject them: the
+ *                       owners and publishers, whatever the setting, so what was suggested before
+ *                       it was turned off can still be dealt with. Not admins: like `site.deploy`,
+ *                       taking a suggestion in publishes, and nobody publishes in someone else's
+ *                       name; rejecting one goes with taking it in, the author's call
  *
  * Comments are the conversation around a site, so everyone who can see a site by signing in
  * takes part: owners, publishers and members (on a restricted site, only its owners, publishers
@@ -241,6 +255,9 @@ export const ACTIONS = [
   'site.server',
   'data.read',
   'data.write',
+  'site.suggestions',
+  'site.suggest',
+  'suggestion.take',
 ] as const
 
 export type Action = (typeof ACTIONS)[number]
@@ -264,7 +281,28 @@ const signedIn = (role: Role, access: Access) =>
   (role === 'member' && access !== 'restricted') ||
   (role === 'guest' && access === 'public')
 
-const RULES: Record<Action, (role: Role, access: Access) => boolean> = {
+/**
+ * What a rule may read beyond the role and the access: who can suggest edits (`level`, absent
+ * `off`), and whether the actor is a guest or is named by the setting. Only `site.suggest` reads it.
+ */
+interface RuleFacts {
+  suggest: SuggestLevel
+  guest: boolean
+  namedToSuggest: boolean
+}
+
+/**
+ * `site.suggest` for one of the actor's roles: never with the setting off or for a guest; always
+ * for an owner or a publisher; else signed in and able to see the site, and let in by the level.
+ */
+function canSuggest(role: Role, access: Access, facts: RuleFacts): boolean {
+  if (facts.suggest === 'off' || facts.guest) return false
+  if (role === 'owner' || role === 'publisher') return true
+  if (!signedIn(role, access)) return false
+  return facts.suggest === 'everyone' || facts.namedToSuggest
+}
+
+const RULES: Record<Action, (role: Role, access: Access, facts: RuleFacts) => boolean> = {
   // Public: anyone. Private: any signed-in user, or anyone with the share link. Restricted: its
   // owners, publishers and viewers, or anyone with the share link.
   'site.view': (role, access) => access === 'public' || role === 'share' || signedIn(role, access),
@@ -301,6 +339,9 @@ const RULES: Record<Action, (role: Role, access: Access) => boolean> = {
   'site.server': role => role === 'admin',
   'data.read': ownerOrAdmin,
   'data.write': ownerOrAdminSession,
+  'site.suggestions': ownerOrAdminSession,
+  'site.suggest': canSuggest,
+  'suggestion.take': role => role === 'owner' || role === 'publisher',
 }
 
 /** Whether a list of people and groups names the user, by address or through one of `groups`. */
@@ -361,7 +402,21 @@ export function pathPolicySite<S extends PolicySite>(
 
 export function can(actor: Actor, action: Action, site: PolicySite): boolean {
   const access = accessOf(site)
-  return rolesOf(actor, site).some(role => RULES[action](role, access))
+  const facts = factsOf(actor, site)
+  return rolesOf(actor, site).some(role => RULES[action](role, access, facts))
+}
+
+function factsOf(actor: Actor, site: PolicySite): RuleFacts {
+  const suggest = site.suggest ?? { level: 'off', emails: [], groups: [] }
+  const user = actor.kind === 'user' ? actor : undefined
+  return {
+    suggest: suggest.level,
+    guest: user?.guest === true,
+    namedToSuggest:
+      user !== undefined &&
+      suggest.level === 'people' &&
+      names(suggest, user.email, user.groups ?? []),
+  }
 }
 
 /**
@@ -384,6 +439,8 @@ export const SITE_CHANGES: ReadonlySet<Action> = new Set<Action>([
   'share.revoke',
   'comment.delete',
   'data.write',
+  'site.suggestions',
+  'suggestion.take',
   // Not changes, but what only a browser session may do: reading a site's logs as an admin,
   // audited like one. Admins never get a site's secrets.
   'site.secrets',

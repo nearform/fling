@@ -74,6 +74,11 @@ export const GATES = {
   groups: { capability: 'groups', on: flag('groups', true), off: 'has no groups' },
   comments: { capability: 'comments', on: flag('comments', true), off: 'has comments turned off' },
   forms: { capability: 'forms', on: flag('forms'), off: 'has no forms' },
+  suggestEdits: {
+    capability: 'suggestEdits',
+    on: flag('suggestEdits'),
+    off: 'has no suggested edits',
+  },
   notifications: {
     capability: 'notifications',
     on: flag('notifications', true),

@@ -157,6 +157,7 @@ const envSchema = z.object({
     z.coerce.number().int().min(1).max(MAX_PATHS_PER_SITE).default(MAX_PATHS_PER_SITE)
   ),
   COMMENTS: flagDefaultOn,
+  SUGGESTIONS: flagDefaultOn,
   LIVE: flagDefaultOn,
   LIVE_URL: z.preprocess(
     blank,
@@ -297,6 +298,7 @@ export const SETTING_GROUP: Record<EnvKey, SettingGroup> = {
   BRAND_INK: 'branding',
   BRAND_HIGHLIGHT: 'branding',
   COMMENTS: 'features',
+  SUGGESTIONS: 'features',
   LIVE: 'features',
   LIVE_URL: 'features',
   INVITES: 'features',
@@ -686,6 +688,12 @@ export interface Config {
    */
   comments: boolean
   /**
+   * Suggested edits on html sites (`SUGGESTIONS`, default on; `false` turns them off): owners let
+   * people suggest edits on the review page, and take them in with a publish. They are part of
+   * review, so they need comments too; the `suggestEdits` capability is both (`suggestEditsOn`).
+   */
+  suggestions: boolean
+  /**
    * Live rooms (review mode's realtime: who else is looking, their pointers, comment changes as
    * they happen; and pages watching their site data). On when `LIVE` is not off and the platform
    * gave `LIVE_URL`, the WebSocket clients connect to (`wss://<app host>/api/live` on Cloudflare,
@@ -835,6 +843,7 @@ export function loadBaseConfig(env: Record<string, string | undefined> = process
     kvsDriver: e.KVS_DRIVER ?? (production ? 'cloudfront' : 'memory'),
     fsRoot: e.FS_ROOT,
     comments: e.COMMENTS,
+    suggestions: e.SUGGESTIONS,
     live: e.LIVE && e.LIVE_URL !== undefined,
     liveUrl: e.LIVE_URL,
     devLogin,

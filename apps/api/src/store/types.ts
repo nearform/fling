@@ -11,6 +11,7 @@ import type {
   LivePeer,
   NotificationPreferences,
   RouteFormat,
+  SuggestLevel,
   Visibility,
 } from '@fling/shared'
 import { accessLevelOf } from '@fling/shared'
@@ -313,6 +314,17 @@ export interface SiteRoleList {
   groups: string[]
 }
 
+/**
+ * Who can suggest edits to a site (suggest.ts in @fling/shared): the level, and for `people` the
+ * addresses and group ids it names. The owners and publishers are included whenever it isn't `off`.
+ */
+export interface SiteSuggest {
+  level: SuggestLevel
+  /** lowercase, each a member of the instance when it was added */
+  emails: string[]
+  groups: string[]
+}
+
 export interface SiteRecord {
   /** random siteId; S3 prefix `sites/<id>/` */
   id: string
@@ -340,6 +352,8 @@ export interface SiteRecord {
   owners: SiteRoleList
   /** v3; older records read as none */
   publishers: SiteRoleList
+  /** who can suggest edits; absent is `off` (nobody), so it needs no new version */
+  suggest?: SiteSuggest
   /** while archived: when (absent on sites archived before the archive policy) */
   archivedAt?: string
   /** while archived: `policy` when the archive policy archived it (only those does it delete) */

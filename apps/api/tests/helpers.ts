@@ -10,6 +10,7 @@ import { identityProvidersFor } from '../src/auth/oidc.ts'
 import { signSession } from '../src/auth/session.ts'
 import { FsBlobs } from '../src/blobs/fs.ts'
 import { type Config, loadBaseConfig } from '../src/config.ts'
+import { TableDocLog } from '../src/doc-log/table.ts'
 import { MemoryMailer } from '../src/mail/memory.ts'
 import { MemoryRouteTable } from '../src/route-table/memory.ts'
 import { Records } from '../src/store/records.ts'
@@ -67,6 +68,7 @@ export function setup(overrides: Partial<Config> = {}, idp: TestIdp = testIdp())
     store,
     blobs,
     routeTable,
+    docLog: new TableDocLog(table),
     clock,
     identities: identityProvidersFor(config, { fetch: idp.fetch, jwksCooldownMs: 0 }),
   }

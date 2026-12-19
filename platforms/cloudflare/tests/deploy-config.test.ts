@@ -48,6 +48,18 @@ describe('checkDeployConfig', () => {
   })
 })
 
+describe('INSTANCE.SUGGESTIONS', () => {
+  it('is a switch: on, off and their spellings pass, anything else is refused', () => {
+    const instance = { ALLOWED_EMAIL_DOMAINS: 'example.test' }
+    for (const value of ['on', 'off', 'false', '0']) {
+      expect(() => checkDeployConfig(config({ ...instance, SUGGESTIONS: value }))).not.toThrow()
+    }
+    expect(() => checkDeployConfig(config({ ...instance, SUGGESTIONS: 'maybe' }))).toThrow(
+      /SUGGESTIONS must be on or off/
+    )
+  })
+})
+
 describe('INSTANCE.INVITES', () => {
   it('turns on only with MAIL', () => {
     const instance = { ALLOWED_EMAIL_DOMAINS: 'example.test', INVITES: 'on' }

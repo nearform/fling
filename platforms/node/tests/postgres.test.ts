@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs'
 import { TableRouteTable } from '@fling/api/route-table/table'
 import { Records } from '@fling/api/store/records'
 import {
+  docLogConformance,
   migrationsConformance,
   routeTableConformance,
   siteDataConformance,
@@ -42,6 +43,7 @@ const suites = (name: string, open: () => Promise<Database>) => {
   tableConformance(name, table)
   storeConformance(`Records on ${name}`, async () => new Records(await table()))
   siteDataConformance(name, table)
+  docLogConformance(name, table)
   // Migrations scan the whole table: an empty one per test.
   migrationsConformance(name, async () => {
     const db = await open()

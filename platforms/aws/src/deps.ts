@@ -9,6 +9,7 @@
 
 import type { Config } from '@fling/api/config'
 import { buildDeps } from '@fling/api/deps'
+import { TableDocLog } from '@fling/api/doc-log/table'
 import { Records } from '@fling/api/store/records'
 import type { Deps } from '@fling/api/types'
 import { S3Blobs } from '@fling/platform-s3/blobs'
@@ -30,6 +31,7 @@ export function buildAwsDeps(
   const servers = settings && blobs ? awsSiteServers(settings, blobs) : null
   const deps = buildDeps(config, {
     store,
+    ...(table ? { docLog: new TableDocLog(table) } : {}),
     blobs,
     ...(servers ? { servers: servers.servers, serverLogs: servers.logs } : {}),
     // Servers reach their site data over HTTPS at the app origin, so only with egress open: with

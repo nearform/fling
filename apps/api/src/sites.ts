@@ -75,11 +75,15 @@ import {
   type SiteRole,
   type SiteRoleInput,
   type SiteRoleMembers,
+  type SuggestInput,
+  SuggestInputSchema,
+  type SuggestSetting,
   shareLabel,
   siteLabel,
   siteObjectKey,
   siteUrl,
   slugify,
+  suggestProblem,
   type Thumbnail,
   thumbnailProblem,
   type Visibility,
@@ -135,9 +139,11 @@ import {
   SiteChanged,
   type SiteRecord,
   type SiteRoleList,
+  type SiteSuggest,
   type User,
   type VersionRecord,
 } from './store/types.ts'
+import { suggestEditsOn } from './suggestions.ts'
 import { type Target, targetOf } from './target.ts'
 import type { Deps } from './types.ts'
 import { listedMetrics } from './views.ts'
@@ -269,6 +275,18 @@ async function peopleOf(
   }
 }
 
+/** Who can suggest edits to the site as the API reports it (`peopleOf`); absent is `off`. */
+export async function suggestView(
+  deps: Deps,
+  site: Pick<SiteRecord, 'suggest'>
+): Promise<SuggestSetting> {
+  const setting = site.suggest ?? NO_SUGGEST()
+  return { level: setting.level, ...(await peopleOf(deps, setting)) }
+}
+
+/** Nobody can suggest edits: a site's setting until its owners change it. */
+const NO_SUGGEST = (): SiteSuggest => ({ level: 'off', emails: [], groups: [] })
+
 /** The site's owners and publishers as the API reports them (`peopleOf`). */
 export async function rolesView(
   deps: Deps,
@@ -353,16 +371,21 @@ function groupsOf(deps: Deps, email: string): Promise<string[]> {
   return deps.store.listMemberships(email)
 }
 
-/** Whether policy reads the actor's groups for this site: where groups hold roles or let people in. */
+/**
+ * Whether policy reads the actor's groups for this site: where groups hold roles, let people in,
+ * or let people suggest edits.
+ */
 const readsGroups = (site: SiteRecord) =>
   site.owners.groups.length > 0 ||
   site.publishers.groups.length > 0 ||
-  (isRestricted(site) && site.audience.groups.length > 0)
+  (isRestricted(site) && site.audience.groups.length > 0) ||
+  (site.suggest?.level === 'people' && site.suggest.groups.length > 0)
 
 /**
  * The actor as policy needs them for this site: a user carries their groups where the site's
- * owners or publishers name groups, or it is restricted to an audience that does, the only places
- * policy reads them (so other sites cost no lookup).
+ * owners or publishers name groups, it is restricted to an audience that does, or it lets the
+ * members of groups suggest edits, the only places policy reads them (so other sites cost no
+ * lookup).
  */
 export async function actorOn(deps: Deps, actor: Actor, site: SiteRecord): Promise<Actor> {
   if (actor.kind !== 'user' || actor.groups || !readsGroups(site)) return actor
@@ -669,6 +692,31 @@ export async function applyRoles(
     emails: next.publishers.emails.filter(e => !next.owners.emails.includes(e)),
     groups: next.publishers.groups.filter(g => !next.owners.groups.includes(g)),
   }
+}
+
+/**
+ * Who can suggest edits to the site, checked (suggest.ts in @fling/shared): only `people` names
+ * anyone (400, `suggestProblem`), each address it adds a member of the instance (`checkMembers`:
+ * never a guest, and nobody is invited), each group slug one that exists, stored by id. `off` and
+ * `everyone` keep no names.
+ */
+export async function applySuggest(
+  deps: Deps,
+  site: Pick<SiteRecord, 'suggest'>,
+  input: SuggestInput
+): Promise<void> {
+  const problem = suggestProblem(input)
+  if (problem) throw badRequest(problem)
+  const parsed = SuggestInputSchema.parse(input)
+  const current = site.suggest ?? NO_SUGGEST()
+  const emails = [...new Set(parsed.emails)]
+  const had = new Set(current.emails)
+  await checkMembers(
+    deps,
+    emails.filter(e => !had.has(e))
+  )
+  const groups = await groupIds(deps, [...new Set(parsed.groups)], current.groups)
+  site.suggest = { level: parsed.level, emails, groups }
 }
 
 /**
@@ -997,17 +1045,19 @@ export async function siteArrival(
 
 export async function siteDetail(deps: Deps, user: User, name: string): Promise<SiteDetail> {
   const { site, actor } = await requireSiteAs(deps, user, name, 'site.read', 'version.list')
-  const [versions, audience, roles, due] = await Promise.all([
+  const [versions, audience, roles, due, suggest] = await Promise.all([
     deps.store.listVersions(site),
     audienceOf(deps, site),
     rolesView(deps, site),
     siteArchiveDue(deps, site),
+    suggestEditsOn(deps.config) ? suggestView(deps, site) : undefined,
   ])
   return {
     ...toSite(deps, actor, site),
     owner: firstOwner(site),
     audience,
     ...roles,
+    ...(suggest ? { suggest } : {}),
     versions: versions
       .filter(v => v.status === 'complete')
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
@@ -1044,7 +1094,8 @@ export async function siteDetail(deps: Deps, user: User, name: string): Promise<
  * PATCH /api/sites/:name. `access` sets the level (with `audience` for `groups` and `people`);
  * without it, `visibility` and `audience` edit those alone, and an audience edit restricts the site
  * when the audience names someone and opens it to every member when it is empty. `owners` and
- * `publishers` replace those lists (`applyRoles`).
+ * `publishers` replace those lists (`applyRoles`), and `suggest` who can suggest edits
+ * (`applySuggest`; 400 `suggestions_off` where the instance has them off).
  */
 export async function updateSite(
   deps: Deps,
@@ -1057,10 +1108,18 @@ export async function updateSite(
     access?: AccessLevel
     owners?: SiteRoleInput
     publishers?: SiteRoleInput
+    suggest?: SuggestInput
     confirmPublicServer?: boolean
   },
   principal: Principal
-): Promise<Site & { audience?: Audience; owners?: SiteRoleMembers; publishers?: SiteRoleMembers }> {
+): Promise<
+  Site & {
+    audience?: Audience
+    owners?: SiteRoleMembers
+    publishers?: SiteRoleMembers
+    suggest?: SuggestSetting
+  }
+> {
   if (patch.access !== undefined && patch.visibility !== undefined) {
     throw badRequest('Pass `access` or `visibility`, not both')
   }
@@ -1074,7 +1133,11 @@ export async function updateSite(
       : (['site.audience'] as const)),
     ...(patch.owners === undefined ? [] : (['site.owners'] as const)),
     ...(patch.publishers === undefined ? [] : (['site.publishers'] as const)),
+    ...(patch.suggest === undefined ? [] : (['site.suggestions'] as const)),
   ]
+  if (patch.suggest !== undefined && !suggestEditsOn(deps.config)) {
+    throw badRequest('This Fling has suggested edits turned off', 'suggestions_off')
+  }
   const [first = 'site.settings', ...rest] = actions
   const { site, actor } = await requireSiteAs(deps, user, name, first, ...rest)
   const roles = patch.owners !== undefined || patch.publishers !== undefined
@@ -1089,6 +1152,7 @@ export async function updateSite(
     }
     rolesBefore = { owners: s.owners, publishers: s.publishers }
     if (roles) await applyRoles(deps, s, patch)
+    if (patch.suggest !== undefined) await applySuggest(deps, s, patch.suggest)
     applySettings(s, patch)
     before = undefined
     if (patch.access !== undefined) {
@@ -1109,6 +1173,7 @@ export async function updateSite(
     ...toSite(deps, after, site),
     ...(before ? { audience: await audienceOf(deps, site) } : {}),
     ...(roles ? await rolesView(deps, site) : {}),
+    ...(patch.suggest === undefined ? {} : { suggest: await suggestView(deps, site) }),
   }
 }
 

@@ -69,7 +69,13 @@ import {
   policySite,
   purgeDue,
 } from './archive-policy.ts'
-import { formsKey, manifestKey, stagedPrefix, UPLOAD_URL_TTL_SECONDS } from './blobs/types.ts'
+import {
+  formsKey,
+  manifestKey,
+  stagedPrefix,
+  suggestionsCreditKey,
+  UPLOAD_URL_TTL_SECONDS,
+} from './blobs/types.ts'
 import { ApiError } from './lib/errors.ts'
 import { sweepRevocations } from './revocations.ts'
 import { rewriteRoutes } from './route-format.ts'
@@ -567,6 +573,7 @@ export async function maintainTarget(
       await deps.blobs.deletePrefix(stagedPrefix(storage, v.id))
       await deps.blobs.delete(manifestKey(storage, v.id))
       await deps.blobs.delete(formsKey(storage, v.id))
+      await deps.blobs.delete(suggestionsCreditKey(storage, v.id))
       await deps.store.deleteVersion(ref, v.id)
       result.swept++
     } else if (v.status === 'pruning' && v.id !== current) later(markedAt + GRACE_MS)

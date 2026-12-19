@@ -15,6 +15,7 @@ import {
   SiteRoleSchema,
 } from './site-roles.ts'
 import { ServerConfigSchema, SiteDataIndexChangesSchema, SiteServerSchema } from './site-server.ts'
+import { SuggestInputSchema, SuggestSettingSchema } from './suggest.ts'
 import { EmailInputSchema } from './text.ts'
 import { ThumbnailSchema, ThumbnailStampSchema } from './thumbnails.ts'
 
@@ -91,6 +92,11 @@ export const SiteWithAudienceSchema = SiteSchema.extend({
   audience: AudienceSchema.optional(),
   owners: SiteRoleMembersSchema.optional(),
   publishers: SiteRoleMembersSchema.optional(),
+  /**
+   * who can suggest edits (suggest.ts), with the people and groups it names: for its owners,
+   * publishers and admins on the site page (`suggestEdits` capability), and after a PATCH that set it
+   */
+  suggest: SuggestSettingSchema.optional(),
 })
 export type SiteWithAudience = z.infer<typeof SiteWithAudienceSchema>
 
@@ -475,7 +481,9 @@ export const RollbackRequestSchema = z.object({ versionId: z.string() })
  * `too_many_invites` past it). `owners` and `publishers` (site-roles.ts) each replace the whole
  * list and come back with the site: their addresses must be members (400 `email_not_allowed`),
  * their groups must exist (400 `unknown_group`), and the owners must keep an address (400
- * `last_owner`); someone in both lists is an owner.
+ * `last_owner`); someone in both lists is an owner. `suggest` replaces who can suggest edits: its
+ * addresses must be members (400 `email_not_allowed`), its groups must exist (400 `unknown_group`),
+ * and only `people` names anyone (400, `suggestProblem`).
  */
 export const UpdateSiteRequestSchema = z.object({
   access: AccessLevelSchema.optional(),
@@ -486,6 +494,8 @@ export const UpdateSiteRequestSchema = z.object({
   owners: OwnersInputSchema.optional(),
   /** the whole new list of publishers (site-roles.ts): owners only */
   publishers: PublishersInputSchema.optional(),
+  /** who can suggest edits (suggest.ts): owners only (`suggestEdits` capability) */
+  suggest: SuggestInputSchema.optional(),
   /** making a site whose live version has a server public (409 `public_server` without it) */
   confirmPublicServer: z.boolean().optional(),
 })

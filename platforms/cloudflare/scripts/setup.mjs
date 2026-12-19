@@ -9,6 +9,8 @@
 //     [--site-default-access only_me|members]   (optional, never asked for; '' removes it)
 //     [--invites on|off] [--invites-per-day 20]   (optional, never asked for; '' removes them;
 //                                                   on needs MAIL in the deploy config)
+//     [--suggestions on|off]   (optional, never asked for; '' removes it: suggested edits on html
+//                                sites, on unless off)
 //     [--servers off|admins|members|groups:a,b]   (optional, never asked for; '' removes it:
 //                                                   site servers, on the Worker Loader's beta)
 //     [--paths-per-site 200]   (optional, never asked for; '' removes it: the most live Paths
@@ -48,6 +50,7 @@ const { values: args } = parseArgs({
     'site-default-access': { type: 'string' },
     invites: { type: 'string' },
     'invites-per-day': { type: 'string' },
+    suggestions: { type: 'string' },
     servers: { type: 'string' },
     'paths-per-site': { type: 'string' },
     'oidc-issuer': { type: 'string' },
@@ -186,6 +189,15 @@ if (args['invites-per-day'] !== undefined) {
   }
   if (perDay) instance.INVITES_PER_DAY = perDay
   else delete instance.INVITES_PER_DAY
+}
+// Suggested edits on html sites (on by default, with comments): only from the flag, like the admins.
+if (args.suggestions !== undefined) {
+  const suggestions = args.suggestions.trim()
+  if (suggestions && suggestions !== 'on' && suggestions !== 'off') {
+    throw new Error('--suggestions must be on or off')
+  }
+  if (suggestions) instance.SUGGESTIONS = suggestions
+  else delete instance.SUGGESTIONS
 }
 // Who may publish site servers (off by default: the Worker Loader is in beta, on Workers Paid):
 // only from the flag, like the admins.

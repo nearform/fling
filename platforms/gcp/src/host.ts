@@ -22,6 +22,7 @@ import type { Blobs } from '@fling/api/blobs'
 import { HostUploads } from '@fling/api/blobs/host-uploads'
 import type { Config } from '@fling/api/config'
 import { buildDeps } from '@fling/api/deps'
+import { TableDocLog } from '@fling/api/doc-log/table'
 import { MemoryLiveHub } from '@fling/api/live-memory'
 import { TableRouteTable } from '@fling/api/route-table/table'
 import { Records } from '@fling/api/store/records'
@@ -76,6 +77,7 @@ export async function createGcpHost(opts: GcpHostOptions): Promise<GcpHost> {
   const mailer = smtpMailerFor(config)
   const deps = buildDeps(config, {
     store: new Records(table),
+    docLog: new TableDocLog(table),
     blobs,
     routeTable: routes,
     live,

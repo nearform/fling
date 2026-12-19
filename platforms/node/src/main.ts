@@ -33,6 +33,7 @@ import { fileURLToPath } from 'node:url'
 import { PGlite } from '@electric-sql/pglite'
 import { type Config, loadBaseConfig, secretsFromEnv } from '@fling/api/config'
 import { buildDeps } from '@fling/api/deps'
+import { TableDocLog } from '@fling/api/doc-log/table'
 import { MemoryLiveHub } from '@fling/api/live-memory'
 import { MAINTAIN_EVERY_MS } from '@fling/api/maintenance'
 import { TableRouteTable } from '@fling/api/route-table/table'
@@ -98,6 +99,7 @@ const servers = new NodeSiteServers({
 const mailer = smtpMailerFor(config)
 deps = buildDeps(config, {
   store: new Records(table),
+  docLog: new TableDocLog(table),
   blobs,
   routeTable: routes,
   live,

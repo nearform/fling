@@ -7,6 +7,7 @@
  */
 import type { Config } from '@fling/api/config'
 import { buildDeps } from '@fling/api/deps'
+import { TableDocLog } from '@fling/api/doc-log/table'
 import { TableRouteTable } from '@fling/api/route-table/table'
 import { Records } from '@fling/api/store/records'
 import type { Deps } from '@fling/api/types'
@@ -58,6 +59,7 @@ export function buildCloudflareDeps(
   const servers = siteServers(config, env, opts.serverBindings)
   const deps = buildDeps(config, {
     store: config.storeDriver === 'd1' ? new Records(table) : undefined,
+    docLog: config.storeDriver === 'd1' ? new TableDocLog(table) : undefined,
     blobs:
       config.storageDriver === 'r2'
         ? new R2Blobs(env.BUCKET, {

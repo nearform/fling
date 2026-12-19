@@ -140,6 +140,12 @@ const EXPECTED: Record<Action, Record<Access, string>> = {
   // Decision G: owners and admins read a site's data; publishers who aren't owners don't.
   'data.read': ownerReads,
   'data.write': changes,
+  // Who can suggest edits: its owners, and admins from their browser session.
+  'site.suggestions': changes,
+  // Off (the default, as here) lets nobody suggest; the levels are in `site.suggest` below.
+  'site.suggest': { public: '', private: '', restricted: '' },
+  // Taking suggestions in publishes: its owners and publishers, whatever the setting.
+  'suggestion.take': publishes,
 }
 
 /** A site as stored at each access level; `restricted` absent: a record from before them. */
@@ -514,6 +520,122 @@ describe('owners and publishers', () => {
     // An admin's key or token reads, and publishes only as a publisher.
     expect(can(adminToken, 'site.deploy', published)).toBe(true)
     expect(can(adminToken, 'site.settings', published)).toBe(false)
+  })
+})
+
+describe('site.suggest', () => {
+  type Level = NonNullable<PolicySite['suggest']>['level']
+  const NAMED = 'named@example.test'
+  const withSuggest = (
+    access: Access,
+    level: Level,
+    named: { emails?: string[]; groups?: string[] } = {}
+  ): PolicySite => ({
+    ...siteWith(access),
+    suggest: { level, emails: named.emails ?? [], groups: named.groups ?? [] },
+  })
+  const suggests = (actor: Actor, site: PolicySite) => can(actor, 'site.suggest', site)
+  const named: Actor = { kind: 'user', email: NAMED }
+  const inGroup: Actor = { kind: 'user', email: 'member@example.test', groups: ['g1'] }
+
+  /** Who may suggest at each level and access (LETTER), naming NAMED and the group g1 for `people`. */
+  const LEVELS: Record<Level, Record<Access, string>> = {
+    // Nobody, its owners and publishers included.
+    off: { public: '', private: '', restricted: '' },
+    // Its owners and publishers, and those named (below); an admin only if named.
+    people: { public: 'op', private: 'op', restricted: 'op' },
+    // Everyone signed in who can open it, except guests and share-link holders.
+    everyone: { public: 'opdtvm', private: 'opdtvm', restricted: 'opdtv' },
+  }
+
+  for (const level of ['off', 'people', 'everyone'] as const) {
+    for (const access of ACCESSES) {
+      it(`${level} on a ${access} site: ${LEVELS[level][access] || 'nobody'}`, () => {
+        const site = withSuggest(access, level, { emails: [NAMED], groups: ['g1'] })
+        for (const role of ROLES) {
+          expect({ role, may: suggests(actorFor[role], site) }).toEqual({
+            role,
+            may: LEVELS[level][access].includes(LETTER[role]),
+          })
+        }
+      })
+    }
+  }
+
+  it('people: those named by address or through a group, while they can open the site', () => {
+    const site = (access: Access) =>
+      withSuggest(access, 'people', { emails: [NAMED], groups: ['g1'] })
+    expect(suggests(named, site('private'))).toBe(true)
+    expect(suggests(inGroup, site('private'))).toBe(true)
+    expect(
+      suggests({ kind: 'user', email: 'member@example.test', groups: ['g2'] }, site('private'))
+    ).toBe(false)
+    expect(suggests(named, site('public'))).toBe(true)
+    // Named, but not in a restricted site's audience: they can't open it, so they can't suggest.
+    expect(suggests(named, site('restricted'))).toBe(false)
+    expect(
+      suggests(named, {
+        ...site('restricted'),
+        audience: { emails: [VIEWER, NAMED], groups: [] },
+      })
+    ).toBe(true)
+    // Naming nobody leaves the owners and publishers alone.
+    const nobodyNamed = withSuggest('private', 'people')
+    expect(suggests(actorFor.owner, nobodyNamed)).toBe(true)
+    expect(suggests(actorFor.publisher, nobodyNamed)).toBe(true)
+    expect(suggests(actorFor.member, nobodyNamed)).toBe(false)
+  })
+
+  it('a guest never suggests: named, in the audience, or on a public site open to everyone', () => {
+    const guest: Actor = { kind: 'user', email: GUEST, guest: true, groups: ['g1'] }
+    expect(suggests(guest, withSuggest('public', 'everyone'))).toBe(false)
+    expect(
+      suggests(guest, {
+        ...withSuggest('restricted', 'people', { emails: [GUEST], groups: ['g1'] }),
+        audience: { emails: [GUEST], groups: [] },
+      })
+    ).toBe(false)
+    expect(can(guest, 'site.view', withSuggest('public', 'everyone'))).toBe(true)
+  })
+
+  it('an admin suggests where the setting lets them as anyone, and only a named one at people', () => {
+    expect(suggests(adminSession, withSuggest('private', 'people'))).toBe(false)
+    expect(suggests(adminSession, withSuggest('private', 'people', { emails: [ADMIN] }))).toBe(true)
+    // On a restricted site an admin opens it only as an admin: audited, like opening it.
+    expect(byAdminOnly(adminSession, 'site.suggest', withSuggest('restricted', 'everyone'))).toBe(
+      true
+    )
+    expect(byAdminOnly(adminSession, 'site.suggest', withSuggest('private', 'everyone'))).toBe(
+      false
+    )
+  })
+
+  it('a Path takes the site’s setting; its publishers suggest on it, the site’s may not', () => {
+    const PATH_PUBLISHER = 'path-publisher@example.test'
+    const path = {
+      owners: { emails: [], groups: [] },
+      publishers: { emails: [PATH_PUBLISHER], groups: [] },
+    }
+    const user = (email: string) => ({ kind: 'user', email }) as const
+    const people = pathPolicySite(withSuggest('private', 'people'), path)
+    expect(suggests(user(PATH_PUBLISHER), people)).toBe(true)
+    expect(suggests(user(OWNER), people)).toBe(true)
+    expect(suggests(user(PUBLISHER), people)).toBe(false)
+    expect(can(user(PATH_PUBLISHER), 'suggestion.take', people)).toBe(true)
+    expect(can(user(PUBLISHER), 'suggestion.take', people)).toBe(false)
+    const off = pathPolicySite(withSuggest('private', 'off'), path)
+    expect(suggests(user(PATH_PUBLISHER), off)).toBe(false)
+    expect(suggests(user(OWNER), off)).toBe(false)
+  })
+
+  it('owners and publishers take suggestions in whatever the setting; nobody else does', () => {
+    for (const level of ['off', 'people', 'everyone'] as const) {
+      const site = withSuggest('public', level, { emails: [NAMED] })
+      expect(can(actorFor.owner, 'suggestion.take', site)).toBe(true)
+      expect(can(actorFor.publisher, 'suggestion.take', site)).toBe(true)
+      expect(can(named, 'suggestion.take', site)).toBe(false)
+      expect(can(adminSession, 'suggestion.take', site)).toBe(false)
+    }
   })
 })
 

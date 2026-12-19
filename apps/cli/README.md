@@ -179,7 +179,10 @@ does; see below).
   `--path <folder>` pulls one of the site's Paths, its files at the top of `dir`; `--version-id
   <id>` another version (owners and publishers). Anyone signed in who can open the site may pull it; only its owners and publishers
   may deploy. A folder that isn't empty needs `--force`. On a Fling without the `pull` capability
-  the CLI says so.
+  the CLI says so. For an owner or publisher, the pull splices in the edits people suggested on the
+  review page and lists them (`Took in 3 suggestions by Ana (1 stale, left out)`); deploying the
+  folder takes them in. `--no-suggestions` writes the published files. See
+  [Suggested edits](#suggested-edits).
 - **Fling never publishes dotfiles, gitignored files, secret files (keys, certs, credentials) or
   files that contain secrets; it stops and tells you which file and line.** There is no flag to
   override this, and the server enforces it too.
@@ -495,6 +498,24 @@ version, change what each thread asks for, deploy on the pulled base, reply to e
 what changed, and resolve it. The review page's **Hand to your agent** button copies a prompt that
 sends an AI assistant there.
 
+## Suggested edits
+
+On a Fling with suggested edits (the `suggestEdits` capability), people a site's owners choose can
+suggest changes to its html pages' text, lists and tables on the review page. A suggestion reaches
+the site only when an owner or publisher takes it in with a publish.
+
+| Command | |
+|---|---|
+| `fling suggestions <name>` | who can suggest, and the suggestions waiting (id, page, author, before → after; `stale` ones changed since and are left out) |
+| `fling suggestions <name> off\|people\|everyone [--email <emails...>] [--group <slugs...>]` | set who can suggest: nobody (the default), the owners and publishers plus the people and groups named, or everyone signed in who can open it. Paths follow the site's setting |
+| `fling suggestions <name> --reject <id>` | reject one (one you made is dropped instead); the next version credits it as rejected |
+
+To take them in: `fling pull <name> <dir>` splices the open suggestions into the files and lists
+them; check each against your source and make the same change there; then `fling deploy <dir>` on
+the version pulled says how many it took in. The review page's **Publish accepted** does the same
+from the browser. A publish of html that nobody can suggest edits to ends with a hint saying
+people could, with the site's URL.
+
 ## Forms
 
 A form collects structured feedback on a site's review page: a label per page, rubric scores, an
@@ -643,12 +664,17 @@ The MCP tools:
   site, the rest untouched, like `--path`. A folder pulled with `fling pull` or `fling_pull` deploys
   on the version pulled, like the CLI; `force: true` publishes over whatever is live.
 - `fling_pull`: downloads a site into a folder on this computer (default
-  `~/Documents/Claude/fling/<name>`) to change it and deploy it again with `fling_deploy`.
+  `~/Documents/Claude/fling/<name>`) to change it and deploy it again with `fling_deploy`, with the
+  site's open suggested edits spliced in for an owner or publisher (`suggestions: false` for the
+  published files); `fling_deploy` of the folder takes them in.
 - `fling_read_files`: a site's files inline, a page at a time, for reading without a download.
 - `fling_publish`: files passed inline, for content Claude wrote in the conversation. It has the same
   definition as the remote connector's tool; `path` publishes them as that Path of the site;
-  `base` (a version from `fling_read_files`) sends only the files that changed, and `remove` names
-  files to delete.
+  `base` (a version from `fling_read_files`) sends only the files that changed, `remove` names
+  files to delete, and `suggestions` the suggested edits `fling_read_files` spliced in that it
+  keeps.
+- `fling_set_suggestions`, `fling_suggestions_list` and `fling_suggestion_reject`: who can suggest
+  edits, what is waiting, and rejecting one, like `fling suggestions`.
 - `fling_upload_begin` and `fling_upload_finish`: a sandbox upload, for files Claude made in its
   cloud code-execution sandbox. Begin returns a script Claude runs there, which zips the files and
   uploads them to a signed URL on the Fling's host; finish publishes them. Claude's sandbox must be

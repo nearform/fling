@@ -397,6 +397,37 @@ did not address, and say why.
   it back. Only when the user asks. Nobody is notified; `fling_comments_list` shows each comment's
   reactions.
 
+## Suggested edits
+
+Where the Fling has the `suggestEdits` capability, people the site's owners choose can **suggest**
+edits to an html site's text, lists and tables on its review page. A suggestion never reaches the
+site until an owner or publisher takes it in with a publish. Always say "suggest", never "edit",
+for what reviewers do.
+
+- **The hint.** A publish of html pages that nobody can suggest edits to returns the hint
+  `suggestions_off` ("If you want people to suggest edits to this page in the browser, tell me
+  who: …"), with the site's URL. Pass it on once, with the URL, and only once a conversation. Never
+  turn suggesting on unasked: wait for the user to say who.
+- **Who can suggest.** `fling_set_suggestions { name, level, emails?, groups? }` (`fling suggestions
+  <name> off|people|everyone [--email …] [--group …]`): `off` (nobody, the default), `people` (the
+  owners and publishers plus the addresses and groups named; replaces the list) or `everyone`
+  (everyone signed in who can open it). Its Paths follow the site's setting.
+- **What is waiting.** `fling_suggestions_list { name, path? }` (`fling suggestions <name>`): each
+  suggestion's id, page, author, and the block before and after; `stale` ones changed since and
+  are left out.
+- **Taking them in.** `fling_pull { name }` splices the open suggestions into the files it writes
+  and lists them (`suggestions: false`, or `--no-suggestions`, for the published files). Check
+  each against the site's own source (where the user keeps it) and make the same change there, so
+  the next build keeps it. Then `fling_deploy` the pulled folder on its base: it takes them in and
+  credits them to the new version. Without the user's files: `fling_read_files { name }` returns
+  the files with the suggestions spliced in and their ids, and `fling_publish { name, base, files,
+  suggestions: [ids kept] }` takes them in.
+- **Rejecting.** `fling_suggestion_reject { name, id }` (`fling suggestions <name> --reject <id>`)
+  for one the user, or your check against the source, disagrees with; undo it in the pulled folder
+  first. The next version credits it as rejected.
+- Owners and publishers can also take suggestions in on the review page with **Publish accepted**,
+  or copy instructions for you with **Copy for your agent**.
+
 ## Structured feedback (forms)
 
 When the Fling has forms (the forms tools are listed), a site can carry a **form**: a JSON Schema

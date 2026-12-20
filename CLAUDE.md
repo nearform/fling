@@ -53,9 +53,10 @@ pnpm --filter <package> test                    # one package's vitest
 pnpm gate                                       # lint, terraform, typecheck, test, build, e2e: what CI runs
 ```
 
-Run `pnpm gate` before every commit. CI runs exactly its parts, as parallel jobs, and adds only
-DynamoDB Local and MinIO. Those suites skip locally unless you start the services
-(`platforms/aws/tests/services.ts`).
+Run `pnpm gate` before every commit. CI runs exactly its parts, as parallel jobs, and adds local
+stand-ins for the cloud services: DynamoDB Local, MinIO, Postgres, the Cosmos DB emulator, Azurite,
+the Firestore emulator and fake-gcs-server. Those suites skip locally unless you start the services
+(each platform's `tests/services.ts`).
 
 ## Architecture rules
 
@@ -79,7 +80,7 @@ Fling runs on several clouds and is not tied to any one instance. Every change k
   instance from `/.well-known/fling`. No instance's domain, email, logo or colour appears in the
   code.
 - **Every platform passes everything.** A feature is done when the conformance suites pass on every
-  adapter and the e2e scenario (`packages/e2e/src/scenario.ts`) covers it on both local runtimes.
+  adapter and the e2e scenario (`packages/e2e/src/scenario.ts`) covers it on every local runtime.
 
 ## Writing code, comments and docs
 

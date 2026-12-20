@@ -6,9 +6,17 @@ packages:
 onlyBuiltDependencies:
   - esbuild
 # Patched versions of transitive dependencies whose parents pin a vulnerable one: miniflare (undici,
-# sharp) and the CLI's .mcpb packer (zod 3, tmp). Drop an entry once its parent ships the fix.
+# sharp, ws), the CLI's .mcpb packer (zod 3, tmp, node-forge), the MCP SDK (cross-spawn),
+# jsonwebtoken and sharp (semver), and drizzle-kit's esbuild-kit (esbuild). Drop an entry once its
+# parent ships the fix.
 overrides:
   undici@<7.30.1: ^7.30.1
   sharp@<0.35.5: ^0.35.5
   tmp@<0.2.6: ^0.2.7
   '@anthropic-ai/mcpb>zod': ^4.6.7
+  cross-spawn@<7.1.1: ^7.1.1
+  semver@>=6.0.0 <6.3.2: ^6.3.2
+  semver@>=7.0.0 <7.8.6: ^7.8.6
+  ws@>=8.0.0 <8.23.0: ^8.23.0
+  node-forge@<1.4.4: ^1.4.4
+  '@esbuild-kit/core-utils>esbuild': ^0.25.0

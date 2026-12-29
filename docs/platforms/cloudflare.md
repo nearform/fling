@@ -149,7 +149,7 @@ There is no Terraform. Two scripts and the rendered wrangler config own the infr
 - **Stale route reads.** A changed or deleted route can be served from KV for its propagation
   time. A rollback or a revoked share link is not instant at every location.
 - **Watching maintenance and storage.** The Worker has Workers Logs on (`observability` in
-  `wrangler.jsonc`), so its JSON log lines can be searched in the dashboard: **Workers & Pages →
+  `wrangler.jsonc`) unless the deploy config sets `WORKERS_LOGS` to `false`, so its JSON log lines can be searched in the dashboard: **Workers & Pages →
   the Worker → Observability**, filtered on the message text. `maintenance lap` (with `lapMs`)
   is logged when maintenance has gone round every site, as on AWS (whose module saves Logs
   Insights queries for it, `platforms/aws/DEPLOY.md`, Saved queries); **Admin → Routes** shows

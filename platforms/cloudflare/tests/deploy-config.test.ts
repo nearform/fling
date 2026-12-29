@@ -140,6 +140,21 @@ describe('renderWranglerConfig', () => {
   })
 })
 
+describe('WORKERS_LOGS', () => {
+  const base = config({ ALLOWED_EMAIL_DOMAINS: 'example.test' })
+  const observability = (extra: object) =>
+    renderWranglerConfig(readJsonc(TEMPLATE), { ...base, ...extra }, '/tmp/out').observability
+
+  it('is on unless false, and refuses anything but a boolean', () => {
+    expect(observability({})).toEqual({ enabled: true })
+    expect(observability({ WORKERS_LOGS: true })).toEqual({ enabled: true })
+    expect(observability({ WORKERS_LOGS: false })).toEqual({ enabled: false })
+    expect(() => checkDeployConfig({ ...base, WORKERS_LOGS: 'false' })).toThrow(
+      /WORKERS_LOGS must be true or false/
+    )
+  })
+})
+
 describe('MAIL', () => {
   type Rendered = Record<string, unknown> & {
     vars: Record<string, string>

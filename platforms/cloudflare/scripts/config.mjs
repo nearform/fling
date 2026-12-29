@@ -56,7 +56,8 @@ export const DEPLOY_KEYS = {
 
 /**
  * Optional keys: `SITE_COOKIE_ZONE_ONLY_FLING` (true: every host in ZONE_NAME is this Fling, so the
- * site cookie may be set on the zone apex; see checkSiteCookieDomain), `INSTANCE`, `MAIL`.
+ * site cookie may be set on the zone apex; see checkSiteCookieDomain), `WORKERS_LOGS` (false: Workers
+ * Logs, billed per event, is off), `INSTANCE`, `MAIL`.
  */
 
 export function checkDeployConfig(config) {
@@ -81,6 +82,9 @@ export function checkDeployConfig(config) {
     throw new Error('the app host and SITES_DOMAIN must both be in ZONE_NAME')
   }
   checkSiteCookieDomain(config, origin.hostname)
+  if (config.WORKERS_LOGS !== undefined && typeof config.WORKERS_LOGS !== 'boolean') {
+    throw new Error('CF_DEPLOY_CONFIG.WORKERS_LOGS must be true or false')
+  }
   const instance = config.INSTANCE ?? {}
   if (typeof instance !== 'object' || Array.isArray(instance)) {
     throw new Error('CF_DEPLOY_CONFIG.INSTANCE must be an object of ENV_STYLE keys')
@@ -302,6 +306,7 @@ export function renderWranglerConfig(template, config, outDir) {
     },
     triggers: mail.triggers,
   }
+  if (config.WORKERS_LOGS === false) out.observability = { enabled: false }
   delete out.worker_loaders
   delete out.ratelimits
   Object.assign(out, serversConfig(template, config.INSTANCE))

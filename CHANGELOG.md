@@ -13,6 +13,8 @@ Up to 0.6.0, each release was the CLI's alone (tagged `cli-v<version>`).
 
 ## Unreleased
 
+- **Workers Logs can be turned off on Cloudflare.** `"WORKERS_LOGS": false` in the deploy config stops the Worker's log lines being kept in the dashboard, which bills per event. It stays on by default, and `wrangler tail` shows live logs either way.
+
 ## 0.29.0 (2026-12-19)
 
 - **Admins can end one person's access.** Admin → Users → **End access** signs the person out everywhere (browser sessions, CLI and CI keys, connected apps, site cookies) and keeps them out, even where the email policy, `ADMIN_EMAILS` or an invitation admits them, until **Restore access**. Their sites and data stay. Both are audited (`access.end`, `access.restore`), need the admin's browser session, and Restore lets them sign in afresh while everything issued before the end stays ended. `GET /api/admin/users` gains `denied`.

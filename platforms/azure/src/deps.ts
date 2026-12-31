@@ -15,6 +15,7 @@ import { TableRouteTable } from '@fling/api/route-table/table'
 import { Records } from '@fling/api/store/records'
 import type { Deps } from '@fling/api/types'
 import { CachedRouteTable } from '@fling/platform-node/route-table/cached'
+import { webhookFetchFor } from '@fling/platform-node/webhook-fetch'
 import { AzureBlobs } from './blobs/blob.ts'
 import { type PubSubConnections, WebPubSubLiveHub } from './live.ts'
 import { type AcsClient, AcsMailer } from './mail/acs.ts'
@@ -81,6 +82,7 @@ export function buildAzureDeps(config: Config, clients: AzureClients): AzureDeps
     routeTable: new CachedRouteTable(new TableRouteTable(table)),
     ...(live ? { live } : {}),
     ...(mailer ? { mailer } : {}),
+    webhookFetch: webhookFetchFor(config),
   })
   return { deps, table, uploads, ...(live ? { live } : {}) }
 }

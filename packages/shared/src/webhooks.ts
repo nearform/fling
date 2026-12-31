@@ -4,8 +4,8 @@
 // A webhook belongs to a site and covers its root and every Path. For each change it subscribes
 // to, Fling POSTs one JSON message (a **webhook event**, `WebhookEventSchema`), signed to the
 // Standard Webhooks spec with a secret Fling generated. Every message names the Path it happened
-// in (`path`, or null at the site's root) and the page (`page`, as the review page names pages:
-// `/PAY-412/`), so one webhook serves a site with many Paths and the receiver routes on `path`.
+// in (`path`, or null at the site's root) and the page (`page`, a path on the site without its
+// leading or trailing `/`: `PAY-412`, `""` for the home page), so one webhook serves a site with many Paths and the receiver routes on `path`.
 //
 // The payload is frozen when the change happens: a retry sends the same bytes, under the same
 // `id` (the `webhook-id` header), so a receiver deduplicates on it.
@@ -160,7 +160,11 @@ const envelope = {
   site: z.object({ name: z.string(), url: z.string() }),
   /** the Path's folder it happened in, or null at the site's root */
   path: z.string().nullable(),
-  /** the page, as the review page names it (`/PAY-412/`), or null when it is about no page */
+  /**
+   * the page, as a path on the site without its leading or trailing `/` (`PAY-412`,
+   * `PAY-412/intro.html`, `""` for the site's home page), or null when it is about no page
+   * (`version.live`)
+   */
   page: z.string().nullable(),
   actor: WebhookActorSchema,
 }

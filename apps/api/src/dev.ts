@@ -12,7 +12,8 @@
  * (MemoryLiveHub): the API server also accepts `GET /api/live?ticket=` WebSocket upgrades, and
  * LIVE_URL points straight at it (the UI dev server needn't proxy sockets). With a mail driver
  * (MAIL_DRIVER=file, MAIL_FROM), the notifications outbox drains every minute, as the platforms'
- * ticks drain it, and `POST /dev/notify/drain` drains it at once. Site servers (SERVERS, on here
+ * ticks drain it, and `POST /dev/notify/drain` drains it at once; with WEBHOOKS on, the webhook
+ * outbox the same way. Site servers (SERVERS, on here
  * for members unless set) run as Node child processes (servers/node/runtime.ts): an invoke from
  * the edge harness goes to the version's server through the core's shell (servers/shell.ts), and
  * their logs are kept in memory. A view a page's beacon reports (SITE_SEEN_PATH, an invoke with no
@@ -58,6 +59,8 @@ import { seenAnswer } from './sites-host.ts'
 import { Records } from './store/records.ts'
 import { FileTable } from './table/file.ts'
 import type { Deps } from './types.ts'
+import { drainWebhooks } from './webhooks/drain.ts'
+import { webhooksOn } from './webhooks/sign.ts'
 
 const API_PORT = Number(process.env.PORT ?? 47101)
 const SITES_PORT = Number(process.env.SITES_PORT ?? 47102)
@@ -105,6 +108,9 @@ const env = {
   SITE_COOKIE_DOMAIN: 'fling.lvh.me',
   // Site servers run here as Node child processes (NodeSiteServers); SERVERS=off turns them off.
   SERVERS: 'members',
+  // Site webhooks, which may call receivers on this machine (http://, loopback).
+  WEBHOOKS: 'on',
+  WEBHOOKS_ALLOW_PRIVATE: 'on',
   ...process.env,
   SESSION_SECRET: process.env.SESSION_SECRET ?? devSecrets.session,
   SITE_HMAC_KEY: process.env.SITE_HMAC_KEY ?? devSecrets.siteHmac,
@@ -155,10 +161,15 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 }
 await routeTable.put(SITE_HMAC_KVS_KEY, config.secrets.siteHmacKey)
 
-// The notifications outbox's tick, every minute as on the platforms (with a mail driver set).
+// The outboxes' tick, every minute as on the platforms (with a mail driver set, or webhooks on).
 if (deps.mailer) {
   setInterval(() => {
     drain(deps).catch(err => console.error('notify drain failed', err))
+  }, 60_000)
+}
+if (webhooksOn(config)) {
+  setInterval(() => {
+    drainWebhooks(deps).catch(err => console.error('webhook drain failed', err))
   }, 60_000)
 }
 

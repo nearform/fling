@@ -37,7 +37,13 @@ import { TableDocLog } from '@fling/api/doc-log/table'
 import { MemoryLiveHub } from '@fling/api/live-memory'
 import { MAINTAIN_EVERY_MS } from '@fling/api/maintenance'
 import { TableRouteTable } from '@fling/api/route-table/table'
-import { purgeExpiredExtra, runMigrationJob, runTick, type TickExtras } from '@fling/api/runtime'
+import {
+  notifyTickOn,
+  purgeExpiredExtra,
+  runMigrationJob,
+  runTick,
+  type TickExtras,
+} from '@fling/api/runtime'
 import { MemoryServerLogs } from '@fling/api/servers/memory-logs'
 import { NodeSiteServers } from '@fling/api/servers/node'
 import { restartOptions } from '@fling/api/servers/node/restart'
@@ -51,6 +57,7 @@ import { smtpMailerFor } from './mail/smtp.ts'
 import { CachedRouteTable } from './route-table/cached.ts'
 import { pgDatabase, pgliteDatabase, pgPoolConfig } from './table/database.ts'
 import { PostgresTable } from './table/postgres.ts'
+import { webhookFetchFor } from './webhook-fetch.ts'
 
 /** The drivers this process implements, whatever the environment names (and the store it names). */
 export const NODE_DRIVERS = {
@@ -106,6 +113,7 @@ deps = buildDeps(config, {
   fsRoot,
   serverLogs,
   ...(mailer ? { mailer } : {}),
+  webhookFetch: webhookFetchFor(config),
   ...(config.servers.publish.kind === 'off' ? {} : { servers }),
   // Servers reach their site data at the app origin, with their token (SITE_DATA_KEY).
   serverData: { table, origin: config.appOrigin },
@@ -144,7 +152,7 @@ console.log(
 const ready = deps
 const timers = [
   // The runtime logs a failed tick; the next one tries again.
-  ...(ready.mailer
+  ...(notifyTickOn(ready)
     ? [setInterval(() => void runTick(ready, 'notify').catch(() => {}), 60_000)]
     : []),
   setInterval(

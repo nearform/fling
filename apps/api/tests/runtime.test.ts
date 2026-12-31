@@ -91,7 +91,7 @@ describe('runTick', () => {
     const lines = logLines()
     const { deps } = setup({ mail: MAIL })
     const notify = await runTick(deps, 'notify')
-    expect(notify.result).toMatchObject({ complete: true, sent: 0 })
+    expect(notify.result).toMatchObject({ mail: { complete: true, sent: 0 }, webhooks: false })
     const maintain = await runTick(deps, 'maintain')
     expect(maintain.result).toMatchObject({ partial: false, revocations: 0 })
     expect(lines).toContainEqual(expect.objectContaining({ level: 'info', msg: 'notify drain' }))
@@ -100,12 +100,30 @@ describe('runTick', () => {
     )
   })
 
-  it('skips notify without a mailer, and runs maintain on every instance', async () => {
+  it('skips notify with neither mail nor webhooks, and runs maintain on every instance', async () => {
     const lines = logLines()
     const { deps } = setup()
     expect((await runTick(deps, 'notify')).result).toBeNull()
     expect(lines.some(l => l.msg === 'notify drain')).toBe(false)
     expect((await runTick(deps, 'maintain')).result).toMatchObject({ partial: false })
+  })
+
+  it('drains webhooks on notify without a mailer, logged under their own msg', async () => {
+    const lines = logLines()
+    const { deps } = setup({ webhooks: true })
+    const notify = await runTick(deps, 'notify')
+    expect(notify.result).toMatchObject({ mail: false, webhooks: { complete: true, sent: 0 } })
+    expect(lines).toContainEqual(expect.objectContaining({ level: 'info', msg: 'webhook drain' }))
+    expect(lines.some(l => l.msg === 'notify drain')).toBe(false)
+  })
+
+  it('runs both drains when one fails, then fails', async () => {
+    const lines = logLines()
+    const { deps } = setup({ mail: MAIL, webhooks: true })
+    vi.spyOn(deps.store, 'getWebhookCursor').mockRejectedValue(new RangeError('down'))
+    await expect(runTick(deps, 'notify')).rejects.toThrow('down')
+    expect(lines).toContainEqual(expect.objectContaining({ level: 'info', msg: 'notify drain' }))
+    expect(lines).toContainEqual({ level: 'error', msg: 'webhook drain failed', err: 'RangeError' })
   })
 
   it('runs each extra on its own: one that fails hides neither the others nor the result', async () => {

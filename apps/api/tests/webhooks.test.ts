@@ -3,12 +3,31 @@
  * with the Path it happened in, the message frozen as it was; a retried request queues it once;
  * nothing is queued while an admin impersonates the actor, nor read at all while the instance has
  * webhooks off.
+ *
+ * Their delivery (webhooks/drain.ts, sign.ts, url.ts): signed to the Standard Webhooks spec (its
+ * reference vector, and verified here as a receiver would), retried with backoff, given up, the
+ * webhook turned off after a streak of give-ups, each delivery sent once under its lease, and the
+ * URLs a webhook may not call.
  */
+import { createHmac } from 'node:crypto'
 import { blockInFile, hash } from '@fling/doc/html'
 import { type FormsConfigInput, type WebhookEvent, WebhookEventSchema } from '@fling/shared'
 import { describe, expect, it, vi } from 'vitest'
-import { minuteOf, type SiteRecord, type WebhookRecord } from '../src/store/types.ts'
-import { emitWebhook, webhookEventId } from '../src/webhooks/emit.ts'
+import {
+  minuteOf,
+  type SiteRecord,
+  type WebhookDeliveryRecord,
+  type WebhookRecord,
+} from '../src/store/types.ts'
+import {
+  drainWebhooks,
+  WEBHOOK_DISABLE_AFTER,
+  WEBHOOK_MAX_ATTEMPTS,
+  WEBHOOK_RETRY_MINUTES,
+} from '../src/webhooks/drain.ts'
+import { emitWebhook, messagePage, webhookEventId } from '../src/webhooks/emit.ts'
+import { newWebhookSecret, sealWebhookSecret, signWebhook } from '../src/webhooks/sign.ts'
+import { isPrivateAddress, webhookUrlProblem } from '../src/webhooks/url.ts'
 import { APP_ORIGIN, api, createUser, type Env, file, json, setup, upload } from './helpers.ts'
 
 const ALICE = 'alice@example.test'
@@ -124,7 +143,7 @@ describe('what each action emits', () => {
       type: 'comment.created',
       site: { name: 'team', url: 'https://team.fling.test/' },
       path: null,
-      page: '/',
+      page: '',
       actor: { kind: 'user', email: BOB, name: 'Alice' },
       data: {
         commentId: root.id,
@@ -136,7 +155,7 @@ describe('what each action emits', () => {
     expect(events[0]?.id).toMatch(/^evt_[0-9a-f]{32}$/)
     expect(events[1]).toMatchObject({
       path: 'wk44',
-      page: '/wk44/',
+      page: 'wk44',
       data: { commentId: onPath.id, url: 'https://team.fling.test/wk44/' },
     })
     expect(events[2]).toMatchObject({
@@ -153,7 +172,7 @@ describe('what each action emits', () => {
     expect((await queued()).map(e => e.type)).toEqual(['response.created'])
     expect((await ofType('response.created'))[0]).toMatchObject({
       path: 'wk44',
-      page: '/wk44/',
+      page: 'wk44',
       data: { formId: 'label', responseId: first.id, answers: { verdict: 'pass' } },
     })
     env.advance(1000)
@@ -202,7 +221,7 @@ describe('what each action emits', () => {
     const dropped = await suggest(1, 'Week 1')
     expect((await ofType('suggestion.created'))[0]).toMatchObject({
       path: 'wk44',
-      page: '/wk44/',
+      page: 'wk44',
       actor: { kind: 'user', email: BOB },
       data: {
         suggestionId: dropped,
@@ -233,7 +252,7 @@ describe('what each action emits', () => {
     expect(await ofType('suggestion.taken')).toEqual([
       expect.objectContaining({
         path: 'wk44',
-        page: '/wk44/',
+        page: 'wk44',
         actor: expect.objectContaining({ email: ALICE }),
         data: {
           suggestionId: taken,
@@ -269,6 +288,17 @@ describe('what each action emits', () => {
       [null, { versionId: v1, cause: 'rollback', previousVersionId: v2 }],
       [null, { versionId: v2, cause: 'rollback', previousVersionId: v1 }],
       [null, { versionId: v1, cause: 'rollback', previousVersionId: v2 }],
+    ])
+  })
+})
+
+describe('a message names its page', () => {
+  it('as a path on the site, without its leading or trailing slash', () => {
+    expect(['/PAY-412/', '/PAY-412/intro.html', '/', '/notes.html'].map(messagePage)).toEqual([
+      'PAY-412',
+      'PAY-412/intro.html',
+      '',
+      'notes.html',
     ])
   })
 })
@@ -363,5 +393,391 @@ describe('which webhooks hear of it', () => {
       true
     )
     error.mockRestore()
+  })
+})
+
+// --- delivery --------------------------------------------------------------------------------
+
+interface Received {
+  url: string
+  headers: Record<string, string>
+  body: string
+  redirect: RequestRedirect | undefined
+}
+
+/**
+ * Alice's `team` with webhook `w1` (a real sealed secret) and a receiver standing in for fetch:
+ * `answer` says what it answers each request (default 200).
+ */
+async function receiving(overrides = {}) {
+  const env = setup({ webhooks: true, ...overrides })
+  const alice = await createUser(env, ALICE)
+  await deploy(env, alice.key, [file('index.html', PAGE)])
+  const site = (await env.store.findSite('team')) as SiteRecord
+  const secret = newWebhookSecret()
+  await env.store.putWebhook(
+    webhook(site, { secret: sealWebhookSecret(env.deps, site.id, 'w1', secret) }),
+    null
+  )
+  const received: Received[] = []
+  const receiver = {
+    answer: (_n: number): Response | Promise<Response> => new Response('ok'),
+  }
+  env.deps.webhookFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    received.push({
+      url: String(url),
+      headers: Object.fromEntries(new Headers(init?.headers).entries()),
+      body: String(init?.body),
+      redirect: init?.redirect,
+    })
+    return receiver.answer(received.length)
+  }) as typeof fetch
+  /** Queue one event (`cause` makes its id) for every webhook, due now. */
+  const queue = async (cause = 'e1', webhookIds = ['w1']) => {
+    const id = webhookEventId('version.live', cause)
+    const body = JSON.stringify({ id, type: 'version.live', cause })
+    await env.store.queueWebhookDeliveries(
+      site.id,
+      id,
+      webhookIds.map(webhookId => ({
+        siteId: site.id,
+        webhookId,
+        eventId: id,
+        type: 'version.live' as const,
+        body,
+        createdAt: env.deps.clock.now().toISOString(),
+      })),
+      minuteOf(env.deps.clock.now())
+    )
+    return { id, body }
+  }
+  /** Drain as a tick would, until the walk has caught up with the clock. */
+  const drain = async () => {
+    const total = { sent: 0, retrying: 0, givenUp: 0, dropped: 0, disabled: 0 }
+    for (let i = 0; i < 10; i++) {
+      const r = await drainWebhooks(env.deps)
+      for (const k of Object.keys(total) as (keyof typeof total)[]) total[k] += r[k]
+      if (r.complete) break
+    }
+    return total
+  }
+  /** Move the clock on and drain. */
+  const later = async (minutes: number) => {
+    env.advance(minutes * 60_000)
+    return drain()
+  }
+  const logs = () => env.store.listWebhookLogs(site.id, 'w1', 50)
+  return { env, site, secret, received, receiver, queue, drain, later, logs }
+}
+
+describe('signing', () => {
+  it('matches the Standard Webhooks reference vector', async () => {
+    expect(
+      await signWebhook(
+        'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw',
+        'msg_p5jXN8AQM9LWM0D4loKWxJek',
+        1614265330,
+        '{"test": 2432232314}'
+      )
+    ).toBe('v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=')
+  })
+
+  it('makes secrets of 32 random bytes, whsec_ and base64', () => {
+    const a = newWebhookSecret()
+    expect(a).toMatch(/^whsec_[A-Za-z0-9+/]{43}=$/)
+    expect(Buffer.from(a.slice(6), 'base64')).toHaveLength(32)
+    expect(newWebhookSecret()).not.toBe(a)
+  })
+})
+
+describe('delivery', () => {
+  it('POSTs the frozen message, signed, and a receiver verifies it with the secret', async () => {
+    const { env, secret, received, queue, later, logs, site } = await receiving()
+    const { id, body } = await queue()
+    expect(await later(2)).toMatchObject({ sent: 1, retrying: 0 })
+    expect(received).toHaveLength(1)
+    const [got] = received as [Received]
+    expect(got.url).toBe('https://hooks.example.test/fling')
+    expect(got.body).toBe(body)
+    expect(got.redirect).toBe('manual')
+    expect(got.headers['content-type']).toBe('application/json')
+    expect(got.headers['webhook-id']).toBe(id)
+    const ts = got.headers['webhook-timestamp'] as string
+    expect(Number(ts)).toBe(Math.floor(env.deps.clock.now().getTime() / 1000))
+    // As a receiver verifies it: HMAC-SHA256 under the secret's bytes, of id.timestamp.body.
+    const key = Buffer.from(secret.slice('whsec_'.length), 'base64')
+    const expected = createHmac('sha256', key).update(`${id}.${ts}.${got.body}`).digest('base64')
+    expect(got.headers['webhook-signature']).toBe(`v1,${expected}`)
+    // Done: gone from the outbox, logged, and the webhook's last delivery recorded.
+    expect(await later(1)).toMatchObject({ sent: 0 })
+    expect(received).toHaveLength(1)
+    expect(await logs()).toEqual([
+      expect.objectContaining({ eventId: id, attempt: 1, ok: true, status: 200 }),
+    ])
+    expect(await env.store.getWebhook(site.id, 'w1')).toMatchObject({
+      failures: 0,
+      lastDelivery: { ok: true, status: 200 },
+    })
+  })
+
+  it('retries after 1, 5, 15, 60, 180 and 360 minutes, then gives up', async () => {
+    const { env, site, received, receiver, queue, later, logs } = await receiving()
+    receiver.answer = n =>
+      n === 1
+        ? new Response(null, { status: 302, headers: { location: '/x' } })
+        : new Response(null, { status: 503 })
+    await queue()
+    expect(await later(2)).toMatchObject({ retrying: 1 })
+    for (const [i, wait] of WEBHOOK_RETRY_MINUTES.entries()) {
+      // Not before its time.
+      await later(wait - 1)
+      expect(received).toHaveLength(i + 1)
+      const last = i === WEBHOOK_RETRY_MINUTES.length - 1
+      // The walk stays a little behind the clock (outbox.ts LAG_MS).
+      expect(await later(3)).toMatchObject(last ? { givenUp: 1 } : { retrying: 1 })
+      expect(received).toHaveLength(i + 2)
+    }
+    expect(received).toHaveLength(WEBHOOK_MAX_ATTEMPTS)
+    await later(24 * 60)
+    expect(received).toHaveLength(WEBHOOK_MAX_ATTEMPTS)
+    const attempts = (await logs()).reverse()
+    expect(attempts.map(a => a.attempt)).toEqual(
+      Array.from({ length: WEBHOOK_MAX_ATTEMPTS }, (_, i) => i + 1)
+    )
+    expect(attempts[0]).toMatchObject({ ok: false, status: 302, error: 'redirect' })
+    expect(attempts[1]).toMatchObject({ ok: false, status: 503 })
+    expect(await env.store.getWebhook(site.id, 'w1')).toMatchObject({
+      active: true,
+      failures: 1,
+      lastDelivery: { ok: false, status: 503 },
+    })
+  })
+
+  it('a network failure is retried like any other', async () => {
+    const { received, receiver, queue, later, logs } = await receiving()
+    receiver.answer = n => {
+      if (n === 1) throw new TypeError('fetch failed')
+      return new Response('ok')
+    }
+    await queue()
+    expect(await later(2)).toMatchObject({ retrying: 1 })
+    expect(await later(3)).toMatchObject({ sent: 1 })
+    expect(received).toHaveLength(2)
+    expect((await logs()).map(l => [l.attempt, l.ok, l.error])).toEqual([
+      [2, true, undefined],
+      [1, false, 'network'],
+    ])
+  })
+
+  it(`turns the webhook off after ${WEBHOOK_DISABLE_AFTER} give-ups in a row`, async () => {
+    const { env, site, received, receiver, queue, later } = await receiving()
+    receiver.answer = () => new Response(null, { status: 500 })
+    await env.store.recordWebhookDelivery(
+      site.id,
+      'w1',
+      { at: env.deps.clock.now().toISOString(), ok: false, status: 500 },
+      'keep'
+    )
+    // One give-up short of the streak.
+    for (let i = 0; i < WEBHOOK_DISABLE_AFTER - 1; i++) {
+      await env.store.recordWebhookDelivery(
+        site.id,
+        'w1',
+        { at: env.deps.clock.now().toISOString(), ok: false, status: 500 },
+        'add'
+      )
+    }
+    // A delivery on its last attempt.
+    await queue()
+    const [due] = await env.store.listDueWebhookDeliveries(minuteOf(env.deps.clock.now()))
+    const now = env.deps.clock.now()
+    const leased = await env.store.leaseWebhookDelivery(
+      due as WebhookDeliveryRecord,
+      now.toISOString(),
+      new Date(now.getTime() + 60_000).toISOString()
+    )
+    await env.store.rescheduleWebhookDelivery(
+      leased as WebhookDeliveryRecord,
+      minuteOf(new Date(now.getTime() + 60_000)),
+      WEBHOOK_MAX_ATTEMPTS - 1
+    )
+    expect(await later(3)).toMatchObject({ givenUp: 1, disabled: 1 })
+    expect(await env.store.getWebhook(site.id, 'w1')).toMatchObject({
+      active: false,
+      disabledReason: 'failing',
+      failures: WEBHOOK_DISABLE_AFTER,
+    })
+    // Off, its deliveries are dropped unsent; a test still goes, so an owner can try it.
+    await queue('e2')
+    expect(await later(2)).toMatchObject({ dropped: 1, sent: 0 })
+    expect(received).toHaveLength(1)
+  })
+
+  it('a success resets the streak', async () => {
+    const { env, site, queue, later } = await receiving()
+    await env.store.recordWebhookDelivery(
+      site.id,
+      'w1',
+      { at: env.deps.clock.now().toISOString(), ok: false },
+      'add'
+    )
+    await queue()
+    await later(2)
+    expect((await env.store.getWebhook(site.id, 'w1'))?.failures).toBe(0)
+  })
+
+  it('drops deliveries to a webhook that is gone', async () => {
+    const { env, site, received, queue, later } = await receiving()
+    await queue()
+    await env.store.deleteWebhook(site.id, 'w1')
+    expect(await later(2)).toMatchObject({ dropped: 1 })
+    expect(received).toEqual([])
+    expect(await env.store.listDueWebhookDeliveries(minuteOf(env.deps.clock.now()))).toEqual([])
+  })
+
+  it('refuses at send time a URL the instance no longer allows', async () => {
+    const { env, site, received, queue, later, logs } = await receiving()
+    const w = (await env.store.getWebhook(site.id, 'w1')) as WebhookRecord
+    await env.store.putWebhook(
+      { ...w, url: 'https://team.fling.test/hook', updatedAt: 'x' },
+      w.updatedAt
+    )
+    await queue()
+    expect(await later(2)).toMatchObject({ retrying: 1 })
+    expect(received).toEqual([])
+    expect((await logs())[0]).toMatchObject({ ok: false, error: 'url_refused' })
+  })
+})
+
+describe('leases', () => {
+  it('overlapping drains send each delivery once', async () => {
+    const { env, received, receiver, queue } = await receiving()
+    receiver.answer = () => new Promise(r => setTimeout(() => r(new Response('ok')), 20))
+    await queue('e1')
+    await queue('e2')
+    env.advance(120_000)
+    const results = await Promise.all([
+      drainWebhooks(env.deps),
+      drainWebhooks(env.deps),
+      drainWebhooks(env.deps),
+    ])
+    expect(results.reduce((n, r) => n + r.sent, 0)).toBe(2)
+    expect(received.map(r => r.headers['webhook-id']).sort()).toEqual(
+      [webhookEventId('version.live', 'e1'), webhookEventId('version.live', 'e2')].sort()
+    )
+  })
+
+  it('a delivery another drain holds waits, and holds the cursor, until its lease runs out', async () => {
+    const { env, received, queue, drain, later } = await receiving()
+    await queue()
+    const [due] = await env.store.listDueWebhookDeliveries(minuteOf(env.deps.clock.now()))
+    const now = env.deps.clock.now()
+    await env.store.leaseWebhookDelivery(
+      due as WebhookDeliveryRecord,
+      now.toISOString(),
+      new Date(now.getTime() + 5 * 60_000).toISOString()
+    )
+    env.advance(120_000)
+    const held = await drainWebhooks(env.deps)
+    expect(held).toMatchObject({ sent: 0, complete: false })
+    expect(held.cursor === null || held.cursor < (due as WebhookDeliveryRecord).due).toBe(true)
+    expect(received).toEqual([])
+    await drain()
+    expect(received).toEqual([])
+    expect(await later(4)).toMatchObject({ sent: 1 })
+    expect(received).toHaveLength(1)
+  })
+
+  it('a drain whose lease was taken over changes nothing it no longer holds', async () => {
+    const { env, site, received, receiver, queue } = await receiving()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await queue()
+    env.advance(120_000)
+    // While the receiver takes its time, the lease runs out and another drain takes it over.
+    receiver.answer = async () => {
+      const [due] = await env.store.listDueWebhookDeliveries(
+        minuteOf(new Date(env.deps.clock.now().getTime() - 120_000))
+      )
+      env.advance(6 * 60_000)
+      const now = env.deps.clock.now()
+      await env.store.leaseWebhookDelivery(
+        due as WebhookDeliveryRecord,
+        now.toISOString(),
+        new Date(now.getTime() + 5 * 60_000).toISOString()
+      )
+      return new Response('ok')
+    }
+    await drainWebhooks(env.deps)
+    expect(received).toHaveLength(1)
+    expect(warn.mock.calls.some(([l]) => String(l).includes('webhook delivery lease lost'))).toBe(
+      true
+    )
+    // The one holding it now still has it.
+    const left = await env.store.listDueWebhookDeliveries(
+      minuteOf(new Date(env.deps.clock.now().getTime() - 6 * 60_000 - 120_000))
+    )
+    expect(left).toEqual([expect.objectContaining({ state: 'leased', siteId: site.id })])
+    warn.mockRestore()
+  })
+})
+
+describe('where a webhook may point', () => {
+  const config = {
+    appOrigin: 'https://fling.test',
+    sitesDomain: 'sites.fling.test',
+    webhooksAllowPrivate: false,
+  }
+  it.each([
+    ['https://hooks.example.test/fling', null],
+    ['https://93.184.216.34/hook', null],
+    ['https://[2606:4700::1111]/hook', null],
+    ['http://hooks.example.test/fling', 'https://'],
+    ['ftp://hooks.example.test/', 'https://'],
+    ['not a url', 'not a URL'],
+    ['https://user:pass@hooks.example.test/', 'user name or password'],
+    ['https://127.0.0.1/', 'private'],
+    ['https://0x7f.1/', 'private'],
+    ['https://2130706433/', 'private'],
+    ['https://10.1.2.3/', 'private'],
+    ['https://172.20.0.1/', 'private'],
+    ['https://192.168.1.1/', 'private'],
+    ['https://100.64.0.1/', 'private'],
+    ['https://169.254.169.254/latest/meta-data', 'private'],
+    ['https://0.0.0.0/', 'private'],
+    ['https://[::1]/', 'private'],
+    ['https://[::]/', 'private'],
+    ['https://[fc00::1]/', 'private'],
+    ['https://[fd00:ec2::254]/', 'private'],
+    ['https://[fe80::1]/', 'private'],
+    ['https://[::ffff:127.0.0.1]/', 'private'],
+    ['https://[::ffff:a9fe:a9fe]/', 'private'],
+    ['https://[64:ff9b::10.0.0.1]/', 'private'],
+    ['https://localhost/', 'private'],
+    ['https://api.localhost/', 'private'],
+    ['https://fling.test/api', 'this Fling'],
+    ['https://FLING.TEST./api', 'this Fling'],
+    ['https://sites.fling.test/', 'this Fling'],
+    ['https://team.sites.fling.test/hook', 'this Fling'],
+    [`https://hooks.example.test/${'a'.repeat(2048)}`, 'at most'],
+  ])('%s', (url, problem) => {
+    const said = webhookUrlProblem(config, url)
+    if (problem === null) expect(said).toBeNull()
+    else expect(said).toContain(problem)
+  })
+
+  it('with WEBHOOKS_ALLOW_PRIVATE: http and local receivers, never this Fling', () => {
+    const open = { ...config, webhooksAllowPrivate: true }
+    expect(webhookUrlProblem(open, 'http://127.0.0.1:9999/hook')).toBeNull()
+    expect(webhookUrlProblem(open, 'http://localhost:9999/hook')).toBeNull()
+    expect(webhookUrlProblem(open, 'http://team.sites.fling.test/')).toContain('this Fling')
+    expect(webhookUrlProblem(open, 'ftp://127.0.0.1/')).toContain('https://')
+  })
+
+  it('reads addresses, not names', () => {
+    expect(isPrivateAddress('hooks.example.test')).toBe(false)
+    expect(isPrivateAddress('8.8.8.8')).toBe(false)
+    expect(isPrivateAddress('2001:4860:4860::8888')).toBe(false)
+    expect(isPrivateAddress('fe80::1%eth0')).toBe(true)
+    expect(isPrivateAddress('1:2:3:4:5:6:7:8:9')).toBe(false)
   })
 })

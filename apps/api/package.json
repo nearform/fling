@@ -22,6 +22,7 @@
     "./mail/memory": "./src/mail/memory.ts",
     "./mail/file": "./src/mail/file.ts",
     "./notifications": "./src/notifications/index.ts",
+    "./webhooks/url": "./src/webhooks/url.ts",
     "./revocations": "./src/revocations.ts",
     "./maintenance": "./src/maintenance.ts",
     "./runtime": "./src/runtime/index.ts",

@@ -2,19 +2,21 @@
  * Local affordances, mounted only with the dev login on (never in production: config.ts turns
  * DEV_LOGIN off there):
  *
- * - `POST /dev/notify/drain`: drain the outbox now, including what is due in the next hour
- *   (`flush`), so local runs and the e2e scenario need not wait for a tick or a fold. Answers the
- *   drain's result, or, posted from the mail page's form, sends the browser back to it.
+ * - `POST /dev/notify/drain`: drain the outboxes now, notifications' and webhooks', including
+ *   what is due in the next hour (`flush`), so local runs and the e2e scenario need not wait for a
+ *   tick or a fold. Answers the mail drain's result with the webhook drain's as `webhooks` (null
+ *   with webhooks off), or, posted from the mail page's form, sends the browser back to it.
  * - `GET /dev/mail`: the messages the mailer kept (FileMailer's `.fling-dev/mail/`,
  *   MemoryMailer's, or KeptMailer's copies of a platform mailer's), newest first: JSON when asked
  *   for it, else a page linking each one, with a button that drains the outbox now.
  * - `GET /dev/mail/:id`: one message's HTML part.
  * - `GET /dev/clock`, `POST /dev/clock { days }`: the dev clock (lib/dev-clock.ts) and moving it
  *   on by `days` (0 to 3650, fractions allowed), for the API's every use of `deps.clock`. 409
- *   `clock_fixed` where the instance runs another clock. The outbox goes with it: first drained
- *   as of the old time until complete, so nothing queued before is lost, then its walk is moved
- *   on to just behind the new time (drain.ts's `skipToNow`), so what is sent next goes with the
- *   next drain rather than once the walk has caught up the days between.
+ *   `clock_fixed` where the instance runs another clock. The outboxes go with it: first drained
+ *   as of the old time until complete, so nothing queued before is lost, then their walks are
+ *   moved on to just behind the new time (drain.ts's `skipToNow`, webhooks/drain.ts's
+ *   `skipWebhooksToNow`), so what is sent next goes with the next drain rather than once the walk
+ *   has caught up the days between.
  * - `POST /dev/maintain`: run maintenance now (maintenance.ts, the archive policy included), as
  *   the platforms' schedulers run it; answers its result.
  */
@@ -30,15 +32,21 @@ import { MAINTAIN_BUDGET_MS, maintain } from '../maintenance.ts'
 import { drain, skipToNow } from '../notifications/drain.ts'
 import { escapeHtml as e } from '../notifications/templates/layout.ts'
 import type { AppEnv, Deps } from '../types.ts'
+import { drainWebhooks, skipWebhooksToNow } from '../webhooks/drain.ts'
+import { webhooksOn } from '../webhooks/sign.ts'
 
 export const devRoutes = new Hono<AppEnv>()
 
 devRoutes.post('/notify/drain', async c => {
-  const result = await drain(c.get('deps'), { flush: true })
+  const deps = c.get('deps')
+  const [result, webhooks] = await Promise.all([
+    drain(deps, { flush: true }),
+    webhooksOn(deps.config) ? drainWebhooks(deps, { flush: true }) : null,
+  ])
   if ((c.req.header('content-type') ?? '').startsWith('application/x-www-form-urlencoded')) {
     return c.redirect('/dev/mail', 303)
   }
-  return c.json(result)
+  return c.json({ ...result, webhooks })
 })
 
 interface Listed {
@@ -131,17 +139,27 @@ devRoutes.post('/clock', async c => {
   if (!caughtUp || !(await skipToNow(deps, from))) {
     console.warn('dev clock: the outbox was busy, so its walk catches up the days moved on')
   }
+  if (!(await skipWebhooksToNow(deps))) {
+    console.warn('dev clock: the webhook outbox was busy, so its walk catches up the days moved on')
+  }
   return c.json(clockOf(c))
 })
 
 /** How long `POST /dev/clock` drains, at most, for the outbox to catch up before it moves. */
 const CATCH_UP_MS = 120_000
 
-/** Drain (with `flush`) until a drain is complete; false if none was within CATCH_UP_MS. */
+/**
+ * Drain both outboxes (with `flush`) until a drain of each is complete; false if none was within
+ * CATCH_UP_MS.
+ */
 async function drainUntilComplete(deps: Deps) {
   const deadline = Date.now() + CATCH_UP_MS
   for (;;) {
-    if ((await drain(deps, { flush: true })).complete) return true
+    const [mail, webhooks] = await Promise.all([
+      drain(deps, { flush: true }),
+      drainWebhooks(deps, { flush: true }),
+    ])
+    if (mail.complete && webhooks.complete) return true
     if (Date.now() > deadline) return false
     // Far behind, or a batch held by another drain: again, after a moment.
     await new Promise(r => setTimeout(r, 100))

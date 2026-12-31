@@ -15,7 +15,7 @@ const envelope = {
   timestamp: '2026-12-31T10:00:00.000Z',
   site: { name: 'q3-report', url: 'https://q3-report.sites.example.test/' },
   path: 'PAY-412',
-  page: '/PAY-412/',
+  page: 'PAY-412',
   actor: { kind: 'user', email: 'ann@example.test', name: null },
 }
 

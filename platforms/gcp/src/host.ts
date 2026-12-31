@@ -36,6 +36,7 @@ import {
 } from '@fling/platform-node/host'
 import { smtpMailerFor } from '@fling/platform-node/mail/smtp'
 import { CachedRouteTable } from '@fling/platform-node/route-table/cached'
+import { webhookFetchFor } from '@fling/platform-node/webhook-fetch'
 import { googleIdTokenTicks } from './ticks.ts'
 
 export interface GcpHostOptions {
@@ -82,6 +83,7 @@ export async function createGcpHost(opts: GcpHostOptions): Promise<GcpHost> {
     routeTable: routes,
     live,
     ...(mailer ? { mailer } : {}),
+    webhookFetch: webhookFetchFor(config),
   })
 
   const authorize =

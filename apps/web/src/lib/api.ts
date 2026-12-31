@@ -38,8 +38,11 @@ import {
   type Connection,
   ConnectionListSchema,
   type CreateCommentRequest,
+  type CreatedWebhook,
+  CreatedWebhookSchema,
   type CreateGroupRequest,
   type CreateSuggestionRequest,
+  type CreateWebhookRequest,
   type DeletedOrder,
   type DeletedSites,
   DeletedSitesSchema,
@@ -123,11 +126,21 @@ import {
   SuggestionListSchema,
   type Thumbnail,
   ThumbnailSchema,
+  type UpdateWebhookRequest,
   type VersionFiles,
   VersionFilesSchema,
   type VersionSuggestions,
   VersionSuggestionsSchema,
   type Visibility,
+  type Webhook,
+  type WebhookDelivery,
+  WebhookDeliveryListSchema,
+  WebhookListSchema,
+  WebhookSchema,
+  type WebhookSecret,
+  WebhookSecretSchema,
+  type WebhookTestResponse,
+  WebhookTestResponseSchema,
   WhySiteSchema,
 } from '@fling/shared'
 import {
@@ -265,6 +278,8 @@ const ViewerParser: Parser<{ id: string; email: string | null }> = {
 }
 
 const site = (name: string) => `/api/sites/${encodeURIComponent(name)}`
+const webhook = (name: string, id?: string) =>
+  `${site(name)}/webhooks${id === undefined ? '' : `/${encodeURIComponent(id)}`}`
 const path = (name: string, folder: string) => `${site(name)}/paths/${encodeURIComponent(folder)}`
 const data = (name: string) => `${site(name)}/data`
 /** `?a=1&b=2` of the values given, or ''. */
@@ -379,6 +394,36 @@ export const api = {
     request(`${site(name)}/secrets/${encodeURIComponent(secret)}`, DeleteSiteSecretResponseSchema, {
       method: 'DELETE',
     }),
+  /** A site's webhooks (`webhooks` capability; owners and admins), never their secrets. */
+  async webhooks(name: string): Promise<Webhook[]> {
+    const { webhooks } = await request(webhook(name), WebhookListSchema)
+    return webhooks
+  },
+  /** Add a webhook: it and `secretUrl`, never its secret. */
+  createWebhook: (name: string, req: CreateWebhookRequest): Promise<CreatedWebhook> =>
+    request(webhook(name), CreatedWebhookSchema, { method: 'POST', body: req }),
+  /** Change a webhook's address, events or whether it sends (turning it on clears why it went off). */
+  updateWebhook: (name: string, id: string, change: UpdateWebhookRequest): Promise<Webhook> =>
+    request(webhook(name, id), WebhookSchema, { method: 'PATCH', body: change }),
+  deleteWebhook: (name: string, id: string) =>
+    request(webhook(name, id), ignoreBody, { method: 'DELETE' }),
+  /** A webhook's signing secret: owners only, from a browser session only. */
+  webhookSecret: (name: string, id: string): Promise<WebhookSecret> =>
+    request(`${webhook(name, id)}/secret`, WebhookSecretSchema),
+  /** A new signing secret, which the old one stops working for at once (browser session only). */
+  rotateWebhookSecret: (name: string, id: string): Promise<WebhookSecret> =>
+    request(`${webhook(name, id)}/rotate`, WebhookSecretSchema, { method: 'POST' }),
+  /** Queue a `webhook.test` message, due now. */
+  testWebhook: (name: string, id: string): Promise<WebhookTestResponse> =>
+    request(`${webhook(name, id)}/test`, WebhookTestResponseSchema, { method: 'POST' }),
+  /** A webhook's recent delivery attempts, newest first. */
+  async webhookDeliveries(name: string, id: string): Promise<WebhookDelivery[]> {
+    const { deliveries } = await request(
+      `${webhook(name, id)}/deliveries`,
+      WebhookDeliveryListSchema
+    )
+    return deliveries
+  },
   /** A site's views and pushes per day, week and month (owners, publishers, admins). */
   /** The caller's live sites' metrics added up (the Sites page's strip). */
   siteMetrics: (name: string): Promise<SiteMetrics> =>

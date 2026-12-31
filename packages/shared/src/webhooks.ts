@@ -14,6 +14,8 @@ import { z } from 'zod'
 
 /** The most webhooks one site may have. */
 export const WEBHOOKS_PER_SITE_MAX = 5
+/** Deliveries given up in a row, with no success between, after which Fling turns a webhook off. */
+export const WEBHOOK_DISABLE_AFTER = 20
 /** Characters in a webhook's URL. */
 export const WEBHOOK_URL_MAX = 2048
 
@@ -48,6 +50,20 @@ export const WEBHOOK_EVENT_TEXT: Record<WebhookEventType, string> = {
   'comment.created': 'Someone commented or replied',
   'comment.resolved': 'Someone resolved a comment thread',
   'webhook.test': 'A test message, sent from the webhook’s settings',
+}
+
+/** Each event's short name, for chips and tables; `WEBHOOK_EVENT_TEXT` says what it means. */
+export const WEBHOOK_EVENT_LABELS: Record<WebhookEventType, string> = {
+  'response.created': 'New response',
+  'response.updated': 'Response changed',
+  'suggestion.created': 'Edit suggested',
+  'suggestion.removed': 'Suggestion dropped',
+  'suggestion.rejected': 'Suggestion rejected',
+  'suggestion.taken': 'Suggestion taken in',
+  'version.live': 'Version live',
+  'comment.created': 'New comment',
+  'comment.resolved': 'Thread resolved',
+  'webhook.test': 'Test',
 }
 
 /** What a webhook subscribes to: every event (`*`), or the ones listed. */

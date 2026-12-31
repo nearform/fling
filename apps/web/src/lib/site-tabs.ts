@@ -1,7 +1,7 @@
 /**
  * The site page's tabs (`?tab=`): Access (who can open it, its owners and publishers), Versions
  * (and its Paths), Server (the site server, its secrets and logs), Data (the site data and files
- * its server keeps) and Settings (archive, delete).
+ * its server keeps) and Settings (webhooks, archive, delete).
  * A tab the viewer has nothing in is not offered, and a `?tab=` naming no offered tab shows the
  * first one: Access, or Versions when there is no Access tab.
  */

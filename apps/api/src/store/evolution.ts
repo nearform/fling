@@ -73,6 +73,11 @@ export type Kind =
   | 'finalizeclaim'
   | 'deletedsite'
   | 'deletedtotals'
+  | 'webhook'
+  | 'whdelivery'
+  | 'whevent'
+  | 'whlog'
+  | 'webhookcursor'
 
 export type Fields = Record<string, unknown>
 export type Upgrade = (fields: Fields) => Fields

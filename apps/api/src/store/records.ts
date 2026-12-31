@@ -268,6 +268,26 @@
  *   USER#<email>           NSENT#<sortable id>           a message that went out — 30 days
  *   SUPPRESS#<email>       SUPPRESS                      an address not to send to
  *
+ * Webhooks (the second outbox: deliveries the webhook drainer works through, by key and prefix
+ * only):
+ *
+ *   SITE#<siteId>          WEBHOOK#<id>                  a webhook (url, sealed secret, events,
+ *                                                        active, failure streak, last delivery):
+ *                                                        listed by prefix, deleted with the site
+ *   SITE#<siteId>          WHEVENT#<eventId>             an event queued, written once (ifAbsent)
+ *                                                        with its deliveries: its derived id makes
+ *                                                        a retried request a no-op — 8 days
+ *   WHDUE#<minute>         <webhookId>#<eventId>         one event to one webhook, its message
+ *                                                        frozen (state, lease, attempts) — 8 days
+ *                                                        past due
+ *   SITE#<siteId>          WHLOG#<webhookId>#<sortable id>
+ *                                                        one attempt (event, status or error,
+ *                                                        duration; no body) — 7 days
+ *   WEBHOOK                CURSOR                        the last minute fully drained
+ *
+ * A delivery's lease, its finish and its move to a later minute are conditioned as a batch's are
+ * (below), so a drainer that lost its lease changes nothing.
+ *
  * Folding: a pending notification joins the batch its pointer names while that batch is `due`
  * (the pending item and the unchanged batch, conditioned on its state, in one transaction), so
  * nothing joins a batch a drainer has leased. Otherwise it opens a batch: the pointer (conditioned
@@ -291,6 +311,7 @@ import {
   type CommentAuthor,
   knownCells,
   type NotificationPreferences,
+  type WebhookLastDelivery,
 } from '@fling/shared'
 import { dayOf, metricRanges, monthOf, weekOf } from '@fling/shared/metrics'
 import { mapLimit } from '../lib/concurrency.ts'
@@ -376,6 +397,11 @@ import {
   type VersionRecord,
   type ViewCountingRecord,
   type WatchConnectionRecord,
+  type WebhookDeliveryRecord,
+  type WebhookDeliveryRef,
+  type WebhookLogRecord,
+  type WebhookRecord,
+  type WebhookStreak,
 } from './types.ts'
 
 const userPk = (email: string) => `USER#${email}`
@@ -476,6 +502,20 @@ const key = {
   mailTests: (email: string, hour: Hour) => ({ pk: userPk(email), sk: `NTEST#${hour}` }),
   sent: (email: string, id: string) => ({ pk: userPk(email), sk: `NSENT#${id}` }),
   suppression: (email: string) => ({ pk: `SUPPRESS#${email}`, sk: 'SUPPRESS' }),
+  webhook: (siteId: string, id: string) => ({ pk: sitePk(siteId), sk: `WEBHOOK#${id}` }),
+  webhookEvent: (siteId: string, eventId: string) => ({
+    pk: sitePk(siteId),
+    sk: `WHEVENT#${eventId}`,
+  }),
+  webhookDelivery: (d: WebhookDeliveryRef) => ({
+    pk: `WHDUE#${d.due}`,
+    sk: `${d.webhookId}#${d.eventId}`,
+  }),
+  webhookLog: (siteId: string, webhookId: string, id: string) => ({
+    pk: sitePk(siteId),
+    sk: `WHLOG#${webhookId}#${id}`,
+  }),
+  webhookCursor: () => ({ pk: 'WEBHOOK', sk: 'CURSOR' }),
   invitation: (email: string) => ({ pk: `INVITE#${email}`, sk: 'INVITE' }),
   invitationDirectory: (email: string) => ({ pk: 'INVITES', sk: `INVITE#${email}` }),
   signInLink: (hash: string) => ({ pk: `MAGIC#${hash}`, sk: 'MAGIC' }),
@@ -537,6 +577,9 @@ const TTL = {
   stats: 48 * HOUR_MS,
   sent: 30 * DAY_MS,
   instanceRate: HOUR_MS,
+  /** a webhook event's marker, and a delivery past its due minute: past the last retry */
+  webhookDelivery: 8 * DAY_MS,
+  webhookLog: 7 * DAY_MS,
   hourly: 2 * HOUR_MS,
   daily: 2 * DAY_MS,
 }
@@ -2163,6 +2206,163 @@ export class Records implements Store {
     return unless(
       this.table.put(
         encode('notifycursor', key.notifyCursor(), { minute }),
+        previous === null ? ifAbsent : fieldEquals('minute', previous)
+      )
+    )
+  }
+
+  // --- webhooks: the webhooks themselves ---
+
+  listWebhooks(siteId: string) {
+    return this.list<WebhookRecord>('webhook', sitePk(siteId), 'WEBHOOK#')
+  }
+
+  getWebhook(siteId: string, id: string) {
+    return this.read<WebhookRecord>('webhook', key.webhook(siteId, id))
+  }
+
+  putWebhook(webhook: WebhookRecord, previous: string | null) {
+    return unless(
+      this.table.put(
+        encode('webhook', key.webhook(webhook.siteId, webhook.id), webhook),
+        previous === null ? ifAbsent : fieldEquals('updatedAt', previous)
+      )
+    )
+  }
+
+  async deleteWebhook(siteId: string, id: string) {
+    const { pk, sk } = key.webhook(siteId, id)
+    await this.table.delete(pk, sk)
+  }
+
+  async recordWebhookDelivery(
+    siteId: string,
+    id: string,
+    last: WebhookLastDelivery,
+    streak: WebhookStreak
+  ) {
+    const { pk, sk } = key.webhook(siteId, id)
+    try {
+      const item = await this.table.update(
+        pk,
+        sk,
+        {
+          set: { lastDelivery: last, ...(streak === 'reset' ? { failures: 0 } : {}) },
+          ...(streak === 'add' ? { add: { failures: 1 } } : {}),
+        },
+        ifExists
+      )
+      const webhook = decode<WebhookRecord>('webhook', item)
+      return { ...webhook, failures: Number(webhook.failures ?? 0) }
+    } catch (err) {
+      if (err instanceof ConditionFailed) return null
+      throw err
+    }
+  }
+
+  // --- webhooks: deliveries ---
+
+  queueWebhookDeliveries(
+    siteId: string,
+    eventId: string,
+    deliveries: readonly Omit<WebhookDeliveryRecord, 'expiresAt' | 'state' | 'attempts' | 'due'>[],
+    due: Minute
+  ) {
+    if (deliveries.length === 0) return Promise.resolve(false)
+    if (deliveries.length >= TRANSACT_MAX) {
+      throw new Error('queueWebhookDeliveries: too many deliveries for one event')
+    }
+    const expiresAt = minuteAfter(due, TTL.webhookDelivery)
+    const ops: TransactOp[] = [
+      {
+        put: encode('whevent', key.webhookEvent(siteId, eventId), { eventId, expiresAt }),
+        cond: ifAbsent,
+      },
+      ...deliveries.map(d => {
+        const record: WebhookDeliveryRecord = { ...d, due, state: 'due', attempts: 0, expiresAt }
+        return { put: encode('whdelivery', key.webhookDelivery(record), record), cond: ifAbsent }
+      }),
+    ]
+    return unless(this.table.transact(ops))
+  }
+
+  async listDueWebhookDeliveries(minute: Minute) {
+    return this.list<WebhookDeliveryRecord>('whdelivery', `WHDUE#${minute}`, '')
+  }
+
+  async leaseWebhookDelivery(ref: WebhookDeliveryRef, now: string, leaseUntil: string) {
+    const k = key.webhookDelivery(ref)
+    const item = await this.table.get(k.pk, k.sk)
+    if (!item) return null
+    const delivery = decode<WebhookDeliveryRecord>('whdelivery', item)
+    let cond: ReturnType<typeof fieldEquals>
+    if (delivery.state === 'due') cond = fieldEquals('state', 'due')
+    else if (delivery.leaseUntil !== undefined && delivery.leaseUntil <= now) {
+      cond = fieldEquals('lease', delivery.lease)
+    } else return null
+    try {
+      const leased = await this.table.update(
+        k.pk,
+        k.sk,
+        { set: { state: 'leased', lease: newId(), leaseUntil } },
+        cond
+      )
+      return decode<WebhookDeliveryRecord>('whdelivery', leased)
+    } catch (err) {
+      if (err instanceof ConditionFailed) return null
+      throw err
+    }
+  }
+
+  async rescheduleWebhookDelivery(delivery: WebhookDeliveryRecord, to: Minute, attempts: number) {
+    if (to <= delivery.due) {
+      throw new Error('rescheduleWebhookDelivery: move a delivery to a later minute')
+    }
+    const { lease: _lease, leaseUntil: _until, ...rest } = delivery
+    const moved: WebhookDeliveryRecord = {
+      ...rest,
+      due: to,
+      state: 'due',
+      attempts,
+      expiresAt: minuteAfter(to, TTL.webhookDelivery),
+    }
+    return unless(
+      this.table.transact([
+        { delete: key.webhookDelivery(delivery), cond: fieldEquals('lease', delivery.lease) },
+        { put: encode('whdelivery', key.webhookDelivery(moved), moved), cond: ifAbsent },
+      ])
+    )
+  }
+
+  async finishWebhookDelivery(delivery: WebhookDeliveryRecord) {
+    const { pk, sk } = key.webhookDelivery(delivery)
+    return unless(this.table.delete(pk, sk, fieldEquals('lease', delivery.lease)))
+  }
+
+  async addWebhookLog(entry: Omit<WebhookLogRecord, 'id' | 'expiresAt'>) {
+    const id = newSortableId(new Date(entry.at))
+    const record: WebhookLogRecord = { ...entry, id, expiresAt: after(entry.at, TTL.webhookLog) }
+    await this.table.put(encode('whlog', key.webhookLog(entry.siteId, entry.webhookId, id), record))
+  }
+
+  async listWebhookLogs(siteId: string, webhookId: string, limit: number) {
+    const page = await this.table.query(sitePk(siteId), {
+      skPrefix: `WHLOG#${webhookId}#`,
+      reverse: true,
+      limit,
+    })
+    return page.items.map(i => decode<WebhookLogRecord>('whlog', i))
+  }
+
+  async getWebhookCursor() {
+    const cursor = await this.read<{ minute: Minute }>('webhookcursor', key.webhookCursor())
+    return cursor?.minute ?? null
+  }
+
+  setWebhookCursor(minute: Minute, previous: Minute | null) {
+    return unless(
+      this.table.put(
+        encode('webhookcursor', key.webhookCursor(), { minute }),
         previous === null ? ifAbsent : fieldEquals('minute', previous)
       )
     )

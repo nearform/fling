@@ -13,6 +13,8 @@ Up to 0.6.0, each release was the CLI's alone (tagged `cli-v<version>`).
 
 ## Unreleased
 
+- **Pulling another Path into the same folder keeps its files.** `fling pull --force` (and `fling_pull` with `force`) over an earlier pull of another Path, or of the whole site, no longer deletes the files it just wrote that have the same name in the folder, such as `index.html`.
+
 ## 0.32.0 (2026-12-31)
 
 - **Shared with me includes sites open to everyone.** The private sites other people have opened to everyone signed in are now in the Sites page's Shared with me tab, `fling ls --shared`, `fling_list { shared: true }` and `GET /api/shared` (`via.everyone`), marked Everyone. Until now only their address found them. Guests don't get them, and public sites stay out. Upgrade note: members can now see the names of all such sites, including any that got that level from an older default. Set a site to Only you, or to specific people, to keep it off the list.

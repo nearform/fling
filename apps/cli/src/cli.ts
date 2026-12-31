@@ -859,7 +859,7 @@ webhooks
   .action(action((ctx, name: string, id: string) => runWebhookRemove(ctx, name, id)))
 webhooks
   .command('test <name> <id>')
-  .description('send a webhook a signed webhook.test message, within the minute')
+  .description('send a webhook a signed webhook.test message, within a couple of minutes')
   .action(action((ctx, name: string, id: string) => runWebhookTest(ctx, name, id)))
 webhooks
   .command('deliveries <name> <id>')

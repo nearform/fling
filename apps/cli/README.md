@@ -567,7 +567,7 @@ owners manage them:
 fling webhooks my-app                                                  # id, URL, events, on or off, last delivery
 fling webhooks add my-app --url https://hooks.example.com/fling        # every event
 fling webhooks add my-app --url https://hooks.example.com/fling --events response.created,version.live
-fling webhooks test my-app <id>                                        # a signed webhook.test, within the minute
+fling webhooks test my-app <id>                                        # a signed webhook.test, within a couple of minutes
 fling webhooks deliveries my-app <id>                                  # recent attempts: time, event, status, duration
 ```
 

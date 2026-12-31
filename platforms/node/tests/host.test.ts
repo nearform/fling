@@ -306,7 +306,10 @@ describe('the Node host', () => {
       expect((await tick(path)).status).toBe(404)
       expect((await tick(path, `Bearer ${'x'.repeat(40)}`)).status).toBe(404)
     }
-    expect(await (await tick(TICK_PATHS.notify, `Bearer ${TICKS}`)).json()).toEqual({ mail: false })
+    expect(await (await tick(TICK_PATHS.notify, `Bearer ${TICKS}`)).json()).toEqual({
+      mail: false,
+      webhooks: false,
+    })
     expect(await (await tick(TICK_PATHS.maintain, `Bearer ${TICKS}`)).json()).toMatchObject({
       partial: false,
       revocations: 0,

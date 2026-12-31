@@ -84,7 +84,7 @@ export async function emitWebhook(
       timestamp: now.toISOString(),
       site: { name: site.name, url: siteUrlOf(deps, site) },
       path,
-      page,
+      page: page === null ? null : messagePage(page),
       actor: await actorOf(deps, event.actor),
       data: event.data,
     } as WebhookEvent
@@ -106,6 +106,12 @@ export async function emitWebhook(
     logWebhook('error', 'webhook emit failed', { event: event.type, err: errorName(err) })
   }
 }
+
+/**
+ * A page as a message names it: a path on the site without its leading or trailing `/`
+ * (`/PAY-412/` → `PAY-412`, `/PAY-412/intro.html` → `PAY-412/intro.html`, `/` → `""`).
+ */
+export const messagePage = (page: string) => page.replace(/^\/+|\/+$/g, '')
 
 const siteUrlOf = (deps: Deps, site: SiteRecord) =>
   siteUrl(siteLabel(site.name), deps.config.sitesDomain, `${deps.config.siteScheme}:`)

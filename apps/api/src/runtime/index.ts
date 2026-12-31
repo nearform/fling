@@ -2,8 +2,10 @@
  * The platform runtime: what every platform's entry point runs when its trigger fires, so the entry
  * point only adapts the trigger (a Lambda event, a cron, a job's command line, an HTTP endpoint).
  *
- * - **Ticks** (`runTick`): `notify` (every minute, with mail) drains the notifications outbox
- *   (@fling/api/notifications); `maintain` (every MAINTAIN_EVERY_MS) runs maintenance
+ * - **Ticks** (`runTick`): `notify` (every minute, with mail or webhooks) drains the
+ *   notifications outbox (@fling/api/notifications) and the webhook outbox (webhooks/drain.ts)
+ *   side by side, each until the tick's deadline (the webhook drain starts no send it couldn't
+ *   finish by then); `maintain` (every MAINTAIN_EVERY_MS) runs maintenance
  *   (@fling/api/maintenance). The core decides each tick's budget, logs its result, runs the
  *   platform's own work for the tick beside it (`extras`) and writes the views the runtime holds
  *   (deps.views) at the end.
@@ -14,11 +16,11 @@
  * time the trigger has left (`remainingMs`) less TICK_MARGIN_MS when that is shorter, so a drain
  * never takes the whole of a long timeout and stays well inside the batch leases it takes.
  *
- * Failures: the tick's core work failing is logged (`notify drain failed`, `maintenance failed`)
- * and thrown, so the trigger sees it fail as before. Each extra runs on its own: one that fails is
+ * Failures: the tick's core work failing is logged (`notify drain failed`, `webhook drain failed`,
+ * `maintenance failed`) and thrown (a notify tick's after both drains are done), so the trigger sees it fail as before. Each extra runs on its own: one that fails is
  * logged under its own message and hides neither the others nor the core's result.
  *
- * The log lines (`notify drain`, `maintenance`, `migrate`, `migrations` and the extras' own) are
+ * The log lines (`notify drain`, `webhook drain`, `maintenance`, `migrate`, `migrations` and the extras' own) are
  * matched by saved log queries: keep their `msg` strings.
  *
  * Runs on every runtime, Workers included; reading the instance file is Node-only
@@ -30,14 +32,26 @@ import { DRAIN_BUDGET_MS, type DrainResult, drain } from '../notifications/index
 import { errorName } from '../notifications/log.ts'
 import type { Table } from '../table/types.ts'
 import type { Deps } from '../types.ts'
+import { drainWebhooks, type WebhookDrainResult } from '../webhooks/drain.ts'
+import { webhooksOn } from '../webhooks/sign.ts'
 
 export type TickKind = 'notify' | 'maintain'
 
-/** What each tick's core work returns: notify without a mailer does nothing and returns null. */
+/** A notify tick's drains: each one's result, false for one the instance doesn't have. */
+export interface NotifyResult {
+  mail: DrainResult | false
+  webhooks: WebhookDrainResult | false
+}
+
+/** What each tick's core work returns: notify with neither mail nor webhooks returns null. */
 export interface TickResults {
-  notify: DrainResult | null
+  notify: NotifyResult | null
   maintain: MaintainResult
 }
+
+/** Whether the instance has anything for a notify tick to do: mail, or webhooks. */
+export const notifyTickOn = (deps: Pick<Deps, 'mailer' | 'config'>) =>
+  deps.mailer !== undefined || webhooksOn(deps.config)
 
 /**
  * A platform's own work on a tick (purging a store's expired items, sweeping site servers). It runs
@@ -96,17 +110,7 @@ async function coreWork<K extends TickKind>(
   kind: K,
   deadline: number
 ): Promise<TickResults[K]> {
-  if (kind === 'notify') {
-    if (!deps.mailer) return null as TickResults[K]
-    try {
-      const result = await drain(deps, { deadline })
-      log('info', 'notify drain', result)
-      return result as TickResults[K]
-    } catch (err) {
-      log('error', 'notify drain failed', { err: errorName(err) })
-      throw err
-    }
-  }
+  if (kind === 'notify') return (await notifyWork(deps, deadline)) as TickResults[K]
   try {
     const result = await maintain(deps, { deadline })
     log('info', 'maintenance', result)
@@ -115,6 +119,40 @@ async function coreWork<K extends TickKind>(
     log('warn', 'maintenance failed', { err: errorName(err) })
     throw err
   }
+}
+
+/** The mail drain and the webhook drain, side by side; rejects after both when either fails. */
+async function notifyWork(deps: Deps, deadline: number): Promise<NotifyResult | null> {
+  if (!notifyTickOn(deps)) return null
+  const [mail, webhooks] = await Promise.allSettled([
+    deps.mailer
+      ? drain(deps, { deadline }).then(
+          result => {
+            log('info', 'notify drain', result)
+            return result
+          },
+          err => {
+            log('error', 'notify drain failed', { err: errorName(err) })
+            throw err
+          }
+        )
+      : (false as const),
+    webhooksOn(deps.config)
+      ? drainWebhooks(deps, { deadline }).then(
+          result => {
+            log('info', 'webhook drain', result)
+            return result
+          },
+          err => {
+            log('error', 'webhook drain failed', { err: errorName(err) })
+            throw err
+          }
+        )
+      : (false as const),
+  ])
+  if (mail.status === 'rejected') throw mail.reason
+  if (webhooks.status === 'rejected') throw webhooks.reason
+  return { mail: mail.value, webhooks: webhooks.value }
 }
 
 async function runExtra(extra: TickExtra, deadline: number): Promise<Record<string, unknown>> {

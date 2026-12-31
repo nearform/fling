@@ -13,7 +13,8 @@
     "./host": "./src/host.ts",
     "./route-table/cached": "./src/route-table/cached.ts",
     "./live/postgres-fanout": "./src/live/postgres-fanout.ts",
-    "./blobs": "./src/blobs.ts"
+    "./blobs": "./src/blobs.ts",
+    "./webhook-fetch": "./src/webhook-fetch.ts"
   },
   "scripts": {
     "build": "node scripts/build.mjs",
@@ -30,7 +31,8 @@
     "@hono/node-server": "^2.1.6",
     "drizzle-orm": "^0.45.4",
     "nodemailer": "^10.6.1",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "undici": "^7.30.1"
   },
   "devDependencies": {
     "@fling/conformance": "workspace:*",

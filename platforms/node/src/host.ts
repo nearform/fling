@@ -303,7 +303,10 @@ export function createNodeHost(opts: NodeHostOptions): NodeHost {
         remainingMs: budgetMs,
         ...(extras.notify ? { extras: extras.notify } : {}),
       })
-      return json({ ...(report.result ?? { mail: false }), ...extrasOf(report.extras) })
+      return json({
+        ...(report.result ?? { mail: false, webhooks: false }),
+        ...extrasOf(report.extras),
+      })
     }
     if (path === TICK_PATHS.maintain) {
       const report = await runTick(deps, 'maintain', {

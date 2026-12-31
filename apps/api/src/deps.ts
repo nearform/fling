@@ -53,6 +53,8 @@ export interface Adapters {
   serverData?: ServerDataWay
   /** the Slack Web API; default: slack.com, when the Slack app's secrets are set */
   slack?: SlackClient
+  /** how webhooks are sent (`Deps.webhookFetch`); default: global fetch */
+  webhookFetch?: typeof fetch
 }
 
 const missing = (driver: string): never => {
@@ -87,6 +89,11 @@ export function buildDeps(
   if (serversOn && !config.secrets.siteSecretsKey) {
     throw new Error('SITE_SECRETS_KEY is required when SERVERS is on: it seals site secrets')
   }
+  if (config.webhooks && !config.secrets.siteSecretsKey) {
+    throw new Error(
+      'SITE_SECRETS_KEY is required when WEBHOOKS is on: it seals their signing secrets'
+    )
+  }
   if (config.secrets.siteSecretsKey) parseSiteSecretsKey(config.secrets.siteSecretsKey)
   const servers = opts.servers ?? (serversOn ? missing('site servers') : undefined)
   const serverLogs = opts.serverLogs ?? (servers ? new MemoryServerLogs() : undefined)
@@ -110,6 +117,7 @@ export function buildDeps(
     ...(serverLogs ? { serverLogs } : {}),
     ...(servers && opts.serverData ? { serverData: opts.serverData } : {}),
     ...(slack ? { slack } : {}),
+    ...(opts.webhookFetch ? { webhookFetch: opts.webhookFetch } : {}),
     ...(config.viewCounts
       ? {
           views: new ViewCounter(store, clock, FLUSH_INTERVAL_MS, () =>

@@ -180,7 +180,7 @@ async function dispatch(
     const { result } = await runTick(deps, 'notify', {
       remainingMs: context.getRemainingTimeInMillis(),
     })
-    return result ?? { mail: false }
+    return result ?? { mail: false, webhooks: false }
   }
   if (isMaintain(event)) {
     const { result } = await runTick(deps, 'maintain', {

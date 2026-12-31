@@ -64,6 +64,11 @@ export interface Deps {
    * links posted in its workspace. Absent: no Slack app, and no events route.
    */
   slack?: SlackClient
+  /**
+   * How webhooks are sent (webhooks/drain.ts); default: global fetch. The Node platforms pass one
+   * that refuses to connect to private and metadata addresses (platforms/node `webhookFetchFor`).
+   */
+  webhookFetch?: typeof fetch
   /** outbound fetch (OAuth Client ID Metadata Documents); defaults to global fetch */
   fetch?: typeof fetch
   /**

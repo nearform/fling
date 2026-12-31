@@ -5,8 +5,10 @@ import {
   CommentSchema,
   ConnectionListSchema,
   CreateCommentRequestSchema,
+  CreatedWebhookSchema,
   CreateGroupRequestSchema,
   CreateSuggestionRequestSchema,
+  CreateWebhookRequestSchema,
   DeleteSiteSecretResponseSchema,
   DeployResponseSchema,
   FinalizeResponseSchema,
@@ -72,12 +74,18 @@ import {
   UpdateGroupRequestSchema,
   UpdatePathRequestSchema,
   UpdateSiteRequestSchema,
+  UpdateWebhookRequestSchema,
   UploadBeginRequestSchema,
   UploadBeginResponseSchema,
   UploadFinishRequestSchema,
   UploadFinishResponseSchema,
   VersionFilesSchema,
   VersionSuggestionsSchema,
+  WebhookDeliveryListSchema,
+  WebhookListSchema,
+  WebhookSchema,
+  WebhookSecretSchema,
+  WebhookTestResponseSchema,
   WhySiteSchema,
   withHintsFor,
 } from '@fling/shared'
@@ -108,6 +116,7 @@ import * as sites from '../sites.ts'
 import * as suggestions from '../suggestion-service.ts'
 import type { AppEnv } from '../types.ts'
 import { siteMetrics } from '../views.ts'
+import * as webhooks from '../webhooks/index.ts'
 import { adminRoutes } from './admin.ts'
 
 export const apiRoutes = new Hono<AppEnv>()
@@ -745,6 +754,87 @@ apiRoutes.get('/sites/:name/logs', async c => {
   })
   c.header('Cache-Control', 'private, no-store')
   return c.json(ServerLogsResponseSchema.parse({ lines }))
+})
+
+// --- site webhooks (the `webhooks` capability; webhooks/index.ts) ---
+
+const callerOf = (c: Context<AppEnv>): webhooks.Caller => ({
+  via: c.get('via'),
+  impersonator: c.get('impersonator'),
+})
+
+apiRoutes.get('/sites/:name/webhooks', async c => {
+  const list = await webhooks.listWebhooks(c.get('deps'), c.get('user'), c.req.param('name'))
+  c.header('Cache-Control', 'private, no-store')
+  return c.json(WebhookListSchema.parse({ webhooks: list }))
+})
+
+apiRoutes.post('/sites/:name/webhooks', async c => {
+  const req = await jsonBody(c, CreateWebhookRequestSchema)
+  const made = await webhooks.createWebhook(c.get('deps'), c.get('user'), c.req.param('name'), req)
+  return c.json(CreatedWebhookSchema.parse(made), 201)
+})
+
+apiRoutes.patch('/sites/:name/webhooks/:id', async c => {
+  const req = await jsonBody(c, UpdateWebhookRequestSchema)
+  const changed = await webhooks.updateWebhook(
+    c.get('deps'),
+    c.get('user'),
+    c.req.param('name'),
+    c.req.param('id'),
+    req
+  )
+  return c.json(WebhookSchema.parse(changed))
+})
+
+apiRoutes.delete('/sites/:name/webhooks/:id', async c => {
+  await webhooks.deleteWebhook(c.get('deps'), c.get('user'), c.req.param('name'), c.req.param('id'))
+  return c.body(null, 204)
+})
+
+apiRoutes.get('/sites/:name/webhooks/:id/secret', async c => {
+  const secret = await webhooks.revealSecret(
+    c.get('deps'),
+    c.get('user'),
+    callerOf(c),
+    c.req.param('name'),
+    c.req.param('id')
+  )
+  c.header('Cache-Control', 'private, no-store')
+  return c.json(WebhookSecretSchema.parse(secret))
+})
+
+apiRoutes.post('/sites/:name/webhooks/:id/rotate', async c => {
+  const secret = await webhooks.rotateSecret(
+    c.get('deps'),
+    c.get('user'),
+    callerOf(c),
+    c.req.param('name'),
+    c.req.param('id')
+  )
+  c.header('Cache-Control', 'private, no-store')
+  return c.json(WebhookSecretSchema.parse(secret))
+})
+
+apiRoutes.post('/sites/:name/webhooks/:id/test', async c => {
+  const queued = await webhooks.testWebhook(
+    c.get('deps'),
+    c.get('user'),
+    c.req.param('name'),
+    c.req.param('id')
+  )
+  return c.json(WebhookTestResponseSchema.parse(queued), 202)
+})
+
+apiRoutes.get('/sites/:name/webhooks/:id/deliveries', async c => {
+  const deliveries = await webhooks.webhookDeliveries(
+    c.get('deps'),
+    c.get('user'),
+    c.req.param('name'),
+    c.req.param('id')
+  )
+  c.header('Cache-Control', 'private, no-store')
+  return c.json(WebhookDeliveryListSchema.parse({ deliveries }))
 })
 
 // --- site data and site files, for owners and admins (`siteData`; servers/data-api.ts) ---

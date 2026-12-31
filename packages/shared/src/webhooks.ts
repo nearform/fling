@@ -251,6 +251,10 @@ export const UpdateWebhookRequestSchema = z
   })
 export type UpdateWebhookRequest = z.infer<typeof UpdateWebhookRequestSchema>
 
+/** POST /api/sites/:name/webhooks/:id/test: the test message's id (its `webhook-id`). */
+export const WebhookTestResponseSchema = z.object({ eventId: z.string() })
+export type WebhookTestResponse = z.infer<typeof WebhookTestResponseSchema>
+
 /** One delivery attempt, for "Recent deliveries". No body: the receiver's answer is not kept. */
 export const WebhookDeliverySchema = z.object({
   id: z.string(),

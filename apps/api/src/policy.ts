@@ -196,6 +196,11 @@ export const accessOf = (site: AccessFields): Access =>
  *                       everything. Owners, and admins from their browser session (audited)
  *   site.suggestions    PATCH { suggest }: who can suggest edits (suggest.ts in @fling/shared).
  *                       Owners, and admins from their browser session (audited)
+ *   site.webhooks       GET, POST …/webhooks, PATCH, DELETE …/webhooks/:id, …/test, …/deliveries,
+ *                       …/rotate, …/secret: the site's webhooks (webhooks/). Owners, and admins
+ *                       from their browser session (audited). Revealing a secret is the owners'
+ *                       alone, and rotating or revealing one needs a browser session whoever asks
+ *                       (webhooks/index.ts), so no API key, CLI or MCP token ever reads one
  *   site.suggest        suggest edits to the site's pages (suggestions.ts), and change or drop
  *                       one's own. Depends on the site's setting (`suggest`, `canSuggest`): `off`
  *                       (the default) lets nobody, its owners included; otherwise its owners and
@@ -256,6 +261,7 @@ export const ACTIONS = [
   'data.read',
   'data.write',
   'site.suggestions',
+  'site.webhooks',
   'site.suggest',
   'suggestion.take',
 ] as const
@@ -340,6 +346,7 @@ const RULES: Record<Action, (role: Role, access: Access, facts: RuleFacts) => bo
   'data.read': ownerOrAdmin,
   'data.write': ownerOrAdminSession,
   'site.suggestions': ownerOrAdminSession,
+  'site.webhooks': ownerOrAdminSession,
   'site.suggest': canSuggest,
   'suggestion.take': role => role === 'owner' || role === 'publisher',
 }
@@ -440,6 +447,7 @@ export const SITE_CHANGES: ReadonlySet<Action> = new Set<Action>([
   'comment.delete',
   'data.write',
   'site.suggestions',
+  'site.webhooks',
   'suggestion.take',
   // Not changes, but what only a browser session may do: reading a site's logs as an admin,
   // audited like one. Admins never get a site's secrets.

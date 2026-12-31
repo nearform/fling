@@ -16,7 +16,7 @@
  *      site's Paths at `sites/<pathId>/deleted.json` (a Path's files have their own prefix):
  *      `format: 1`, the domain records (never Table items): the site record, its versions,
  *      comments and form responses, the comments' reactions, its Paths' ids, the names of its secrets (never a value,
- *      sealed or not), who deleted it, when, and the bytes its versions hold. A Path's holds its
+ *      sealed or not), its webhooks (never their signing secrets), who deleted it, when, and the bytes its versions hold. A Path's holds its
  *      Path record and versions. One already there is kept when a deleted-site record names it:
  *      a retried delete keeps the first, complete snapshot. One no record names is left from an
  *      earlier restore and is written afresh.
@@ -24,7 +24,7 @@
  *   3. The audit entry (`site.delete`, `path.delete`), for every delete, an owner's own included.
  *   4. The teardown, as a hard delete does it but for the files: the site's route and share link,
  *      its Paths (each one's route and records), its server retired on its platform, then its
- *      records (secrets included) and the name claim, last.
+ *      records (secrets, webhooks and their delivery log included) and the name claim, last.
  * If 1 or 2 fails the delete fails and the site, marked, takes no changes until it is deleted
  * again; if a later step fails, deleting it again finds the record and the snapshot and finishes. Blobs are keyed by the site's id, so a new
  * site of the same name never touches the files kept. A hard delete is the teardown with the
@@ -55,7 +55,8 @@
  * what it archived, never deletes it again. Its site server comes back waiting
  * (`server.awaiting` naming the live version, the route's `x`): with secrets to set it reports
  * `needs_secrets`, and setting the last starts it the usual way (servers/api.ts `startAwaiting`);
- * with none to set it is started now. The static site is live whatever the server does.
+ * with none to set it is started now. The static site is live whatever the server does. Its
+ * webhooks come back off, each with a new signing secret, for an owner to read and turn on.
  *
  * Restoring is safe to retry when it fails midway: before writing anything it marks the record
  * `restoring` with the name it claims, so a retry knows the records it finds are its own (not an
@@ -107,6 +108,7 @@ import {
   siteLabel,
   sitePrefix,
   siteUrl,
+  WebhookEventsSchema,
 } from '@fling/shared'
 import { z } from 'zod'
 import { ensure } from './admin.ts'
@@ -141,6 +143,7 @@ import {
 import { suggestionsDoc } from './suggestions.ts'
 import { pathRef, type Target, targetOf } from './target.ts'
 import type { Deps } from './types.ts'
+import { newWebhookSecret, sealWebhookSecret, webhooksOn } from './webhooks/sign.ts'
 
 /** Records, files and routes a delete, restore or purge handles at once. */
 const CONCURRENCY = 8
@@ -211,6 +214,15 @@ const PathSnapshotSchema = z.looseObject({
   updatedAt: z.string(),
 })
 
+/** A webhook as a recovery file keeps it: where it pointed and what it heard, never its secret. */
+const KeptWebhookSchema = z.object({
+  id: z.string(),
+  url: z.string(),
+  events: WebhookEventsSchema,
+  createdBy: z.string(),
+  createdAt: z.string(),
+})
+
 const Deletion = {
   format: z.literal(RECOVERY_FORMAT),
   deletedBy: z.string(),
@@ -231,6 +243,8 @@ export const SiteRecoverySchema = z.object({
   paths: z.array(z.object({ folder: z.string(), pathId: z.string() })),
   /** the names of its secrets; never a value */
   secrets: z.array(z.string()),
+  /** its webhooks, without their signing secrets; absent from files written before webhooks */
+  webhooks: z.array(KeptWebhookSchema).optional(),
 })
 export type SiteRecovery = z.infer<typeof SiteRecoverySchema>
 
@@ -376,11 +390,12 @@ export async function removeTarget(deps: Deps, target: Target, by: string) {
     const listed = paths.map(t => ({ folder: t.path.folder, pathId: t.path.id }))
     if (!path) {
       await writeRecovery(deps, site.id, recorded, async () => {
-        const [versions, comments, reactions, secrets] = await Promise.all([
+        const [versions, comments, reactions, secrets, webhooks] = await Promise.all([
           deps.store.listVersions(site),
           deps.store.listComments(site.id),
           deps.store.listReactions(site.id),
           deps.store.listSiteSecrets(site.id),
+          deps.store.listWebhooks(site.id),
         ])
         bytes += bytesOf(versions)
         return {
@@ -395,6 +410,13 @@ export async function removeTarget(deps: Deps, target: Target, by: string) {
           reactions,
           paths: listed,
           secrets: secrets.map(s => s.name),
+          webhooks: webhooks.map(w => ({
+            id: w.id,
+            url: w.url,
+            events: w.events,
+            createdBy: w.createdBy,
+            createdAt: w.createdAt,
+          })),
         }
       })
     }
@@ -652,6 +674,37 @@ function waitingServer(
   }
 }
 
+/**
+ * A restored site's webhooks: back as they were kept, but off, with a fresh signing secret (the
+ * old one was never kept), so nothing is sent until an owner has the new secret and turns each one
+ * on. Only where the instance still has webhooks; one already back (a retried restore) is kept.
+ */
+async function restoreWebhooks(
+  deps: Deps,
+  site: SiteRecord,
+  kept: readonly z.infer<typeof KeptWebhookSchema>[]
+) {
+  if (!webhooksOn(deps.config)) return
+  const at = deps.clock.now().toISOString()
+  await mapLimit(kept, CONCURRENCY, w =>
+    deps.store.putWebhook(
+      {
+        siteId: site.id,
+        id: w.id,
+        url: w.url,
+        secret: sealWebhookSecret(deps, site.id, w.id, newWebhookSecret()),
+        events: w.events,
+        active: false,
+        failures: 0,
+        createdBy: w.createdBy,
+        createdAt: w.createdAt,
+        updatedAt: at,
+      },
+      null
+    )
+  )
+}
+
 /** POST /api/admin/deleted/:siteId/restore (see the header). */
 export async function restoreSite(
   deps: Deps,
@@ -765,6 +818,7 @@ export async function restoreSite(
   )
   await syncSiteRoutes(deps, site, paths)
   if (paths.length > 0) await refreshHome(deps, site)
+  await restoreWebhooks(deps, site, file.webhooks ?? [])
 
   let server: RestoreResult['server']
   if (withServer) {

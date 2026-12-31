@@ -141,9 +141,10 @@ describe('what the lifecycle reads', () => {
     })
     expect(del.status).toBe(204)
     expect(c.counts.blobs).toBe(0)
-    // The recovery file's records include the comments' reactions: one query of their own. The
-    // save that marks the site as being deleted reads the stored site first.
-    expect(c.counts.table).toBeLessThanOrEqual(26)
+    // The recovery file's records include the comments' reactions and the site's webhooks: one
+    // query each of their own. The save that marks the site as being deleted reads the stored
+    // site first.
+    expect(c.counts.table).toBeLessThanOrEqual(27)
     c.reset()
     const res = await env.app.request(`/api/admin/deleted/${site?.id}/restore`, {
       method: 'POST',

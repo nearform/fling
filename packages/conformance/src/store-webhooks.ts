@@ -173,6 +173,7 @@ export function webhookStoreConformance(factory: () => Store | Promise<Store>) {
       expect(listed[0]).toMatchObject({
         siteId,
         eventId,
+        type: 'comment.created',
         due: m,
         state: 'due',
         attempts: 0,
@@ -193,7 +194,7 @@ export function webhookStoreConformance(factory: () => Store | Promise<Store>) {
       ])
       const won = racing.filter(x => x !== null)
       expect(won).toHaveLength(1)
-      expect(won[0]).toMatchObject({ state: 'leased', leaseUntil: until })
+      expect(won[0]).toMatchObject({ state: 'leased', leaseUntil: until, type: d.type })
       expect(await store.leaseWebhookDelivery(d, at(m, 10), at(m, 400))).toBeNull()
       const taken = await store.leaseWebhookDelivery(d, at(m, 301), at(m, 600))
       expect(taken?.lease).toBeDefined()
@@ -223,6 +224,7 @@ export function webhookStoreConformance(factory: () => Store | Promise<Store>) {
       const [moved] = await store.listDueWebhookDeliveries(plus(m, 5))
       expect(moved).toMatchObject({
         eventId: d.eventId,
+        type: d.type,
         body: d.body,
         due: plus(m, 5),
         state: 'due',
@@ -266,7 +268,10 @@ export function webhookStoreConformance(factory: () => Store | Promise<Store>) {
         [3, 200, true],
         [2, 502, false],
       ])
-      expect((await store.listWebhookLogs(siteId, 'w2', 10)).map(l => l.error)).toEqual(['timeout'])
+      expect(logs.map(l => l.type)).toEqual(['comment.created', 'comment.created'])
+      expect((await store.listWebhookLogs(siteId, 'w2', 10)).map(l => [l.type, l.error])).toEqual([
+        ['webhook.test', 'timeout'],
+      ])
     })
 
     it('the cursor moves only from the minute read', async () => {

@@ -423,7 +423,8 @@ apiRoutes.post('/sites/:name/current', async c => {
     c.get('deps'),
     c.get('user'),
     c.req.param('name'),
-    versionId
+    versionId,
+    acting(c)
   )
   return c.json(SiteSchema.parse(site))
 })
@@ -504,7 +505,8 @@ apiRoutes.post('/sites/:name/paths/:folder/current', async c => {
     c.get('user'),
     c.req.param('name'),
     folder,
-    versionId
+    versionId,
+    acting(c)
   )
   return c.json(SitePathSchema.parse(path))
 })
@@ -599,7 +601,7 @@ apiRoutes.patch('/sites/:name/comments/:id', async c => {
       ? await comments.editComment(deps, actor, name, id, input.body, acting(c))
       : 'anchor' in input
         ? await comments.moveCommentPin(deps, actor, name, id, input.anchor)
-        : await comments.resolveComment(deps, actor, name, id, input.resolved)
+        : await comments.resolveComment(deps, actor, name, id, input.resolved, acting(c))
   return c.json(CommentSchema.parse(comment))
 })
 
@@ -666,7 +668,8 @@ apiRoutes.post('/sites/:name/suggestions', async c => {
     c.get('deps'),
     c.get('user'),
     c.req.param('name'),
-    input
+    input,
+    acting(c)
   )
   return c.json(SuggestionSchema.parse(made), 201)
 })
@@ -688,7 +691,8 @@ apiRoutes.delete('/sites/:name/suggestions/:id', async c => {
     c.get('deps'),
     c.get('user'),
     c.req.param('name'),
-    c.req.param('id')
+    c.req.param('id'),
+    acting(c)
   )
   return c.body(null, 204)
 })

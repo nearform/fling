@@ -9,7 +9,8 @@
  * deletes them with its partition.
  *
  * Every change (add, edit, react, resolve, reopen, delete) tells the site's live room `comments`,
- * so open review pages refetch the list (through policy) at once.
+ * so open review pages refetch the list (through policy) at once. A new comment, a response (new
+ * or answered again) and a thread resolved also tell the site's webhooks (webhooks/emit.ts).
  *
  * A **reaction** (`reactToComment`) is one person's emoji from REACTIONS on a comment, a record of
  * its own (`Store.putReaction`): reacting again with the same emoji changes nothing, and a comment
@@ -74,6 +75,7 @@ import { serversOn } from './servers/index.ts'
 import { auditAdmin, resolveSite } from './sites.ts'
 import type { CommentRecord, ReactionRecord, SiteRecord } from './store/types.ts'
 import type { Deps } from './types.ts'
+import { emitComment, emitResolved, emitResponse } from './webhooks/emit.ts'
 
 /** 404 unless the instance has comments on. */
 export function requireComments(deps: Deps) {
@@ -311,6 +313,7 @@ export async function addComment(
       })
       if (updated) {
         await publishQuietly(deps, site.id, { type: 'comments' })
+        await emitResponse(deps, site, updated, acting)
         return withReactions(deps, who, site, updated)
       }
     }
@@ -357,6 +360,7 @@ export async function addComment(
       })
       if (updated) {
         await publishQuietly(deps, site.id, { type: 'comments' })
+        await emitResponse(deps, site, updated, acting)
         return withReactions(deps, who, site, updated)
       }
     }
@@ -365,6 +369,8 @@ export async function addComment(
   await publishQuietly(deps, site.id, { type: 'comments' })
   const mentions = response ? null : await sortMentions(deps, site, mentionsIn(body))
   await notifyComment(deps, site, record, mentions?.allowed ?? [], acting)
+  if (response) await emitResponse(deps, site, record, acting)
+  else await emitComment(deps, site, record, acting)
   return withIgnored(toComment(who, site, record), mentions?.ignored ?? [])
 }
 
@@ -473,13 +479,14 @@ export async function sitePeople(
   return { people, cannotSee: (await sortMentions(deps, site, asked)).ignored }
 }
 
-/** Resolve (or, `resolved: false`, reopen) a thread. */
+/** Resolve (or, `resolved: false`, reopen) a thread. Resolving tells the site's webhooks. */
 export async function resolveComment(
   deps: Deps,
   actor: Actor,
   name: string,
   id: string,
-  resolved: boolean
+  resolved: boolean,
+  acting: Acting = {}
 ): Promise<Comment> {
   const { site, actor: who } = await commentSite(deps, actor, name, 'comment.resolve')
   const comment = await findComment(deps, who, site, id, name)
@@ -493,6 +500,8 @@ export async function resolveComment(
   )
   if (!updated) throw notFound(`No comment ${id} on "${name}"`)
   await publishQuietly(deps, site.id, { type: 'comments' })
+  // Resolving a thread that was resolved already tells no one again.
+  if (resolved && comment.resolvedAt === null) await emitResolved(deps, site, updated, acting)
   return withReactions(deps, who, site, updated)
 }
 

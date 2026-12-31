@@ -176,7 +176,7 @@ import {
   reviveVersion,
   unqueueStaleCheck,
 } from './maintenance.ts'
-import { type Acting, notifyAudienceChange } from './notifications/notify.ts'
+import { type Acting, actingOf, notifyAudienceChange } from './notifications/notify.ts'
 import {
   ensureRoomForLivePath,
   isLivePath,
@@ -241,6 +241,7 @@ import { type Target, targetOf } from './target.ts'
 import type { Deps } from './types.ts'
 import { viewCountingOn } from './view-counting.ts'
 import { countPush } from './views.ts'
+import { emitWebhook } from './webhooks/emit.ts'
 
 export { UPLOAD_URL_TTL_SECONDS } from './blobs/types.ts'
 
@@ -1409,7 +1410,8 @@ export async function goLive(deps: Deps, target: Target, opts: GoLive): Promise<
     throw err
   }
   if (!path) await noteLive(deps, user.email, site, live)
-  if (takeIn) await recordTakeIn(deps, site, target.storage, live.id, takeIn, user.email)
+  const acting = opts.acting ?? actingOf(opts.principal ?? {})
+  if (takeIn) await recordTakeIn(deps, target, live.id, takeIn, user.email, acting)
   // Started on an archived site, or one an admin stopped: it stays dark with it.
   if (starts && as === 'start' && deps.servers && (site.archived || site.server?.stopped)) {
     await deps.servers.setEnabled(serverSite(site), false)
@@ -1429,6 +1431,24 @@ export async function goLive(deps: Deps, target: Target, opts: GoLive): Promise<
       opts.acting ?? {}
     )
   }
+  await emitWebhook(
+    deps,
+    site,
+    {
+      type: 'version.live',
+      // A pending version goes live once, and making the current version live again (a retried
+      // finalize) is that same event; any other return to a version (a rollback, a deploy of
+      // files an earlier version had) is an event of its own.
+      cause:
+        pending || replaces === live.id
+          ? `${target.storage}:${live.id}`
+          : `${target.storage}:${live.id}:${deps.clock.now().toISOString()}`,
+      actor: user.email,
+      place: { target, page: null },
+      data: { versionId: live.id, cause: as, previousVersionId: replaces },
+    },
+    acting
+  )
   let hints: PublishHint[] = []
   if (withPaths) {
     // Read after the save, so of two publishes racing, one sees the other's Path.
@@ -1624,11 +1644,17 @@ async function completeVersion(deps: Deps, target: Target, versionId: string) {
  * with a site server starts it first, as a publish does (servers/index.ts `startServer`: its
  * secrets set, the start probe).
  */
-export async function rollback(deps: Deps, user: User, name: string, versionId: string) {
+export async function rollback(
+  deps: Deps,
+  user: User,
+  name: string,
+  versionId: string,
+  acting: Acting = {}
+) {
   const { site, actor } = await requireSiteAs(deps, user, name, 'site.rollback')
   const target = targetOf(site)
   const version = await completeVersion(deps, target, versionId)
-  return (await goLive(deps, target, { user, actor, version, as: 'rollback' })).site
+  return (await goLive(deps, target, { user, actor, version, as: 'rollback', acting })).site
 }
 
 /** POST /api/sites/:name/paths/:folder/current: make an earlier version of the Path current. */
@@ -1637,12 +1663,13 @@ export async function rollbackPath(
   user: User,
   name: string,
   folder: string,
-  versionId: string
+  versionId: string,
+  acting: Acting = {}
 ): Promise<SitePath> {
   const { site, path, siteActor } = await requirePath(deps, user, name, folder, 'site.rollback')
   const target = targetOf(site, path)
   const version = await completeVersion(deps, target, versionId)
-  await goLive(deps, target, { user, actor: siteActor, version, as: 'rollback' })
+  await goLive(deps, target, { user, actor: siteActor, version, as: 'rollback', acting })
   return toSitePath(deps, site, siteActor, path)
 }
 
@@ -1946,5 +1973,6 @@ export async function publishBytes(
     ...(prepared.paths ? { paths: prepared.paths } : {}),
     ...(path ? {} : { settings: (s, a) => settingsFor(a, s, version) }),
     ...(req.suggestions ? { suggestions: req.suggestions } : {}),
+    acting: actingOf(opts.principal),
   })
 }

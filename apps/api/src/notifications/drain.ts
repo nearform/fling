@@ -26,7 +26,8 @@
  *
  * The cursor only moves past a minute once everything in it is done; a minute that is not (a
  * batch another drain holds) keeps the cursor before it while the walk goes on to later minutes.
- * The walk stops a little behind the clock (`LAG_MS`), so an event recorded in a minute is always
+ * The walk itself (the cursor, the lag behind the clock, leases) is the outbox's (outbox.ts). It
+ * stops a little behind the clock (`LAG_MS`), so an event recorded in a minute is always
  * there before the minute is read, and nothing is ever queued or rescheduled into a minute the walk
  * has passed (`floor`). Overlapping drains are safe: leases, the cursor's compare-and-set and
  * idempotent queueing keep every message to one send (but for a crash between the provider
@@ -38,6 +39,7 @@ import { type EventKey, eventDefinition } from '@fling/shared'
 import { INVITATION_LINK_TTL_SECONDS, mintSignInLink } from '../auth/sign-in-link.ts'
 import { admittedByConfig, type Standing, standingOf } from '../auth/standing.ts'
 import { newSortableId } from '../lib/ids.ts'
+import { backoffMinutes, leaseFrom, type Outcome, walkEnd, walkMinutes } from '../outbox.ts'
 import {
   addMinutes,
   type BatchSent,
@@ -82,10 +84,6 @@ export const SUPPRESSION_MS = 30 * 24 * 3_600_000
 export const DRAIN_BUDGET_MS = 20_000
 /** Fan-outs with more recipients than this are logged (by count). */
 const LARGE_FAN_OUT = 100
-/** How far behind the clock the walk stays, so a minute is complete before it is read. */
-const LAG_MS = 15_000
-/** How long a lease holds a batch: far longer than any drain runs. */
-const LEASE_MS = 5 * 60_000
 /** Minutes walked in one drain, at most; a cursor further behind catches up over several. */
 const MINUTES_PER_DRAIN = 120
 /** Where the first drain ever starts: this many minutes back. */
@@ -148,9 +146,6 @@ interface Run {
   result: DrainResult
 }
 
-/** `done`: nothing left in it; `busy`: some of it waits (the walk goes on); `stop`: stop the walk. */
-type Outcome = 'done' | 'busy' | 'stop'
-
 /** Remembers which UTC day already warned that the quota was hit (per process). */
 let quotaWarnedDay: string | undefined
 
@@ -181,7 +176,7 @@ function startRun(
 ): Run {
   const started = Date.now()
   const deadline = opts.deadline ?? started + DRAIN_BUDGET_MS
-  const end = minuteOf(new Date(now.getTime() - LAG_MS - 60_000))
+  const end = walkEnd(now)
   return {
     deps,
     now,
@@ -204,41 +199,22 @@ export async function drain(deps: Deps, opts: DrainOptions = {}): Promise<DrainR
   const channels = channelsOf(deps)
   if (channels.length === 0) return result
   const run = startRun(deps, now, opts, channels, result)
-  let cursor = await deps.store.getNotifyCursor()
+  const cursor = await deps.store.getNotifyCursor()
   result.cursor = cursor
-  const last = opts.flush ? addMinutes(minuteOf(now), FLUSH_MINUTES) : run.end
-  let minute = cursor ? addMinutes(cursor, 1) : addMinutes(run.end, -FIRST_DRAIN_MINUTES)
-  const most = MINUTES_PER_DRAIN + (opts.flush ? FLUSH_MINUTES : 0)
-  // A minute not done yet holds the cursor before it; later minutes are still drained.
-  let held = false
   try {
-    while (minute <= last && result.minutes < most) {
-      if (Date.now() > run.deadline) {
-        result.complete = false
-        break
-      }
-      result.minutes++
-      const outcome = await drainMinute(run, minute)
-      if (outcome === 'stop') {
-        result.complete = false
-        break
-      }
-      if (outcome === 'busy') {
-        result.complete = false
-        held = true
-      }
-      if (!held && minute <= run.end) {
-        if (!(await deps.store.setNotifyCursor(minute, cursor))) {
-          // Another drain moved it: it carries on from there.
-          result.complete = false
-          break
-        }
-        cursor = minute
-        result.cursor = cursor
-      }
-      minute = addMinutes(minute, 1)
-    }
-    if (minute <= last) result.complete = false
+    const walked = await walkMinutes({
+      cursor,
+      first: addMinutes(run.end, -FIRST_DRAIN_MINUTES),
+      last: opts.flush ? addMinutes(minuteOf(now), FLUSH_MINUTES) : run.end,
+      end: run.end,
+      most: MINUTES_PER_DRAIN + (opts.flush ? FLUSH_MINUTES : 0),
+      deadline: run.deadline,
+      drainMinute: minute => drainMinute(run, minute),
+      setCursor: (minute, previous) => deps.store.setNotifyCursor(minute, previous),
+    })
+    result.cursor = walked.cursor
+    result.minutes = walked.minutes
+    if (!walked.complete) result.complete = false
   } finally {
     await deps.store
       .addNotifyStats(hourOf(now), run.stats)
@@ -398,20 +374,15 @@ async function fanOutEvent(run: Run, minute: Minute, fanOut: FanOutRecord): Prom
   }
 }
 
-const backoff = (attempts: number) =>
-  RETRY_BACKOFF_MINUTES[Math.min(attempts - 1, RETRY_BACKOFF_MINUTES.length - 1)] as number
+const backoff = (attempts: number) => backoffMinutes(RETRY_BACKOFF_MINUTES, attempts)
 
 async function deliverBatchSafely(run: Run, listed: NotificationBatchRecord): Promise<Outcome> {
   const { store, clock } = run.deps
   // The lease runs from when it is taken, however long the drain has run so far.
-  const at = clock.now()
+  const lease = leaseFrom(clock.now())
   let batch: NotificationBatchRecord | null
   try {
-    batch = await store.leaseNotificationBatch(
-      listed,
-      at.toISOString(),
-      new Date(at.getTime() + LEASE_MS).toISOString()
-    )
+    batch = await store.leaseNotificationBatch(listed, lease.now, lease.until)
   } catch (err) {
     logNotify('error', 'batch lease failed', { batch: listed.id, err: errorName(err) })
     return 'busy'

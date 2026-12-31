@@ -31,7 +31,8 @@
  * published meanwhile), so it goes through admission and the secret scan like any publish; going
  * live takes them in (publication.ts `goLive`, suggestions.ts `recordTakeIn`).
  *
- * Every change tells the site's live room (`suggestionsChanged`), so open review pages refetch.
+ * Every change tells the site's live room (`suggestionsChanged`), so open review pages refetch,
+ * and the site's webhooks (webhooks/emit.ts): a suggestion made, dropped, rejected or taken in.
  */
 import {
   applySuggestions,
@@ -60,6 +61,7 @@ import {
 import { AppendConflict } from './doc-log/types.ts'
 import { ApiError, badRequest, conflict, notFound } from './lib/errors.ts'
 import { newId } from './lib/ids.ts'
+import type { Acting } from './notifications/notify.ts'
 import { isLivePath, requireTarget } from './paths.ts'
 import { type Actor, can, type Principal, userActor } from './policy.ts'
 import { publishBytes } from './publication.ts'
@@ -85,6 +87,7 @@ import {
 } from './suggestions.ts'
 import { type Target, targetOf } from './target.ts'
 import type { Deps } from './types.ts'
+import { emitWebhook } from './webhooks/emit.ts'
 
 /** The most suggestions a target holds at once (open, replaced and rejected together). */
 export const SUGGESTIONS_PER_TARGET_MAX = 500
@@ -353,7 +356,8 @@ export async function createSuggestion(
   deps: Deps,
   user: User,
   name: string,
-  input: CreateSuggestionRequest
+  input: CreateSuggestionRequest,
+  acting: Acting = {}
 ): Promise<SuggestionView> {
   const { site, actor } = await reviewSite(deps, user, name)
   const parsed = SuggestionInputSchema.safeParse({ ...input, table: input.table ?? false })
@@ -406,6 +410,25 @@ export async function createSuggestion(
   }
   const logged = await appendWithRoom(deps, target, doc, user.email, at, body)
   await suggestionsChanged(deps, site.id)
+  await emitWebhook(
+    deps,
+    site,
+    {
+      type: 'suggestion.created',
+      cause: `${site.id}:${body.id}`,
+      actor: user.email,
+      place: { target, page: pathForFile(body.file) },
+      data: {
+        suggestionId: body.id,
+        file: body.file,
+        block: body.blockKey,
+        before: body.beforeText,
+        after: body.afterText,
+        versionId: input.versionId,
+      },
+    },
+    acting
+  )
   const made: Suggestion = {
     ...body,
     by: user.email,
@@ -442,7 +465,8 @@ export async function removeSuggestion(
   deps: Deps,
   user: User,
   name: string,
-  id: string
+  id: string,
+  acting: Acting = {}
 ): Promise<{ status: 'dropped' | 'rejected' }> {
   const { site, actor } = await reviewSite(deps, user, name)
   const { s, target, rights } = await findSuggestion(deps, actor, site, id)
@@ -461,6 +485,18 @@ export async function removeSuggestion(
     throw notFound(`No suggestion ${id} on "${name}" to drop or reject`)
   }
   await suggestionsChanged(deps, site.id)
+  await emitWebhook(
+    deps,
+    site,
+    {
+      type: status === 'dropped' ? 'suggestion.removed' : 'suggestion.rejected',
+      cause: `${site.id}:${id}`,
+      actor: user.email,
+      place: { target, page: pathForFile(s.file) },
+      data: { suggestionId: id, author: s.by },
+    },
+    acting
+  )
   return { status }
 }
 

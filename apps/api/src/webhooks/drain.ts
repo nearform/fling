@@ -29,7 +29,7 @@
  * webhooks by id and events by type, never a URL or a body.
  */
 
-import type { WebhookLastDelivery } from '@fling/shared'
+import { WEBHOOK_DISABLE_AFTER, type WebhookLastDelivery } from '@fling/shared'
 import { mapLimit } from '../lib/concurrency.ts'
 import { backoffMinutes, leaseFrom, type Outcome, walkEnd, walkMinutes } from '../outbox.ts'
 import { addMinutes, type Minute, minuteOf, type WebhookDeliveryRecord } from '../store/types.ts'
@@ -42,8 +42,7 @@ import { WEBHOOK_ADDRESS_REFUSED, webhookUrlProblem } from './url.ts'
 export const WEBHOOK_RETRY_MINUTES = [1, 5, 15, 60, 180, 360] as const
 /** Attempts before a delivery is given up: the first and one per wait. */
 export const WEBHOOK_MAX_ATTEMPTS = WEBHOOK_RETRY_MINUTES.length + 1
-/** Give-ups in a row, with no success between, after which the webhook is turned off. */
-export const WEBHOOK_DISABLE_AFTER = 20
+export { WEBHOOK_DISABLE_AFTER }
 /** How long a receiver has to answer. */
 export const WEBHOOK_TIMEOUT_MS = 10_000
 /** How long a drain runs by default (a tick gives it its own deadline). */

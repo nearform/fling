@@ -2,7 +2,7 @@
  * One site, everything about it: the header and the overview, then tabs (`?tab=`,
  * `lib/site-tabs.ts`). Access, the first, is who can open it and who owns and publishes it
  * (Owners and publishers); Versions is its files and versions, and its Paths; Server is its site
- * server, secrets and logs; Data is the data and files its server keeps; Settings is archive or delete (Danger zone). A tab the viewer has
+ * server, secrets and logs; Data is the data and files its server keeps; Settings is its webhooks and archive or delete (Danger zone). A tab the viewer has
  * nothing in is left out. An unknown site, or one you hold no role on, is the 404 page, as the API
  * answers both the same way; an admin opens anyone's (`site.role` is `admin`), and is told whose
  * it is and that what they change is on the record. A publisher sees the overview, the owners and
@@ -21,12 +21,16 @@
  * With the `metrics` capability, its owners, publishers and admins see its Metrics below the
  * overview (SiteMetrics): views and pushes, counts only.
  *
+ * With the `webhooks` capability, Settings starts with the site's Webhooks (SiteWebhooks) for those
+ * who manage them: its owners and admins. A webhook's link (`/sites/<name>/settings#webhook-<id>`,
+ * `SiteSettingsLink`) opens Settings at that webhook.
+ *
  * With the `archivePolicy` capability, the page says when the archive policy will archive or
  * delete the site, or that it archived it (SiteArchiveNotice), and Settings has its Keep switch.
  */
 import { archivePolicyOf } from '@fling/shared'
 import { ShieldCheckIcon } from '@heroicons/react/24/outline'
-import { useParams, useSearchParams } from 'react-router-dom'
+import { Navigate, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { NotFound } from '../components/NotFound'
 import { PageHeader } from '../components/PageHeader'
 import { ResponsesLink } from '../components/review/Forms'
@@ -46,16 +50,34 @@ import { SiteSuggest } from '../components/site/SiteSuggest'
 import { SiteTabPanel, SiteTabs } from '../components/site/SiteTabs'
 import { SiteTeam } from '../components/site/SiteTeam'
 import { SiteVersions } from '../components/site/SiteVersions'
+import { SiteWebhooks } from '../components/site/SiteWebhooks'
 import { useInstance } from '../hooks/instance'
 import { useMe, useSiteDetail, useSiteSecrets } from '../hooks/queries'
 import { ApiError, errorMessage } from '../lib/api'
 import { metricsShown } from '../lib/metrics'
 import { dataTabShown } from '../lib/site-data'
 import { type SiteTab, siteTabOf, siteTabParam, siteTabsFor } from '../lib/site-tabs'
+import { askedSiteTab, secretAccess, webhooksShown } from '../lib/webhooks'
+
+/**
+ * `/sites/<name>/settings`, the page a webhook's `secretUrl` names: the site page's Settings tab,
+ * keeping the hash (`#webhook-<id>`) that opens the webhook.
+ */
+export function SiteSettingsLink() {
+  const { name = '' } = useParams()
+  const { hash } = useLocation()
+  return (
+    <Navigate
+      replace
+      to={{ pathname: `/sites/${encodeURIComponent(name)}`, search: '?tab=settings', hash }}
+    />
+  )
+}
 
 export default function Site() {
   const { name = '' } = useParams()
   const [params, setParams] = useSearchParams()
+  const { hash } = useLocation()
   const instance = useInstance()
   const detail = useSiteDetail(name, name !== '')
   const { data: me } = useMe()
@@ -116,7 +138,7 @@ export default function Site() {
     data: dataTabShown(site, instance),
     settings: !publisher,
   })
-  const tab = siteTabOf(params.get('tab'), tabs)
+  const tab = siteTabOf(askedSiteTab(params.get('tab'), hash), tabs)
   const selectTab = (next: SiteTab) =>
     setParams(
       prev => {
@@ -213,7 +235,12 @@ export default function Site() {
         )}
         {tab === 'data' && <SiteData site={site} />}
         {tab === 'settings' && (
-          <SiteDangerZone site={site} home={othersSite ? '/?view=all' : '/'} />
+          <>
+            {webhooksShown(instance, site, me) && (
+              <SiteWebhooks name={site.name} access={secretAccess(site, me)} />
+            )}
+            <SiteDangerZone site={site} home={othersSite ? '/?view=all' : '/'} />
+          </>
         )}
       </SiteTabPanel>
     </div>

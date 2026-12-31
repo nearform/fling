@@ -6,6 +6,7 @@ import {
   type CreateCommentRequest,
   type CreateGroupRequest,
   type CreateSuggestionRequest,
+  type CreateWebhookRequest,
   type DeletedOrder,
   type DeletedSite,
   deletedText,
@@ -13,6 +14,7 @@ import {
   recoverableDeletesOf,
   type SiteRoleInput,
   type SuggestInput,
+  type UpdateWebhookRequest,
   type Visibility,
 } from '@fling/shared'
 import {
@@ -78,6 +80,9 @@ export const queryKeys = {
   // Under the site's key, so whatever refetches the site refetches these too.
   secrets: (name: string) => ['site', name, 'secrets'] as const,
   serverLogs: (name: string) => ['site', name, 'logs'] as const,
+  webhooks: (name: string) => ['site', name, 'webhooks'] as const,
+  webhookDeliveries: (name: string, id: string) =>
+    ['site', name, 'webhooks', id, 'deliveries'] as const,
   metrics: (name: string) => ['site', name, 'metrics'] as const,
   // Everything of a site's data under one key, so a change refetches the summary and every page.
   siteData: (name: string) => ['site', name, 'data'] as const,
@@ -372,6 +377,59 @@ export function useSecretActions(name: string) {
   )
   const remove = useSiteMutation(name, (secret: string) => api.deleteSiteSecret(name, secret))
   return { set, remove }
+}
+
+/** A site's webhooks (`webhooks` capability; owners and admins). */
+export function useWebhooks(name: string, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.webhooks(name),
+    queryFn: () => api.webhooks(name),
+    enabled,
+    retry: false,
+  })
+}
+
+/** A webhook's recent delivery attempts, while its Recent deliveries are open. */
+export function useWebhookDeliveries(name: string, id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.webhookDeliveries(name, id),
+    queryFn: () => api.webhookDeliveries(name, id),
+    enabled,
+    retry: false,
+    // A test or a change is sent within a minute: the list catches up while it is open.
+    refetchInterval: 15_000,
+  })
+}
+
+/**
+ * Add, change, remove and test a site's webhooks; each refetches the list (and its deliveries).
+ * Failures are the caller's to show, inline beside what failed.
+ */
+export function useWebhookActions(name: string) {
+  const queryClient = useQueryClient()
+  const refetch = () => queryClient.invalidateQueries({ queryKey: queryKeys.webhooks(name) })
+  return {
+    create: useMutation({
+      mutationFn: (req: CreateWebhookRequest) => api.createWebhook(name, req),
+      onSuccess: refetch,
+    }),
+    update: useMutation({
+      mutationFn: ({ id, change }: { id: string; change: UpdateWebhookRequest }) =>
+        api.updateWebhook(name, id, change),
+      onSuccess: refetch,
+    }),
+    remove: useMutation({
+      mutationFn: (id: string) => api.deleteWebhook(name, id),
+      onSuccess: () => {
+        refetch()
+        showToast('Webhook removed')
+      },
+    }),
+    test: useMutation({
+      mutationFn: (id: string) => api.testWebhook(name, id),
+      onSuccess: refetch,
+    }),
+  }
 }
 
 /** A site's data and files: the summary the Data tab's Usage and Collections read. */

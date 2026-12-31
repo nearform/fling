@@ -2684,3 +2684,589 @@
     }
   }
 }
+
+/* A site's Webhooks (SiteWebhooks.tsx). One aligned column on the white panel; each webhook an
+   inset, tinted card with a hairline (never a coloured left bar), white once opened, warm when
+   Fling turned it off. 13.5px text, 12px meta, soft focus rings. Its actions are laid out always
+   and shown on hover, focus or when open, so nothing shifts. The section's own width decides the
+   phone layout: one column, the controls grouped to the right. */
+@layer components {
+  .webhooks {
+    container-type: inline-size;
+    display: grid;
+    gap: 10px;
+    font-size: 13.5px;
+    line-height: 1.5;
+  }
+
+  .webhooks :focus-visible,
+  .webhooks .webhook-input:focus,
+  .webhooks .webhook-input:focus-within {
+    outline: none;
+    box-shadow: 0 0 0 3px color-mix(in oklch, var(--focus-ring) 28%, transparent);
+  }
+
+  .webhooks .btn-sm {
+    height: var(--control-height-sm);
+    min-height: var(--control-height-sm);
+    padding-inline: 11px;
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  .webhooks code,
+  .webhook-mono {
+    font-family: var(--font-mono);
+    font-size: 12px;
+  }
+
+  .webhook-meta {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .webhook-error {
+    font-size: 12px;
+    color: var(--color-error);
+  }
+
+  .webhook-empty {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 16px;
+    background: color-mix(in oklch, var(--brand-ink) 2.5%, var(--surface-panel));
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-panel);
+  }
+
+  .webhook-empty p {
+    flex: 1;
+    color: var(--text-secondary);
+  }
+
+  .webhook-empty strong {
+    display: block;
+    font-weight: 500;
+    color: var(--text-primary);
+  }
+
+  .webhook-card {
+    padding: 12px 14px;
+    background: color-mix(in oklch, var(--brand-ink) 2.5%, var(--surface-panel));
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-panel);
+    scroll-margin-block: 96px;
+    transition:
+      border-color var(--dur-fast) ease,
+      background var(--dur-fast) ease;
+  }
+
+  .webhook-card:hover {
+    border-color: var(--border-default);
+  }
+
+  .webhook-card[data-open="true"] {
+    background: var(--surface-panel);
+    border-color: var(--border-default);
+  }
+
+  .webhook-card[data-state="off"] {
+    background: var(--tone-warning-surface);
+    border-color: color-mix(in oklch, var(--warning) 35%, var(--surface-panel));
+  }
+
+  .webhook-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: var(--control-height-sm);
+  }
+
+  .webhook-title {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    text-align: start;
+    cursor: pointer;
+    border-radius: 6px;
+  }
+
+  .webhook-url {
+    font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+
+  .webhook-rest {
+    font-weight: 400;
+    color: var(--text-muted);
+  }
+
+  .webhook-end {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .webhook-actions {
+    display: flex;
+    gap: 2px;
+    opacity: 0;
+    transition: opacity var(--dur-fast) ease;
+  }
+
+  .webhook-card:hover .webhook-actions,
+  .webhook-card:focus-within .webhook-actions,
+  .webhook-card[data-open="true"] .webhook-actions {
+    opacity: 1;
+  }
+
+  .webhooks .btn-ghost {
+    color: var(--text-secondary);
+  }
+
+  .webhooks .webhook-icon {
+    width: var(--control-height-sm);
+    padding: 0;
+  }
+
+  .webhook-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 22px;
+    margin-inline-start: 6px;
+    padding: 0 8px;
+    border: 1px solid var(--border-default);
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    background: var(--surface-panel);
+  }
+
+  .webhook-pill::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+
+  .webhook-pill-on {
+    color: var(--color-success);
+    background: var(--tone-success-surface);
+    border-color: var(--tone-success-border);
+  }
+
+  .webhook-pill-off {
+    color: var(--color-warning);
+    border-color: color-mix(in oklch, var(--warning) 35%, var(--surface-panel));
+  }
+
+  .webhook-reason {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 8px;
+  }
+
+  .webhook-reason p {
+    flex: 1;
+    color: var(--text-secondary);
+  }
+
+  .webhook-body {
+    display: grid;
+    gap: 14px;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .webhook-row {
+    display: grid;
+    grid-template-columns: 116px minmax(0, 1fr);
+    gap: 12px;
+    align-items: start;
+  }
+
+  .webhook-row-label {
+    padding-top: 4px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .webhook-row-value {
+    min-width: 0;
+  }
+
+  .webhook-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .webhook-chip {
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    padding: 0 8px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    background: var(--surface-panel);
+  }
+
+  .webhook-secret {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 2px;
+    margin: -2px;
+    border-radius: calc(var(--radius-control) + 2px);
+    transition: box-shadow var(--dur-panel) ease;
+  }
+
+  .webhook-card[data-marked] .webhook-secret {
+    box-shadow: 0 0 0 3px color-mix(in oklch, var(--focus-ring) 18%, transparent);
+  }
+
+  .webhook-secret-value {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    min-width: 180px;
+    height: var(--control-height-sm);
+    padding: 0 10px;
+    overflow: hidden;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-control);
+    background: color-mix(in oklch, var(--brand-ink) 2.5%, var(--surface-panel));
+    font-family: var(--font-mono);
+    font-size: 12px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    user-select: all;
+  }
+
+  .webhook-secret-actions,
+  .webhook-test-actions {
+    display: flex;
+    gap: 4px;
+  }
+
+  .webhook-note {
+    display: block;
+    min-height: 18px;
+    margin-top: 6px;
+  }
+
+  .webhook-note-ok {
+    color: var(--color-success);
+  }
+
+  .webhook-note-error {
+    color: var(--color-error);
+  }
+
+  .webhook-warn {
+    margin-top: 12px;
+    padding: 10px 12px;
+    border: 1px solid color-mix(in oklch, var(--warning) 35%, var(--surface-panel));
+    border-radius: var(--radius-control);
+    background: var(--tone-warning-surface);
+  }
+
+  /* Both words are laid out in one cell; the one not showing is hidden. */
+  .webhook-swap {
+    display: inline-grid;
+  }
+
+  .webhook-swap > span {
+    grid-area: 1 / 1;
+    text-align: center;
+  }
+
+  .webhook-swap > [aria-hidden="true"] {
+    visibility: hidden;
+  }
+
+  .webhook-test {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .webhook-test .webhook-note {
+    margin-top: 0;
+  }
+
+  .webhook-deliveries > summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 0;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    list-style: none;
+    cursor: pointer;
+  }
+
+  .webhook-deliveries > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .webhook-deliveries > summary svg {
+    transition: transform var(--dur-fast) ease;
+  }
+
+  .webhook-deliveries[open] > summary svg {
+    transform: rotate(90deg);
+  }
+
+  .webhook-deliveries table {
+    width: 100%;
+    margin-top: 8px;
+    border-collapse: collapse;
+  }
+
+  .webhook-deliveries th {
+    padding: 4px 8px 6px 0;
+    font-size: 12px;
+    font-weight: 400;
+    text-align: start;
+    color: var(--text-muted);
+  }
+
+  .webhook-deliveries td {
+    padding: 7px 8px 7px 0;
+    border-top: 1px solid var(--border-subtle);
+    font-size: 13px;
+    vertical-align: top;
+  }
+
+  .webhook-deliveries .webhook-num {
+    padding-inline-end: 0;
+    text-align: end;
+  }
+
+  .webhook-sub {
+    display: block;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--text-muted);
+  }
+
+  .webhook-ok {
+    font-weight: 500;
+    color: var(--color-success);
+  }
+
+  .webhook-bad {
+    font-weight: 500;
+    color: var(--color-error);
+  }
+
+  .webhook-form {
+    display: grid;
+    gap: 16px;
+    padding: 16px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-panel);
+    background: var(--surface-panel);
+  }
+
+  .webhook-legend {
+    display: block;
+    margin-bottom: 6px;
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  .webhooks .webhook-input {
+    width: 100%;
+    padding: 0 10px;
+    border: 1px solid var(--border-control);
+    border-radius: var(--radius-control);
+    background: var(--surface-panel);
+    color: var(--text-primary);
+    height: var(--control-height-md);
+    font-size: 13.5px;
+  }
+
+  .webhooks .webhook-input::placeholder {
+    color: var(--text-muted);
+  }
+
+  .webhooks .webhook-input:focus {
+    border-color: var(--focus-ring);
+  }
+
+  .webhook-input + .webhook-meta {
+    margin-top: 6px;
+  }
+
+  .webhook-groups {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+    gap: 8px;
+  }
+
+  .webhook-groups-note {
+    margin-top: 8px;
+  }
+
+  .webhook-group {
+    min-width: 0;
+    margin: 0;
+    padding: 10px 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-panel);
+    background: color-mix(in oklch, var(--brand-ink) 2.5%, var(--surface-panel));
+  }
+
+  .webhook-check {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+    gap: 8px;
+    align-items: start;
+    padding: 3px 0;
+    font-size: 13px;
+    cursor: pointer;
+  }
+
+  .webhook-checkbox {
+    width: 15px;
+    height: 15px;
+    margin: 2px 0 0;
+    accent-color: var(--primary);
+  }
+
+  .webhook-group-head {
+    font-weight: 500;
+  }
+
+  .webhook-group-items {
+    margin-top: 2px;
+    margin-inline-start: 24px;
+  }
+
+  .webhook-check-label {
+    display: block;
+  }
+
+  .webhook-check-text {
+    display: block;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .webhook-foot {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .webhook-foot .webhook-meta {
+    flex: 1;
+  }
+
+  @container (inline-size < 480px) {
+    .webhook-head {
+      flex-wrap: wrap;
+      row-gap: 8px;
+    }
+
+    .webhook-title {
+      flex-basis: 100%;
+    }
+
+    .webhook-end {
+      margin-inline-start: auto;
+    }
+
+    .webhook-actions {
+      opacity: 1;
+    }
+
+    .webhook-row {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 6px;
+    }
+
+    .webhook-row-label {
+      padding-top: 0;
+    }
+
+    .webhook-secret-value {
+      flex-basis: 100%;
+    }
+
+    .webhook-secret-actions,
+    .webhook-test-actions {
+      margin-inline-start: auto;
+    }
+
+    .webhook-test {
+      flex-direction: row-reverse;
+      justify-content: flex-start;
+    }
+
+    .webhook-test .webhook-note {
+      flex: 1;
+    }
+
+    .webhook-empty,
+    .webhook-reason {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .webhook-empty .btn,
+    .webhook-reason .btn {
+      align-self: flex-end;
+    }
+
+    .webhook-foot {
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    .webhook-foot .webhook-meta {
+      flex-basis: 100%;
+    }
+
+    .webhook-dur {
+      display: none;
+    }
+  }
+}
+
+/* DaisyUI's buttons sit in the utilities layer: the webhooks' soft focus ring and the Rotate
+   button's danger outline go there too. */
+@layer utilities {
+  .webhooks .btn:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px color-mix(in oklch, var(--focus-ring) 28%, transparent);
+  }
+
+  .webhooks .btn.webhook-danger {
+    --btn-border: color-mix(in oklch, var(--danger) 40%, var(--surface-panel));
+    color: var(--color-error);
+    border-color: var(--btn-border);
+  }
+
+  .webhooks .btn.webhook-danger:hover {
+    background: var(--tone-error-surface);
+  }
+}

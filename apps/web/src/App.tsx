@@ -41,7 +41,7 @@ import PathPage from './pages/Path'
 import Responses from './pages/Responses'
 import Review from './pages/Review'
 import SignInLink from './pages/SignInLink'
-import Site from './pages/Site'
+import Site, { SiteSettingsLink } from './pages/Site'
 import Sites from './pages/Sites'
 
 // The guide is a reader's whole bundle of pages: loaded when someone opens it.
@@ -121,6 +121,7 @@ export default function App() {
             <Route element={<Authenticated />}>
               <Route index element={<Sites />} />
               <Route path="sites/:name" element={<Site />} />
+              <Route path="sites/:name/settings" element={<SiteSettingsLink />} />
               <Route path="sites/:name/responses" element={<Responses />} />
               <Route path="sites/:name/paths/:folder" element={<PathPage />} />
               <Route element={<MembersOnly />}>

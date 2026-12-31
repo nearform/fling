@@ -391,6 +391,7 @@ export const PUBLISH_HINT_CODES = [
   'paths_index_missing',
   'paths_block_hidden',
   'suggestions_off',
+  'webhook_for_responses',
 ] as const
 export type PublishHintCode = (typeof PUBLISH_HINT_CODES)[number]
 

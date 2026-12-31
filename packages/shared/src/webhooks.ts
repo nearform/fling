@@ -275,3 +275,40 @@ export type WebhookDelivery = z.infer<typeof WebhookDeliverySchema>
 
 export const WebhookDeliveryListSchema = z.object({ deliveries: z.array(WebhookDeliverySchema) })
 export type WebhookDeliveryList = z.infer<typeof WebhookDeliveryListSchema>
+
+// ---- the clients' words (CLI, MCP) ------------------------------------------------------------
+
+/** Where an owner copies a webhook's signing secret, said once the webhook is made. */
+export const webhookSecretNote = (secretUrl: string) => `Copy the signing secret from ${secretUrl}`
+
+/** What a webhook subscribes to, in words: "all events" or its list. */
+export const webhookEventsText = (events: WebhookEvents) =>
+  events === '*' ? 'all events' : events.join(', ')
+
+/** Whether a webhook sends, in words, with why Fling turned it off. */
+export const webhookStateText = (w: Pick<Webhook, 'active' | 'disabledReason'>) =>
+  w.active ? 'on' : w.disabledReason === 'failing' ? 'off: its deliveries kept failing' : 'off'
+
+/** How a delivery went: "200", "failed: 500", "failed: timeout". */
+export const webhookOutcomeText = (d: Pick<WebhookLastDelivery, 'ok' | 'status' | 'error'>) =>
+  d.ok ? String(d.status ?? 'ok') : `failed: ${d.status ?? d.error ?? 'error'}`
+
+/**
+ * A list of events as a person types it (`response.created,version.live`, or `*` / `all` for
+ * every one); an error names what isn't an event.
+ */
+export function parseWebhookEvents(
+  raw: string | readonly string[]
+): { events: WebhookEvents } | { error: string } {
+  const names = (typeof raw === 'string' ? raw.split(',') : raw.flatMap(r => r.split(',')))
+    .map(n => n.trim())
+    .filter(Boolean)
+  if (names.length === 0 || names.some(n => n === '*' || n === 'all')) return { events: '*' }
+  const unknown = names.filter(n => !(WEBHOOK_EVENTS as readonly string[]).includes(n))
+  if (unknown.length) {
+    return {
+      error: `Not a webhook event: ${unknown.join(', ')}. The events: ${WEBHOOK_EVENTS.join(', ')} (or * for all)`,
+    }
+  }
+  return { events: [...new Set(names)] as WebhookEventName[] }
+}

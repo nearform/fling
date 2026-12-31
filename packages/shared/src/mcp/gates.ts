@@ -86,6 +86,7 @@ export const GATES = {
   },
   metrics: { capability: 'metrics', on: flag('metrics'), off: 'has no site metrics' },
   servers: { capability: 'servers', on: flag('servers'), off: "doesn't run site servers" },
+  webhooks: { capability: 'webhooks', on: flag('webhooks'), off: 'has no webhooks' },
   siteData: {
     capability: 'siteData',
     on: flag('siteData'),

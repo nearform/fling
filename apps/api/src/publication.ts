@@ -164,7 +164,7 @@ import {
   stagedPrefix,
   UPLOAD_URL_TTL_SECONDS,
 } from './blobs/types.ts'
-import { formsForDeploy, writeForms } from './forms.ts'
+import { formsForDeploy, readForms, writeForms } from './forms.ts'
 import { inviterOf } from './invitations.ts'
 import { mapLimit } from './lib/concurrency.ts'
 import { ApiError, badRequest, conflict, notFound } from './lib/errors.ts'
@@ -242,6 +242,7 @@ import type { Deps } from './types.ts'
 import { viewCountingOn } from './view-counting.ts'
 import { countPush } from './views.ts'
 import { emitWebhook } from './webhooks/emit.ts'
+import { webhooksOn } from './webhooks/sign.ts'
 
 export { UPLOAD_URL_TTL_SECONDS } from './blobs/types.ts'
 
@@ -1472,6 +1473,8 @@ export async function goLive(deps: Deps, target: Target, opts: GoLive): Promise<
   if (as === 'publish') {
     const hint = suggestionsHint(deps, actor, target, opts.files)
     if (hint) hints.push(hint)
+    const webhook = await webhookHint(deps, actor, target, live)
+    if (webhook) hints.push(webhook)
   }
   return {
     status: opts.status ?? 'live',
@@ -1528,6 +1531,27 @@ function suggestionsHint(
     code: 'suggestions_off',
     message: `If you want people to suggest edits to this page in the browser, tell me who: specific people or teams, or everyone who can open it. ${url}`,
     url,
+  }
+}
+
+/**
+ * The `webhook_for_responses` hint: a version with a forms config published to a site without
+ * webhooks, to someone who could add one (`site.webhooks`), on an instance with webhooks. Read in
+ * that order, the cheapest refusals first.
+ */
+async function webhookHint(
+  deps: Deps,
+  actor: Actor,
+  target: Target,
+  version: VersionRecord
+): Promise<PublishHint | null> {
+  const { site } = target
+  if (!webhooksOn(deps.config) || !can(actor, 'site.webhooks', site)) return null
+  if (!(await readForms(deps, site.id, version.id))) return null
+  if ((await deps.store.listWebhooks(site.id)).length > 0) return null
+  return {
+    code: 'webhook_for_responses',
+    message: `"${site.name}" collects form responses. If the user wants each one sent to their own system as it arrives (a spreadsheet, a Slack bot, a ticket tracker), offer a webhook: fling_webhook_add, or \`fling webhooks add ${site.name} --url <https URL>\`.`,
   }
 }
 

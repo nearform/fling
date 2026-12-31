@@ -18,6 +18,7 @@ import {
   describeArchivePolicy,
   describeAudience,
   describeComments,
+  describeCreatedWebhook,
   describeGroup,
   describeGroups,
   describeIndexStates,
@@ -38,6 +39,7 @@ import {
   describeSuggestions,
   describeTakenIn,
   describeVersionFiles,
+  describeWebhooks,
   editAudienceInput,
   editRoleInput,
   FORMS_FILE,
@@ -1005,6 +1007,60 @@ export const mcpHandlers: { [K in SharedTool]: McpHandler<ToolInput<K>> } = {
       return {
         summary: `Answered "${args.formId}" on ${args.name} ${comment.path} (id ${comment.id}).\n${comment.body}\nReview page: ${review}`,
         data: { ...comment, reviewUrl: review },
+      }
+    },
+  },
+
+  webhooks: {
+    gate: GATES.webhooks,
+    async run(args, ops) {
+      const [webhooks, deliveries] = await Promise.all([
+        ops.listWebhooks(args.name),
+        args.id ? ops.webhookDeliveries(args.name, args.id) : undefined,
+      ])
+      return {
+        summary: describeWebhooks(args.name, webhooks, {
+          ...(args.id && deliveries ? { deliveries: { id: args.id, list: deliveries } } : {}),
+        }),
+        data: { name: args.name, webhooks, ...(deliveries ? { deliveries } : {}) },
+      }
+    },
+  },
+
+  webhookAdd: {
+    gate: GATES.webhooks,
+    async run(args, ops) {
+      const made = await ops.createWebhook(args.name, {
+        url: args.url,
+        events: args.events?.length ? args.events : '*',
+      })
+      return {
+        summary: describeCreatedWebhook(args.name, made),
+        data: { name: args.name, ...made },
+      }
+    },
+  },
+
+  webhookRemove: {
+    gate: GATES.webhooks,
+    async run(args, ops) {
+      await ops.deleteWebhook(args.name, args.id)
+      return {
+        summary: `Removed webhook ${args.id} from ${args.name}: Fling sends it nothing more.`,
+        data: { name: args.name, id: args.id, removed: true },
+      }
+    },
+  },
+
+  webhookTest: {
+    gate: GATES.webhooks,
+    async run(args, ops) {
+      const { eventId } = await ops.testWebhook(args.name, args.id)
+      return {
+        summary:
+          `Queued a webhook.test message (webhook-id ${eventId}) for webhook ${args.id} of ${args.name}; it is sent ` +
+          'within the minute. Call fling_webhooks with its `id` to see how the delivery went.',
+        data: { name: args.name, id: args.id, eventId },
       }
     },
   },

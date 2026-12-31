@@ -44,6 +44,7 @@ import type { User } from '../store/types.ts'
 import * as suggestions from '../suggestion-service.ts'
 import type { Deps } from '../types.ts'
 import { siteMetrics, yourSitesMetrics } from '../views.ts'
+import * as webhooks from '../webhooks/index.ts'
 import { readFiles } from './read-files.ts'
 
 /** An API refusal as the shared handlers read it. */
@@ -243,6 +244,11 @@ export function inProcessOperations(deps: Deps, user: User, principal: Principal
       return responsesOf(deps, who, site, opts)
     },
 
+    listWebhooks: name => webhooks.listWebhooks(deps, user, name),
+    createWebhook: (name, req) => webhooks.createWebhook(deps, user, name, req),
+    deleteWebhook: (name, id) => webhooks.deleteWebhook(deps, user, name, id),
+    testWebhook: (name, id) => webhooks.testWebhook(deps, user, name, id),
+    webhookDeliveries: (name, id) => webhooks.webhookDeliveries(deps, user, name, id),
     notificationSettings: () => notifications.getNotificationSettings(deps, user.email),
 
     // /mcp takes API keys and OAuth tokens, never a session, so it never acts for an impersonator.

@@ -59,6 +59,13 @@ import {
   whoami,
 } from './sites.ts'
 import { getSiteMetrics, getYourSitesMetrics } from './stats.ts'
+import {
+  createWebhook,
+  deleteWebhook,
+  listWebhooks,
+  testWebhook,
+  webhookDeliveries,
+} from './webhooks.ts'
 
 /** The Fling's refusal, from the client's error, as the shared handlers read it. */
 export function operationErrorOf(err: unknown): OperationError | undefined {
@@ -243,6 +250,11 @@ export function httpOperations(opts: {
 
     siteForms: (name, path) => getForms(client, name, path),
     responses: (name, query) => getResponses(client, name, query),
+    listWebhooks: name => listWebhooks(client, name),
+    createWebhook: (name, req) => createWebhook(client, name, req),
+    deleteWebhook: (name, id) => deleteWebhook(client, name, id),
+    testWebhook: (name, id) => testWebhook(client, name, id),
+    webhookDeliveries: (name, id) => webhookDeliveries(client, name, id),
     notificationSettings: () => getNotifications(client, fling),
     updateNotificationSettings: update =>
       client.request('PUT', '/api/me/notifications', {

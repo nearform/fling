@@ -44,6 +44,7 @@ import type {
 import type { ServerConfig, ServerLogLine } from '../site-server.ts'
 import type { SiteSort } from '../site-sort.ts'
 import type { Suggestion, SuggestionList } from '../suggestions.ts'
+import type { CreatedWebhook, CreateWebhookRequest, Webhook, WebhookDelivery } from '../webhooks.ts'
 
 /** A change to a site, as `PATCH /api/sites/:name` takes it. */
 export type UpdateSiteRequest = z.input<typeof UpdateSiteRequestSchema>
@@ -193,6 +194,12 @@ export interface McpOperations {
   deleteSuggestion(name: string, id: string): Promise<void>
   siteForms(name: string, path?: string): Promise<SiteForms>
   responses(name: string, opts: { form?: string; path?: string }): Promise<ResponsesExport>
+  listWebhooks(name: string): Promise<Webhook[]>
+  createWebhook(name: string, req: CreateWebhookRequest): Promise<CreatedWebhook>
+  deleteWebhook(name: string, id: string): Promise<void>
+  /** Queue a `webhook.test` message; its event id (the `webhook-id` it is sent with). */
+  testWebhook(name: string, id: string): Promise<{ eventId: string }>
+  webhookDeliveries(name: string, id: string): Promise<WebhookDelivery[]>
   notificationSettings(): Promise<NotificationSettings>
   updateNotificationSettings(update: NotificationPreferencesUpdate): Promise<NotificationSettings>
   /** Wait (bounded) for the edge to serve `url`; false when it does not yet. Never throws. */

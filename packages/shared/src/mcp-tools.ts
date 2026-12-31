@@ -82,6 +82,17 @@ import {
 import { SITE_LIST_PAGE_MAX, SITE_SORTS } from './site-sort.ts'
 import { SUGGEST_LEVELS } from './suggest.ts'
 import { isStorableText, STORABLE_TEXT_RULE } from './text.ts'
+import {
+  type CreatedWebhook,
+  WEBHOOK_EVENTS,
+  WEBHOOK_URL_MAX,
+  WEBHOOKS_PER_SITE_MAX,
+  type Webhook,
+  type WebhookDelivery,
+  webhookEventsText,
+  webhookOutcomeText,
+  webhookStateText,
+} from './webhooks.ts'
 
 /** fling_publish: total decoded bytes per call (fits a ~6 MB request once base64-encoded). */
 export const MCP_PUBLISH_MAX_BYTES = 4 * 1024 * 1024
@@ -263,6 +274,11 @@ const listHtml = z
   )
 
 const siteName = z.string().min(1).max(200).describe('Site name, e.g. "q3-report"')
+
+const webhookId = z.string().min(1).max(64)
+
+/** The webhook events, for the tools' descriptions. */
+const WEBHOOK_EVENTS_LIST = WEBHOOK_EVENTS.join(', ')
 
 /** A publish result's hints (PublishHintSchema in api.ts) as the tools' text says them; '' without any. */
 export function describePublishHints(hints: readonly { message: string }[] | undefined): string {
@@ -528,6 +544,64 @@ export function describePaths(
     ? `${paths.length} Path${paths.length === 1 ? '' : 's'} on ${name}:`
     : `${name} has no Paths yet. Publish a folder as one with \`path\` (e.g. "PAY-412").`
   return [head, ...paths.map(describePathLine), describePathsHome(opts.home)].join('\n')
+}
+
+/** One webhook, as a line of a fling_webhooks result. */
+function describeWebhookLine(w: Webhook): string {
+  const last = w.lastDelivery
+    ? `last delivery ${webhookOutcomeText(w.lastDelivery)} at ${w.lastDelivery.at}`
+    : 'nothing sent yet'
+  return `- [${w.id}] ${w.url}: ${webhookEventsText(w.events)}; ${webhookStateText(w)}; ${last}`
+}
+
+/** Recent deliveries, newest first, as lines. */
+export function describeWebhookDeliveries(deliveries: readonly WebhookDelivery[]): string[] {
+  if (deliveries.length === 0) return ['No deliveries yet.']
+  return deliveries.map(
+    d =>
+      `- ${d.at} ${d.type} ${webhookOutcomeText(d)} in ${d.durationMs} ms` +
+      (d.attempt > 1 ? ` (attempt ${d.attempt})` : '')
+  )
+}
+
+/**
+ * The text of a fling_webhooks result (both servers): a line per webhook, what to do about one
+ * Fling turned off, and with `deliveries` that webhook's recent deliveries.
+ */
+export function describeWebhooks(
+  name: string,
+  webhooks: readonly Webhook[],
+  opts: { deliveries?: { id: string; list: readonly WebhookDelivery[] } } = {}
+): string {
+  const lines = webhooks.length
+    ? [`${webhooks.length} webhook${webhooks.length === 1 ? '' : 's'} on ${name}:`]
+    : [
+        `${name} has no webhooks. Add one with fling_webhook_add when the user wants its changes sent to their own system.`,
+      ]
+  lines.push(...webhooks.map(describeWebhookLine))
+  if (webhooks.some(w => !w.active && w.disabledReason === 'failing')) {
+    lines.push(
+      "Fling turned off a webhook whose deliveries kept failing. Once the user's receiver answers 2xx again, " +
+        `they turn it back on in the site's settings, or with \`fling webhooks enable ${name} <id>\`.`
+    )
+  }
+  if (opts.deliveries) {
+    lines.push(
+      `Recent deliveries of ${opts.deliveries.id}, newest first:`,
+      ...describeWebhookDeliveries(opts.deliveries.list)
+    )
+  }
+  return lines.join('\n')
+}
+
+/** The text of fling_webhook_add (both servers): the webhook, and the link for its secret. */
+export function describeCreatedWebhook(name: string, w: CreatedWebhook): string {
+  return [
+    `Added webhook ${w.id} to ${name}: Fling POSTs ${webhookEventsText(w.events)} on the site and its Paths to ` +
+      `${w.url}, signed to the Standard Webhooks spec (webhook-id, webhook-timestamp, webhook-signature).`,
+    `Give the user this link to copy the signing secret into their receiver; only they see it, never you: ${w.secretUrl}`,
+    'Once their receiver verifies signatures, send a test message with fling_webhook_test.',
+  ].join('\n')
 }
 
 /** The text of fling_info with `path` (both servers): the Path, its roles and its versions. */
@@ -1774,6 +1848,65 @@ export function mcpToolsFor(w: McpWording) {
           .describe('Site name, e.g. "q3-report"; leave out for all your live sites together'),
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
+    }),
+
+    webhooks: tool({
+      name: 'fling_webhooks',
+      title: "List a site's webhooks",
+      description:
+        "List a site's webhooks: the URLs Fling POSTs a signed JSON message to when something happens on the site " +
+        `(${WEBHOOK_EVENTS_LIST}), each with its id, the events it hears, whether it is on (Fling turns one off ` +
+        "after its deliveries keep failing) and how its last delivery went. With `id`, also that webhook's recent " +
+        "deliveries (when, event, HTTP status, duration): use it when the user's system says it got nothing. For " +
+        "the site's owners.",
+      inputSchema: {
+        name: siteName,
+        id: webhookId.optional().describe('A webhook (its id): list its recent deliveries too'),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    }),
+
+    webhookAdd: tool({
+      name: 'fling_webhook_add',
+      title: 'Add a webhook',
+      description:
+        "Add a webhook to a site: Fling then POSTs a signed JSON message to `url` for each change on the site's " +
+        'root and every Path (form responses, suggested edits and their approval, publishes, comments). Use it when ' +
+        'the user wants those changes in their own system (a spreadsheet, a Slack bot, a ticket tracker, a labelling ' +
+        `pipeline) rather than polling. The URL must be https and public. At most ${WEBHOOKS_PER_SITE_MAX} per site; ` +
+        "for the site's owners. Returns `secretUrl`: give the user that link, where they copy the signing secret " +
+        'into their receiver. You never see or handle the secret.',
+      inputSchema: {
+        name: siteName,
+        url: z.string().min(1).max(WEBHOOK_URL_MAX).describe('Where Fling POSTs: an https URL'),
+        events: z
+          .array(z.enum(WEBHOOK_EVENTS))
+          .min(1)
+          .max(WEBHOOK_EVENTS.length)
+          .optional()
+          .describe('Only these events; default all of them'),
+      },
+      annotations: { openWorldHint: true },
+    }),
+
+    webhookRemove: tool({
+      name: 'fling_webhook_remove',
+      title: 'Remove a webhook',
+      description:
+        'Remove a webhook (an id from fling_webhooks): Fling stops sending to it at once and its secret is gone. ' +
+        'Only when the user asks.',
+      inputSchema: { name: siteName, id: webhookId.describe('The webhook (its id)') },
+      annotations: { destructiveHint: true, openWorldHint: false },
+    }),
+
+    webhookTest: tool({
+      name: 'fling_webhook_test',
+      title: 'Send a test message',
+      description:
+        'Send a webhook a `webhook.test` message, signed like the others, within the minute: to check the ' +
+        "user's receiver takes it and verifies the signature. Then fling_webhooks with its `id` shows how it went.",
+      inputSchema: { name: siteName, id: webhookId.describe('The webhook (its id)') },
+      annotations: { openWorldHint: true },
     }),
 
     rollback: tool({

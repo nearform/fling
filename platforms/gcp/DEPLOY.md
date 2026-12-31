@@ -232,11 +232,23 @@ SPF, DKIM and DMARC are the provider's to set up; `from` must not be on the site
 ## Ticks
 
 Cloud Scheduler calls `POST https://$APP_HOST/ticks/maintain` every 15 minutes
-(`maintenance_schedule`, waiting up to 300 s) and, with mail,
+(`maintenance_schedule`, waiting up to 300 s) and, with mail or webhooks,
 `/ticks/notify` every minute, through the load balancer, each with a Google-signed ID token for the
 scheduler's service account whose audience is the app origin. The service checks the token's
 signature, issuer, expiry, audience and service account (`platforms/gcp/src/ticks.ts`); anything
 else gets a 404. Every tick is safe to repeat.
+
+## Webhooks
+
+A site's owners can add [webhooks](../../docs/design/webhooks.md): URLs Fling POSTs a signed message
+to for each form response, suggested edit, publish and comment. Turn them on in the module with
+`webhooks = true`. That sets `WEBHOOKS` on the service, generates the `site-secrets-key` secret
+(`SITE_SECRETS_KEY`, which seals their signing secrets; generated once, never by
+`secrets_version`, and never to be replaced) and the every-minute `notify` job that delivers them.
+The service sends through a fetch that refuses private and metadata addresses, whatever a name
+resolves to.
+
+Never set `WEBHOOKS_ALLOW_PRIVATE` on a deployed instance: it lets webhooks call `http://` URLs and private addresses, for local runtimes and the e2e only. The core ignores it in production, and the module refuses it.
 
 ## Data migrations
 

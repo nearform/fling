@@ -293,7 +293,8 @@ Each element uses the same headings:
   A Node-based platform reads its build's `instance.json` with `instanceFileEnv`
   (`@fling/api/runtime/node`).
 - **Semantics:**
-  - `notify` runs every minute (with mail) and drains the outbox. `maintain` runs every 15
+  - `notify` runs every minute (with mail or webhooks) and drains both outboxes: the
+    notifications' and the webhook deliveries ([webhooks](webhooks.md)). `maintain` runs every 15
     minutes on every instance (`MAINTAIN_EVERY_MS`, `apps/api/src/maintenance.ts`), for up to 4
     minutes (`MAINTAIN_BUDGET_MS`): the revocation sweep, then the sites queued for maintenance
     (`MAINTAIN/DUE#<dueAt>#<siteId>`, queued as a version goes live, a deploy is staged or a home
@@ -301,7 +302,7 @@ Each element uses the same headings:
     from a cursor (`MAINTAIN/CURSOR`; off with `MAINTENANCE_SWEEP_ENABLED=off`). The work is
     version retention and replaced home pages. Each finished lap of the sweep is logged
     (`maintenance lap`, `lapMs`).
-  - `notify` does nothing without a mailer.
+  - `notify` does nothing without a mailer or webhooks.
   - A tick runs for the core's budget (`DRAIN_BUDGET_MS`, `MAINTAIN_BUDGET_MS`), or for what the
     trigger has left less `TICK_MARGIN_MS` when that is shorter. Its extras run beside the core's
     work, until the same deadline; one that fails is logged and hides nothing else. Then the
@@ -319,7 +320,7 @@ Each element uses the same headings:
 - **Port:** the `Secrets` the core reads (`SECRET_SETTINGS`, `apps/api/src/config.ts`):
   - `SESSION_SECRET`, `SITE_HMAC_KEY`;
   - `OIDC_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`/`_SECRET`;
-  - `SITE_SECRETS_KEY` (site servers);
+  - `SITE_SECRETS_KEY` (site servers and webhooks);
   - `ORIGIN_VERIFY_SECRET`, where an origin must refuse traffic that skipped the CDN.
 - **Semantics:**
   - Secrets stay out of Terraform state and the code.

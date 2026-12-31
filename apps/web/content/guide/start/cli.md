@@ -4,7 +4,7 @@ part: start
 order: 50
 summary: Install the fling command, sign in, and keep it up to date.
 sources: [apps/cli/src/cli.ts, apps/cli/src/commands/setup.ts, apps/cli/src/commands/auth.ts, apps/cli/src/commands/doctor.ts, apps/cli/src/doctor.ts, apps/cli/src/update-check.ts, apps/cli/src/config.ts, apps/cli/package.json, apps/web/src/pages/GetStarted.tsx]
-verified: 3a78aac
+verified: 7eece3e
 ---
 
 The `fling` command publishes from a terminal: a build folder, a page, a zip. It suits scripts,
@@ -108,6 +108,9 @@ problem, each warning and problem with its fix. It only looks; it changes nothin
   **Connections** page of the web app.
 <!-- requires: servers -->
 - `fling dev`, `fling secrets` and `fling logs` are for [site servers](/guide/servers/what-is-a-site-server).
+<!-- /requires -->
+<!-- requires: webhooks -->
+- `fling webhooks` adds and manages a site's [webhooks](/guide/feedback/webhooks), for its owners.
 <!-- /requires -->
 <!-- requires: siteData -->
 - `fling data` shows and changes the [data and files](/guide/servers/data) a site's server keeps,

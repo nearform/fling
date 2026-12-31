@@ -8,8 +8,9 @@ Fling tells people when something happens that concerns them: a site is shared w
 or through a group), they are added to a group, someone comments on their site or replies to their
 thread. One **notification hub** in the core takes domain events, decides who hears about them and
 fans them out to **channels**. Email is the first channel, sent through each cloud's own email
-service from a sender the operator already has. An in-app inbox, webhooks and Slack can follow
-without touching the hub.
+service from a sender the operator already has. An in-app inbox and Slack can follow
+without touching the hub. Site webhooks, which tell a site's own systems rather than people, are
+their own design with their own outbox: [webhooks.md](webhooks.md).
 
 Terms are CONTEXT.md's, which defines the ones this design adds: **event**, **event catalogue**,
 **channel**, **Mailer**, **notification preferences**, **outbox**, **batch**, **cool-down**,
@@ -37,7 +38,7 @@ Non-goals (for now):
 - Marketing or bulk mail, localisation, per-user time zones.
 - @mentions in comments (added after it: `comment.mention`, §2).
 - @mentions in comments (the catalogue has room; §2).
-- An in-app inbox, webhooks, Slack (designed for, built later; §12).
+- An in-app inbox, Slack (designed for, built later; §12). Webhooks are [webhooks.md](webhooks.md).
 - Notifying share-link reviewers (`docs/design/guest-reviews.md`; not the invited **guests** of
   CONTEXT.md, who are users with an address): they have no address.
 - Provisioning a sending identity. The operator brings one (§6).

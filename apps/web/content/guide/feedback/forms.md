@@ -5,7 +5,7 @@ order: 20
 summary: Ask reviewers for labels, ratings, scores or a choice, and get their answers back as data.
 requires: [forms]
 sources: [packages/shared/src/forms.ts, packages/shared/src/forms-templates.ts, apps/api/src/forms.ts, apps/api/src/comments.ts, apps/cli/src/forms.ts, apps/cli/src/commands/forms.ts, apps/web/src/pages/Responses.tsx, apps/web/src/components/review/Forms.tsx, packages/shared/src/mcp-tools.ts, packages/shared/src/mcp/**]
-verified: 3a78aac
+verified: 7eece3e
 ---
 
 A form asks reviewers the same questions on each page: a verdict, a score from 1 to 5, A or B, a
@@ -92,3 +92,7 @@ the site's page. It shows each form as pages against reviewers, and downloads th
 - A site can have up to {{fact:forms-max}} forms, and up to {{fact:responses-max}} answers.
 - Taking a form away never reveals blind answers: they stay visible only to the people who wrote
   them and the site's owners.
+<!-- requires: webhooks -->
+- To send each answer to a system of yours as it comes in, add a
+  [webhook](/guide/feedback/webhooks) for `response.created` and `response.updated`.
+<!-- /requires -->

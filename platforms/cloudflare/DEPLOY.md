@@ -206,6 +206,7 @@ Nothing in it is secret.
 | `SITE_COOKIE_ZONE_ONLY_FLING` | Optional, `true` or `false` (default). `true` says every host in `ZONE_NAME` is this Fling, which lets the site cookie be set on the zone apex (the app on the apex). Without it the deploy refuses a layout whose `SITE_COOKIE_DOMAIN` would be the apex ([Requirements](#requirements)) |
 | `WORKERS_LOGS` | Optional, `true` (default) or `false`. `false` turns Workers Logs off, which bills per event: nothing is kept to search in the dashboard, and `wrangler tail` still shows live logs |
 | `INSTANCE` | The instance's own values, as on AWS: `ALLOWED_EMAIL_DOMAINS` and/or `ALLOWED_EMAILS` (at least one), `ADMIN_EMAILS` (optional), `OIDC_*`, `INSTANCE_NAME`, `SITE_DEFAULT_ACCESS` (optional), `INVITES` and `INVITES_PER_DAY` (optional; `INVITES` on needs `MAIL`), `VERSION_RETENTION`, `MAINTENANCE_SWEEP_ENABLED`, `PATHS_PER_SITE_MAX`, `SITE_VIEW_COUNTS`, `SITE_DELETE` and `SUGGESTIONS` (optional; `setup.mjs --suggestions on|off`), `ARCHIVE_INACTIVE_DAYS`, `ARCHIVE_WARN_DAYS`, `DELETE_ARCHIVED_DAYS` and `PURGE_DELETED_DAYS` (optional; [the archive policy](../aws/DEPLOY.md#archive-policy)), `BRAND_*`, … ([the table in the AWS guide](../aws/DEPLOY.md#instance-configuration)). They become the Worker's vars. Mail settings (`MAIL_*`, `SES_*`) are refused here: they go in `MAIL` |
+| `WEBHOOKS` | Optional, `true` or `false` (default). `true` turns on site webhooks ([Webhooks](#webhooks)); `setup.mjs --webhooks on\|off` sets it and keeps it when rerun. `WEBHOOKS` and `WEBHOOKS_ALLOW_PRIVATE` are refused in `INSTANCE` |
 | `MAIL` | Optional: `{ "FROM": "fling@mail.fling.example.com", "FROM_NAME": "Example Fling", "REPLY_TO": "help@example.com" }`, email notifications through Email Service ([Email](#email)). `FROM` is required in it; `FROM_NAME` defaults to `INSTANCE_NAME`, `REPLY_TO` to none. Not in `INSTANCE`, because the binding needs `FROM` too. `setup.mjs` keeps it when rerun |
 
 The rendered config replaces the template's local-development vars wholesale: production gets
@@ -215,7 +216,8 @@ the `d1`/`r2`/`workers-kv` drivers, and `INSTANCE`, never the dev login. `LIVE=f
 turns the live rooms off. With `MAIL` it also gets the `send_email` binding `EMAIL`
 (`allowed_sender_addresses: [FROM]`), the every-minute cron `* * * * *` beside the maintenance one (`*/15 * * * *`), and
 `MAIL_DRIVER=cloudflare`, `MAIL_FROM`, `MAIL_FROM_NAME` and `MAIL_REPLY_TO`; without it, none of
-them. With `INSTANCE.SERVERS` on it keeps the `worker_loaders` binding `LOADER` and the rate limit
+them. With `WEBHOOKS` it gets `WEBHOOKS=on`, the same every-minute cron and `SITE_SECRETS_KEY` among
+the required secrets. With `INSTANCE.SERVERS` on it keeps the `worker_loaders` binding `LOADER` and the rate limit
 `SERVER_RATE_LIMIT`, and requires the `SITE_SECRETS_KEY` secret ([Site servers](#site-servers));
 without it, none of them.
 
@@ -430,6 +432,22 @@ Someone the audience refuses gets the same cookie saying so, for 10 seconds, and
 at the address they asked for, so adding someone lets them in within 10 seconds. Taking someone
 out of an audience, or out of a group it names, shuts them out within 5 minutes (plus the KV delay
 above when it was the last person and the site opens to every member again).
+
+## Webhooks
+
+A site's owners can add [webhooks](../../docs/design/webhooks.md): URLs Fling POSTs a signed message
+to for each form response, suggested edit, publish and comment. Set `"WEBHOOKS": true` in the
+deploy config (`node scripts/setup.mjs --webhooks on`). The rendered config then has
+`WEBHOOKS=on`, the every-minute cron `* * * * *` that delivers them (the one mail uses too; it is
+there with either) and `SITE_SECRETS_KEY` among the required secrets: their signing secrets are
+sealed with it. `setup.mjs` sets that secret once if it is missing; never replace it, or every
+sealed secret becomes unreadable.
+
+Never set `WEBHOOKS_ALLOW_PRIVATE` on a deployed instance: it lets webhooks call `http://` URLs and private addresses, for local runtimes and the e2e only. The core ignores it in production, and the deploy config refuses it.
+
+Locally, `node scripts/dev.mjs --webhooks` turns them on with `WEBHOOKS_ALLOW_PRIVATE`, so they can
+call a receiver on your machine; the cron doesn't fire under `wrangler dev`, and
+`POST /dev/notify/drain` delivers instead.
 
 ## Deleted sites
 

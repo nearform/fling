@@ -87,6 +87,9 @@ several. [More](docs/how-it-works.md#instances)
 - **[Live review](docs/how-it-works.md#live-review):** comments and pointers appear for everyone as they happen.
 - **[Forms](docs/how-it-works.md#structured-feedback-forms):** collect labels, ratings or any structured answer
   per page, blind if you like, and export them as CSV or JSON. [Walkthrough](https://fling-tour.fling.labs.nearform.com/eval-labelling/).
+- **[Webhooks](docs/design/webhooks.md):** a site's owners send each form response, suggested edit,
+  publish and comment to a URL of theirs, signed to the Standard Webhooks spec, naming the Path it
+  happened in.
 - **[Notifications](docs/how-it-works.md#notifications):** email when a site is shared with you or someone
   comments, each person choosing what they hear about.
 - **[Previews and thumbnails](docs/how-it-works.md#previews-and-thumbnails)** of each site in the web UI.

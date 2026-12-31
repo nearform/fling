@@ -8,11 +8,21 @@
  * reference vector, and verified here as a receiver would), retried with backoff, given up, the
  * webhook turned off after a streak of give-ups, each delivery sent once under its lease, and the
  * URLs a webhook may not call.
+ *
+ * Their API (webhooks/index.ts): who may do what, the secret only from a browser session, the
+ * per-site limit, the capability, and a site's delete, restore and hard delete.
  */
 import { createHmac } from 'node:crypto'
 import { blockInFile, hash } from '@fling/doc/html'
-import { type FormsConfigInput, type WebhookEvent, WebhookEventSchema } from '@fling/shared'
+import {
+  type FormsConfigInput,
+  WEBHOOKS_PER_SITE_MAX,
+  type WebhookEvent,
+  WebhookEventSchema,
+} from '@fling/shared'
 import { describe, expect, it, vi } from 'vitest'
+import { deletedKey } from '../src/blobs/types.ts'
+import { buildDeps } from '../src/deps.ts'
 import {
   minuteOf,
   type SiteRecord,
@@ -25,8 +35,13 @@ import {
   WEBHOOK_MAX_ATTEMPTS,
   WEBHOOK_RETRY_MINUTES,
 } from '../src/webhooks/drain.ts'
-import { emitWebhook, messagePage, webhookEventId } from '../src/webhooks/emit.ts'
-import { newWebhookSecret, sealWebhookSecret, signWebhook } from '../src/webhooks/sign.ts'
+import { emitWebhook, messagePage, queueWebhookTest, webhookEventId } from '../src/webhooks/emit.ts'
+import {
+  newWebhookSecret,
+  openWebhookSecret,
+  sealWebhookSecret,
+  signWebhook,
+} from '../src/webhooks/sign.ts'
 import { isPrivateAddress, webhookUrlProblem } from '../src/webhooks/url.ts'
 import { APP_ORIGIN, api, createUser, type Env, file, json, setup, upload } from './helpers.ts'
 
@@ -611,6 +626,14 @@ describe('delivery', () => {
     await queue('e2')
     expect(await later(2)).toMatchObject({ dropped: 1, sent: 0 })
     expect(received).toHaveLength(1)
+    await queueWebhookTest(env.deps, site, { id: 'w1' }, ALICE)
+    // A test is tried once, and its failure adds nothing to the streak.
+    expect(await later(2)).toMatchObject({ givenUp: 1, retrying: 0 })
+    expect(received).toHaveLength(2)
+    expect(JSON.parse(received[1]?.body ?? '{}').type).toBe('webhook.test')
+    expect((await env.store.getWebhook(site.id, 'w1'))?.failures).toBe(WEBHOOK_DISABLE_AFTER)
+    await later(30)
+    expect(received).toHaveLength(2)
   })
 
   it('a success resets the streak', async () => {
@@ -779,5 +802,363 @@ describe('where a webhook may point', () => {
     expect(isPrivateAddress('2001:4860:4860::8888')).toBe(false)
     expect(isPrivateAddress('fe80::1%eth0')).toBe(true)
     expect(isPrivateAddress('1:2:3:4:5:6:7:8:9')).toBe(false)
+  })
+})
+
+// --- the API ---------------------------------------------------------------------------------
+
+const SESSION = '__Host-fling_session'
+const HOOK = 'https://hooks.example.test/fling'
+
+/** A request from a browser session (the cookie, and the app's origin for a change). */
+function browser(env: Env, session: string, method: string, path: string, body?: unknown) {
+  return env.app.request(path, {
+    method,
+    headers: {
+      cookie: `${SESSION}=${session}`,
+      origin: APP_ORIGIN,
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+}
+
+/** Alice owns `team`; Bob is a member; Boss is an admin. */
+async function owners(overrides = {}) {
+  const env = setup({ webhooks: true, adminEmails: [BOSS], ...overrides })
+  const alice = await createUser(env, ALICE)
+  const bob = await createUser(env, BOB)
+  const boss = await createUser(env, BOSS)
+  await deploy(env, alice.key, [file('index.html', PAGE)])
+  const site = (await env.store.findSite('team')) as SiteRecord
+  const add = async (url = HOOK, events: unknown = undefined) =>
+    api(env, alice.key, 'POST', '/api/sites/team/webhooks', {
+      url,
+      ...(events === undefined ? {} : { events }),
+    })
+  return { env, alice, bob, boss, site, add }
+}
+
+describe('the webhooks API', () => {
+  it('adds a webhook: 201, its settings page for the secret, never the secret', async () => {
+    const { env, alice, site, add } = await owners()
+    const res = await add(HOOK, ['response.created'])
+    expect(res.status).toBe(201)
+    const made = await json(res)
+    expect(made).toEqual({
+      id: expect.any(String),
+      url: HOOK,
+      events: ['response.created'],
+      active: true,
+      createdBy: ALICE,
+      createdAt: env.deps.clock.now().toISOString(),
+      lastDelivery: null,
+      secretUrl: `${APP_ORIGIN}/sites/team/settings#webhook-${made.id}`,
+    })
+    const stored = (await env.store.getWebhook(site.id, made.id)) as WebhookRecord
+    expect(openWebhookSecret(env.deps, site.id, made.id, stored.secret)).toMatch(/^whsec_/)
+    const listed = await json(await api(env, alice.key, 'GET', '/api/sites/team/webhooks'))
+    expect(listed.webhooks).toEqual([expect.objectContaining({ id: made.id, url: HOOK })])
+    expect(JSON.stringify(listed)).not.toContain('whsec_')
+    expect(JSON.stringify(listed)).not.toContain(stored.secret)
+  })
+
+  it('refuses a URL it may not call: 400 invalid_webhook_url', async () => {
+    const { env, alice, add } = await owners()
+    for (const url of [
+      'http://hooks.example.test/',
+      'https://10.0.0.1/',
+      'https://team.fling.test/',
+    ]) {
+      const res = await add(url)
+      expect([res.status, (await json(res)).error.code]).toEqual([400, 'invalid_webhook_url'])
+    }
+    const made = await json(await add())
+    const patch = await api(env, alice.key, 'PATCH', `/api/sites/team/webhooks/${made.id}`, {
+      url: 'https://169.254.169.254/',
+    })
+    expect([patch.status, (await json(patch)).error.code]).toEqual([400, 'invalid_webhook_url'])
+  })
+
+  it(`allows ${WEBHOOKS_PER_SITE_MAX} webhooks a site: 409 too_many_webhooks after`, async () => {
+    const { env, alice, add } = await owners()
+    for (let i = 0; i < WEBHOOKS_PER_SITE_MAX; i++)
+      expect((await add(`${HOOK}/${i}`)).status).toBe(201)
+    const over = await add()
+    expect([over.status, (await json(over)).error.code]).toEqual([409, 'too_many_webhooks'])
+    const { webhooks } = await json(await api(env, alice.key, 'GET', '/api/sites/team/webhooks'))
+    await api(env, alice.key, 'DELETE', `/api/sites/team/webhooks/${webhooks[0].id}`)
+    expect((await add()).status).toBe(201)
+  })
+
+  it('changes and removes one; turning it back on clears why it went off', async () => {
+    const { env, alice, site, add } = await owners()
+    const made = await json(await add())
+    const w = (await env.store.getWebhook(site.id, made.id)) as WebhookRecord
+    await env.store.putWebhook(
+      {
+        ...w,
+        active: false,
+        disabledReason: 'failing',
+        failures: 20,
+        updatedAt: '2026-01-01T00:00:00.500Z',
+      },
+      w.updatedAt
+    )
+    const on = await api(env, alice.key, 'PATCH', `/api/sites/team/webhooks/${made.id}`, {
+      active: true,
+      events: ['version.live'],
+    })
+    expect(on.status).toBe(200)
+    const body = await json(on)
+    expect(body).toMatchObject({ active: true, events: ['version.live'] })
+    expect(body.disabledReason).toBeUndefined()
+    expect((await env.store.getWebhook(site.id, made.id))?.failures).toBe(0)
+    const empty = await api(env, alice.key, 'PATCH', `/api/sites/team/webhooks/${made.id}`, {})
+    expect(empty.status).toBe(400)
+    const del = await api(env, alice.key, 'DELETE', `/api/sites/team/webhooks/${made.id}`)
+    expect(del.status).toBe(204)
+    for (const [method, path] of [
+      ['DELETE', ''],
+      ['PATCH', ''],
+      ['POST', '/test'],
+      ['GET', '/deliveries'],
+    ] as const) {
+      const res = await api(
+        env,
+        alice.key,
+        method,
+        `/api/sites/team/webhooks/${made.id}${path}`,
+        method === 'PATCH' ? { active: false } : undefined
+      )
+      expect([method, path, res.status]).toEqual([method, path, 404])
+    }
+  })
+
+  it('tests one: 202, a webhook.test message delivered and listed among its deliveries', async () => {
+    const { env, alice, add } = await owners()
+    const made = await json(await add())
+    const sent: string[] = []
+    env.deps.webhookFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      sent.push(String(init?.body))
+      return new Response(null, { status: 204 })
+    }) as typeof fetch
+    const res = await api(env, alice.key, 'POST', `/api/sites/team/webhooks/${made.id}/test`)
+    expect(res.status).toBe(202)
+    const { eventId } = await json(res)
+    env.advance(120_000)
+    await drainWebhooks(env.deps)
+    expect(sent.map(b => WebhookEventSchema.parse(JSON.parse(b)))).toEqual([
+      expect.objectContaining({
+        id: eventId,
+        type: 'webhook.test',
+        path: null,
+        page: null,
+        actor: { kind: 'user', email: ALICE, name: 'Alice' },
+        data: { webhookId: made.id },
+      }),
+    ])
+    const listed = await json(
+      await api(env, alice.key, 'GET', `/api/sites/team/webhooks/${made.id}/deliveries`)
+    )
+    expect(listed.deliveries).toEqual([
+      expect.objectContaining({ eventId, type: 'webhook.test', ok: true, status: 204, attempt: 1 }),
+    ])
+  })
+
+  it('answers 404 with the instance’s webhooks off', async () => {
+    const { env, alice } = await owners({ webhooks: false })
+    for (const [method, path] of [
+      ['GET', ''],
+      ['POST', ''],
+      ['GET', '/w1/secret'],
+      ['POST', '/w1/test'],
+    ] as const) {
+      const res = await api(
+        env,
+        alice.key,
+        method,
+        `/api/sites/team/webhooks${path}`,
+        method === 'POST' && path === '' ? { url: HOOK } : undefined
+      )
+      expect([method, path, res.status]).toEqual([method, path, 404])
+    }
+  })
+})
+
+describe('who may', () => {
+  const routes = (id: string) =>
+    [
+      ['GET', '/api/sites/team/webhooks', undefined],
+      ['POST', '/api/sites/team/webhooks', { url: HOOK }],
+      ['PATCH', `/api/sites/team/webhooks/${id}`, { active: false }],
+      ['POST', `/api/sites/team/webhooks/${id}/test`, undefined],
+      ['GET', `/api/sites/team/webhooks/${id}/deliveries`, undefined],
+      ['DELETE', `/api/sites/team/webhooks/${id}`, undefined],
+    ] as const
+
+  it('a member or an admin’s token: 404 on every route, as for a missing site', async () => {
+    const { env, bob, boss, add } = await owners()
+    const made = await json(await add())
+    for (const key of [bob.key, boss.key]) {
+      for (const [method, path, body] of routes(made.id)) {
+        const res = await api(env, key, method, path, body)
+        expect([method, path, res.status]).toEqual([method, path, 404])
+      }
+    }
+  })
+
+  it('an admin’s browser session manages them, audited, but never reads a secret', async () => {
+    const { env, boss, add } = await owners()
+    const made = await json(await add())
+    for (const [method, path, body] of routes(made.id)) {
+      const res = await browser(env, boss.session, method, path, body)
+      expect([method, path, res.status < 300]).toEqual([method, path, true])
+    }
+    const audited = (await env.store.listAuditEntries(50)).filter(
+      e => e.action === 'site.change' && e.change === 'site.webhooks'
+    )
+    expect(audited.length).toBeGreaterThan(0)
+    const other = await json(await add())
+    const reveal = await browser(
+      env,
+      boss.session,
+      'GET',
+      `/api/sites/team/webhooks/${other.id}/secret`
+    )
+    expect(reveal.status).toBe(404)
+    // Rotating is a change an admin may make; the new secret is shown to them once.
+    const rotate = await browser(
+      env,
+      boss.session,
+      'POST',
+      `/api/sites/team/webhooks/${other.id}/rotate`
+    )
+    expect(rotate.status).toBe(200)
+  })
+
+  it('the secret: revealed and rotated from an owner’s browser session only', async () => {
+    const { env, alice, bob, site, add } = await owners()
+    const made = await json(await add())
+    const secret = `/api/sites/team/webhooks/${made.id}/secret`
+    const rotate = `/api/sites/team/webhooks/${made.id}/rotate`
+    // An API key (the CLI's `fling login` key is one) is refused, before anything about the site.
+    for (const [method, path] of [
+      ['GET', secret],
+      ['POST', rotate],
+    ] as const) {
+      for (const key of [alice.key, bob.key]) {
+        const res = await api(env, key, method, path)
+        expect([res.status, (await json(res)).error.code]).toEqual([403, 'session_required'])
+      }
+    }
+    const shown = await browser(env, alice.session, 'GET', secret)
+    expect(shown.status).toBe(200)
+    expect(shown.headers.get('cache-control')).toContain('no-store')
+    const first = (await json(shown)).secret
+    const stored = (await env.store.getWebhook(site.id, made.id)) as WebhookRecord
+    expect(first).toBe(openWebhookSecret(env.deps, site.id, made.id, stored.secret))
+    // Bob's browser session: no such site.
+    expect((await browser(env, bob.session, 'GET', secret)).status).toBe(404)
+    const rotated = await json(await browser(env, alice.session, 'POST', rotate))
+    expect(rotated.secret).toMatch(/^whsec_/)
+    expect(rotated.secret).not.toBe(first)
+    expect((await json(await browser(env, alice.session, 'GET', secret))).secret).toBe(
+      rotated.secret
+    )
+  })
+
+  it('the secret: never while an admin impersonates the owner', async () => {
+    const { env, boss, add } = await owners()
+    const made = await json(await add())
+    const start = await browser(env, boss.session, 'POST', '/api/admin/impersonate', {
+      email: ALICE,
+    })
+    expect(start.status).toBe(200)
+    const session = /__Host-fling_session=([^;]+)/.exec(start.headers.get('set-cookie') ?? '')?.[1]
+    const res = await browser(
+      env,
+      session as string,
+      'GET',
+      `/api/sites/team/webhooks/${made.id}/secret`
+    )
+    expect([res.status, (await json(res)).error.code]).toEqual([403, 'impersonating'])
+  })
+
+  it('a Bearer credential sent with a session cookie is refused: the credential is the key', async () => {
+    const { env, alice, add } = await owners()
+    const made = await json(await add())
+    const res = await env.app.request(`/api/sites/team/webhooks/${made.id}/secret`, {
+      headers: { authorization: `Bearer ${alice.key}`, cookie: `${SESSION}=${alice.session}` },
+    })
+    expect(res.status).toBe(403)
+  })
+})
+
+describe('the capability', () => {
+  const capabilities = async (env: Env) =>
+    (await json(await env.app.request('/.well-known/fling'))).capabilities
+  it('is on with WEBHOOKS and SITE_SECRETS_KEY, off without WEBHOOKS', async () => {
+    expect((await capabilities(setup({ webhooks: true }))).webhooks).toBe(true)
+    expect((await capabilities(setup({ webhooks: false }))).webhooks).toBe(false)
+  })
+  it('WEBHOOKS without SITE_SECRETS_KEY refuses to start, as SERVERS does', () => {
+    const env = setup({ webhooks: true })
+    const config = { ...env.config, secrets: { ...env.config.secrets, siteSecretsKey: undefined } }
+    expect(() => buildDeps(config)).toThrow('SITE_SECRETS_KEY is required when WEBHOOKS is on')
+  })
+})
+
+describe('a site’s delete', () => {
+  it('soft: kept without secrets, restored off with a fresh secret', async () => {
+    const { env, alice, boss, site, add } = await owners()
+    const made = await json(await add(HOOK, ['version.live']))
+    const before = (await env.store.getWebhook(site.id, made.id)) as WebhookRecord
+    const oldSecret = openWebhookSecret(env.deps, site.id, made.id, before.secret)
+    expect((await api(env, alice.key, 'DELETE', '/api/sites/team')).status).toBe(204)
+    expect(await env.store.listWebhooks(site.id)).toEqual([])
+    const kept = await env.blobs.getJson<Record<string, unknown>>(deletedKey(site.id))
+    expect(kept?.webhooks).toEqual([
+      {
+        id: made.id,
+        url: HOOK,
+        events: ['version.live'],
+        createdBy: ALICE,
+        createdAt: made.createdAt,
+      },
+    ])
+    expect(JSON.stringify(kept)).not.toContain(before.secret)
+    const restored = await browser(
+      env,
+      boss.session,
+      'POST',
+      `/api/admin/deleted/${site.id}/restore`,
+      {}
+    )
+    expect(restored.status).toBe(200)
+    const back = (await env.store.getWebhook(site.id, made.id)) as WebhookRecord
+    expect(back).toMatchObject({ url: HOOK, events: ['version.live'], active: false, failures: 0 })
+    const fresh = openWebhookSecret(env.deps, site.id, made.id, back.secret)
+    expect(fresh).toMatch(/^whsec_/)
+    expect(fresh).not.toBe(oldSecret)
+  })
+
+  it('hard: its webhooks and their delivery log go with it', async () => {
+    const { env, alice, site, add } = await owners({ siteDelete: 'hard' })
+    const made = await json(await add())
+    await env.store.addWebhookLog({
+      siteId: site.id,
+      webhookId: made.id,
+      eventId: 'evt_1',
+      type: 'webhook.test',
+      at: env.deps.clock.now().toISOString(),
+      attempt: 1,
+      ok: true,
+      status: 200,
+      durationMs: 3,
+    })
+    expect((await api(env, alice.key, 'DELETE', '/api/sites/team')).status).toBe(204)
+    expect(await env.store.listWebhooks(site.id)).toEqual([])
+    expect(await env.store.listWebhookLogs(site.id, made.id, 10)).toEqual([])
   })
 })

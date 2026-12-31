@@ -16,6 +16,7 @@ import rootPackage from '../../../package.json'
 import { signInProviders } from './auth/oidc.ts'
 import { slackOn } from './slack/config.ts'
 import { suggestEditsOn } from './suggestions.ts'
+import { webhooksOn } from './webhooks/sign.ts'
 
 /** The release this server runs: `release` in the metadata and the `Fling-Release` header. */
 export const RELEASE: string | undefined = rootPackage.version || undefined
@@ -105,6 +106,8 @@ export function instanceMetadata(config: Config, ways: InstanceWays = {}): Insta
       archivePolicy: config.archivePolicy.inactiveDays > 0,
       // The policy purges deleted sites (PURGE_DELETED_DAYS), archiving or not.
       purgeDeleted: config.archivePolicy.purgeDeletedDays > 0,
+      // Site webhooks (WEBHOOKS, with SITE_SECRETS_KEY to seal their secrets; webhooks/).
+      webhooks: webhooksOn(config),
       // Links posted in the instance's Slack workspace get a rich preview (slack/).
       slackUnfurls: slackOn(config),
     },

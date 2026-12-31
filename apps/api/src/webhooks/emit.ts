@@ -32,7 +32,12 @@ import {
 } from '@fling/shared'
 import type { Acting } from '../notifications/notify.ts'
 import { isLivePath } from '../paths.ts'
-import { type CommentRecord, minuteOf, type SiteRecord } from '../store/types.ts'
+import {
+  type CommentRecord,
+  minuteOf,
+  type SiteRecord,
+  type WebhookRecord,
+} from '../store/types.ts'
 import type { Target } from '../target.ts'
 import type { Deps } from '../types.ts'
 import { errorName, logWebhook } from './log.ts'
@@ -136,6 +141,46 @@ async function actorOf(deps: Deps, actor: WebhookActorOf): Promise<WebhookActor>
   if (email === null) return { kind: 'guest' }
   const name = (await deps.store.getUser(email))?.name?.trim()
   return { kind: 'user', email, name: name && name !== email ? name : null }
+}
+
+/**
+ * Test (`POST …/webhooks/:id/test`): a `webhook.test` message to this one webhook, due now, whether
+ * it is on or off. Its id is the event's (`evt_…`).
+ */
+export async function queueWebhookTest(
+  deps: Deps,
+  site: SiteRecord,
+  webhook: Pick<WebhookRecord, 'id'>,
+  by: string
+): Promise<string> {
+  const now = deps.clock.now()
+  const id = webhookEventId('webhook.test', `${site.id}:${webhook.id}:${now.toISOString()}`)
+  const message: WebhookEvent = {
+    id,
+    type: 'webhook.test',
+    timestamp: now.toISOString(),
+    site: { name: site.name, url: siteUrlOf(deps, site) },
+    path: null,
+    page: null,
+    actor: await actorOf(deps, by),
+    data: { webhookId: webhook.id },
+  }
+  await deps.store.queueWebhookDeliveries(
+    site.id,
+    id,
+    [
+      {
+        siteId: site.id,
+        webhookId: webhook.id,
+        eventId: id,
+        type: 'webhook.test',
+        body: JSON.stringify(message),
+        createdAt: message.timestamp,
+      },
+    ],
+    minuteOf(now)
+  )
+  return id
 }
 
 // --- what the actions call ---

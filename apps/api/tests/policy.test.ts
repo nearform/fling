@@ -142,6 +142,8 @@ const EXPECTED: Record<Action, Record<Access, string>> = {
   'data.write': changes,
   // Who can suggest edits: its owners, and admins from their browser session.
   'site.suggestions': changes,
+  // A site's webhooks: its owners, and admins from their browser session.
+  'site.webhooks': changes,
   // Off (the default, as here) lets nobody suggest; the levels are in `site.suggest` below.
   'site.suggest': { public: '', private: '', restricted: '' },
   // Taking suggestions in publishes: its owners and publishers, whatever the setting.

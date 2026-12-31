@@ -245,6 +245,11 @@ export const CONFIGURED_CAPABILITIES = [
    * posted in its workspace by someone who can open the site gets a rich preview
    */
   'slackUnfurls',
+  /**
+   * a site's owners point webhooks at their own systems (`WEBHOOKS`, webhooks.ts): signed
+   * messages for its form responses, suggested edits, publishes and comments
+   */
+  'webhooks',
 ] as const
 
 /** Every capability name an instance may advertise. */

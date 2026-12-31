@@ -311,6 +311,7 @@ import {
   type CommentAuthor,
   knownCells,
   type NotificationPreferences,
+  type WebhookEventType,
   type WebhookLastDelivery,
 } from '@fling/shared'
 import { dayOf, metricRanges, monthOf, weekOf } from '@fling/shared/metrics'
@@ -403,6 +404,22 @@ import {
   type WebhookRecord,
   type WebhookStreak,
 } from './types.ts'
+
+/**
+ * A webhook delivery's or attempt's event type, stored as `eventType`: an item's `type` is its
+ * record kind (evolution.ts `encode`), which `decode` strips.
+ */
+type StoredEvent<T extends { type: WebhookEventType }> = Omit<T, 'type'> & {
+  eventType: WebhookEventType
+}
+function storedEvent<T extends { type: WebhookEventType }>(record: T): StoredEvent<T> {
+  const { type, ...rest } = record
+  return { ...rest, eventType: type }
+}
+function readEvent<T extends { type: WebhookEventType }>(stored: StoredEvent<T>): T {
+  const { eventType, ...rest } = stored
+  return { ...rest, type: eventType } as unknown as T
+}
 
 const userPk = (email: string) => `USER#${email}`
 const sitePk = (siteId: string) => `SITE#${siteId}`
@@ -2280,21 +2297,29 @@ export class Records implements Store {
       },
       ...deliveries.map(d => {
         const record: WebhookDeliveryRecord = { ...d, due, state: 'due', attempts: 0, expiresAt }
-        return { put: encode('whdelivery', key.webhookDelivery(record), record), cond: ifAbsent }
+        return {
+          put: encode('whdelivery', key.webhookDelivery(record), storedEvent(record)),
+          cond: ifAbsent,
+        }
       }),
     ]
     return unless(this.table.transact(ops))
   }
 
   async listDueWebhookDeliveries(minute: Minute) {
-    return this.list<WebhookDeliveryRecord>('whdelivery', `WHDUE#${minute}`, '')
+    const listed = await this.list<StoredEvent<WebhookDeliveryRecord>>(
+      'whdelivery',
+      `WHDUE#${minute}`,
+      ''
+    )
+    return listed.map(readEvent)
   }
 
   async leaseWebhookDelivery(ref: WebhookDeliveryRef, now: string, leaseUntil: string) {
     const k = key.webhookDelivery(ref)
     const item = await this.table.get(k.pk, k.sk)
     if (!item) return null
-    const delivery = decode<WebhookDeliveryRecord>('whdelivery', item)
+    const delivery = readEvent(decode<StoredEvent<WebhookDeliveryRecord>>('whdelivery', item))
     let cond: ReturnType<typeof fieldEquals>
     if (delivery.state === 'due') cond = fieldEquals('state', 'due')
     else if (delivery.leaseUntil !== undefined && delivery.leaseUntil <= now) {
@@ -2307,7 +2332,7 @@ export class Records implements Store {
         { set: { state: 'leased', lease: newId(), leaseUntil } },
         cond
       )
-      return decode<WebhookDeliveryRecord>('whdelivery', leased)
+      return readEvent(decode<StoredEvent<WebhookDeliveryRecord>>('whdelivery', leased))
     } catch (err) {
       if (err instanceof ConditionFailed) return null
       throw err
@@ -2329,7 +2354,10 @@ export class Records implements Store {
     return unless(
       this.table.transact([
         { delete: key.webhookDelivery(delivery), cond: fieldEquals('lease', delivery.lease) },
-        { put: encode('whdelivery', key.webhookDelivery(moved), moved), cond: ifAbsent },
+        {
+          put: encode('whdelivery', key.webhookDelivery(moved), storedEvent(moved)),
+          cond: ifAbsent,
+        },
       ])
     )
   }
@@ -2342,7 +2370,9 @@ export class Records implements Store {
   async addWebhookLog(entry: Omit<WebhookLogRecord, 'id' | 'expiresAt'>) {
     const id = newSortableId(new Date(entry.at))
     const record: WebhookLogRecord = { ...entry, id, expiresAt: after(entry.at, TTL.webhookLog) }
-    await this.table.put(encode('whlog', key.webhookLog(entry.siteId, entry.webhookId, id), record))
+    await this.table.put(
+      encode('whlog', key.webhookLog(entry.siteId, entry.webhookId, id), storedEvent(record))
+    )
   }
 
   async listWebhookLogs(siteId: string, webhookId: string, limit: number) {
@@ -2351,7 +2381,7 @@ export class Records implements Store {
       reverse: true,
       limit,
     })
-    return page.items.map(i => decode<WebhookLogRecord>('whlog', i))
+    return page.items.map(i => readEvent(decode<StoredEvent<WebhookLogRecord>>('whlog', i)))
   }
 
   async getWebhookCursor() {

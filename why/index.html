@@ -491,6 +491,12 @@ h3 { font-size: var(--step-1); letter-spacing: -0.01em; }
 }
 @keyframes post-in { from { opacity: 0; translate: 0 -0.4rem; } }
 
+/* ---------- 10b · webhooks ---------- */
+.hooks { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); align-items: center; }
+.hooks .term pre { min-block-size: 17rem; padding-block: 0.9rem 1rem; font-size: clamp(0.68rem, 0.62rem + 0.3vw, 0.82rem); line-height: 1.55; white-space: pre; overflow-x: auto; }
+.hooks .term .k { color: oklch(80% 0.13 230); }
+.hooks .term .s { color: var(--yellow); }
+
 /* ---------- 10 · team sites ---------- */
 .team { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); align-items: center; }
 .team .term pre { min-block-size: 0; padding-block: 0.9rem 1rem; font-size: clamp(0.7rem, 0.64rem + 0.3vw, 0.85rem); line-height: 1.55; white-space: pre; overflow-x: auto; }
@@ -1022,6 +1028,27 @@ h3 { font-size: var(--step-1); letter-spacing: -0.01em; }
           <li class="card"><span class="step-n" aria-hidden="true">3</span><b>The team comments</b><p>On the review page, pinned to the exact spot.</p></li>
           <li class="card"><span class="step-n" aria-hidden="true">4</span><b>The agent revises</b><p>It reads the comments, changes the plan and flings a new version of the same Path.</p></li>
         </ol>
+      </div>
+    </div>
+  </section>
+
+  <!-- 10b · webhooks -->
+  <section class="slide" id="webhooks" data-label="Webhooks">
+    <div class="inner hooks">
+      <div style="display:grid; gap: var(--gap)">
+        <p class="eyebrow reveal">Webhooks</p>
+        <h2 class="reveal">Answers, edits, publishes. <span class="rainbow-text">Straight into your systems.</span></h2>
+        <p class="lead reveal">Give a site a webhook and Fling posts a message to your URL for every form response, suggested edit, accepted edit, publish and comment, on the site and every Path in it.</p>
+        <ul class="facts reveal">
+          <li>Each message names its Path and page, so one webhook on the team's site hears every ticket's folder.</li>
+          <li>Signed to the Standard Webhooks spec, so any off-the-shelf verifier checks it.</li>
+          <li>Fling makes the signing secret. Owners copy it from the site's settings; agents only ever get the link.</li>
+          <li>Retried for hours if your end is down, and you can see every delivery.</li>
+        </ul>
+      </div>
+      <div class="term reveal" role="img" aria-label="A receiver logging signed messages from Fling">
+        <div class="term-bar"><i></i><i></i><i></i><span>POST https://hooks.example.com/fling</span></div>
+        <pre id="hook-out" aria-live="polite"></pre>
       </div>
     </div>
   </section>
@@ -1797,6 +1824,37 @@ h3 { font-size: var(--step-1); letter-spacing: -0.01em; }
   tsQ.addEventListener('input', function () { renderPaths(false); });
   tsSort.addEventListener('change', function () { renderPaths(true); });
   renderPaths(false);
+  /* ---- 10b · webhooks: signed messages arriving at a receiver ---- */
+  starters['webhooks'] = async function () {
+    var out = $('#hook-out');
+    var msgs = [
+      ['response.created', 'PAY-412', 'PAY-412', '"answers": { "verdict": "approve" }'],
+      ['suggestion.created', 'PAY-412', 'PAY-412', '"after": "Ship on Friday, not Monday."'],
+      ['suggestion.taken', 'PAY-412', 'PAY-412', '"versionId": "7be2d013\u2026"'],
+      ['version.live', 'PAY-415', null, '"cause": "publish"']
+    ];
+    function line(cls, text) {
+      var span = document.createElement('span');
+      if (cls) span.className = cls;
+      span.textContent = text;
+      out.appendChild(span);
+    }
+    for (var i = 0; i < msgs.length; i++) {
+      var m = msgs[i];
+      await sleep(i === 0 ? 300 : 1300);
+      if (i) line('', '\n');
+      line('ok', '\u2713 signature verified');
+      line('c', '  webhook-id evt_' + (9137 + i * 211) + '\n');
+      line('', '{ ');
+      line('k', '"type"'); line('', ': '); line('s', '"' + m[0] + '"'); line('', ',\n  ');
+      line('k', '"path"'); line('', ': '); line('s', '"' + m[1] + '"'); line('', ', ');
+      line('k', '"page"'); line('', ': '); line('s', m[2] === null ? 'null' : '"' + m[2] + '"'); line('', ',\n  ');
+      line('c', '"data": { ' + m[3] + ' } }');
+      line('', '\n');
+      if (!reduce) await sleep(80);
+    }
+  };
+
   starters['team-sites'] = async function () {
     $('#ts-host').textContent = 'payments-plans.' + sites + ' · /';
     $('#ts-review').textContent = fling + '/review/payments-plans';

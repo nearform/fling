@@ -155,9 +155,9 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '
 const shortDay = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' })
 
 /** Why Fling turned a webhook off, and what to do, or null when it is on or an owner turned it off. */
-export function disabledText(w: Pick<Webhook, 'active' | 'disabledReason' | 'lastDelivery'>) {
+export function disabledText(w: Pick<Webhook, 'active' | 'disabledReason' | 'disabledAt'>) {
   if (w.active || w.disabledReason !== 'failing') return null
-  const when = w.lastDelivery ? ` on ${dayFormat.format(new Date(w.lastDelivery.at))}` : ''
+  const when = w.disabledAt ? ` on ${dayFormat.format(new Date(w.disabledAt))}` : ''
   return `Fling turned this off${when} because ${WEBHOOK_DISABLE_AFTER} deliveries in a row failed. Check the receiver is up, then turn it back on. Messages from while it was off are not sent.`
 }
 

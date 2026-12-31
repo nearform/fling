@@ -57,7 +57,8 @@ export const DEPLOY_KEYS = {
 /**
  * Optional keys: `SITE_COOKIE_ZONE_ONLY_FLING` (true: every host in ZONE_NAME is this Fling, so the
  * site cookie may be set on the zone apex; see checkSiteCookieDomain), `WORKERS_LOGS` (false: Workers
- * Logs, billed per event, is off), `INSTANCE`, `MAIL`.
+ * Logs, billed per event, is off), `INSTANCE`, `MAIL`, `WEBHOOKS` (true: site webhooks, with the
+ * every-minute cron that delivers them and SITE_SECRETS_KEY required; see webhooksConfig).
  */
 
 export function checkDeployConfig(config) {
@@ -100,6 +101,19 @@ export function checkDeployConfig(config) {
     throw new Error(`CF_DEPLOY_CONFIG.INSTANCE.${mailKey} is not allowed: email is set in MAIL`)
   }
   checkMail(config.MAIL)
+  // Webhooks come from WEBHOOKS, which also renders the cron that delivers them and requires their
+  // key. WEBHOOKS_ALLOW_PRIVATE is for local runtimes only (`scripts/dev.mjs --webhooks`).
+  const webhookKey = Object.keys(instance).find(
+    k => k === 'WEBHOOKS' || k === 'WEBHOOKS_ALLOW_PRIVATE'
+  )
+  if (webhookKey) {
+    throw new Error(
+      `CF_DEPLOY_CONFIG.INSTANCE.${webhookKey} is not allowed: webhooks are set by WEBHOOKS`
+    )
+  }
+  if (config.WEBHOOKS !== undefined && typeof config.WEBHOOKS !== 'boolean') {
+    throw new Error('CF_DEPLOY_CONFIG.WEBHOOKS must be true or false')
+  }
   // Outside invitations are sent by email: the Worker refuses INVITES on without it.
   const invites = String(instance.INVITES ?? '')
     .trim()
@@ -168,17 +182,25 @@ export function checkMail(mail) {
   }
 }
 
-/** The every-minute cron that drains the notifications' outbox: on only with MAIL. */
+/**
+ * The every-minute cron, the notify tick: it drains the notifications' outbox and the sites'
+ * webhook deliveries. On only with MAIL or WEBHOOKS.
+ */
 export const MAIL_CRON = '* * * * *'
 
-/** The binding, crons and vars MAIL gives the Worker: no binding, cron or vars without it. */
-function mailConfig(template, mail) {
+/** The crons: the template's, with the every-minute one only when MAIL or WEBHOOKS needs it. */
+function triggersConfig(template, config) {
   const crons = (template.triggers?.crons ?? []).filter(c => c !== MAIL_CRON)
-  if (!mail) return { triggers: { ...template.triggers, crons }, vars: {} }
+  const tick = Boolean(config.MAIL) || config.WEBHOOKS === true
+  return { ...template.triggers, crons: tick ? [...crons, MAIL_CRON] : crons }
+}
+
+/** The binding and vars MAIL gives the Worker: no binding or vars without it. */
+function mailConfig(mail) {
+  if (!mail) return { vars: {} }
   const from = mail.FROM.trim().toLowerCase()
   return {
     send_email: [{ name: 'EMAIL', allowed_sender_addresses: [from] }],
-    triggers: { ...template.triggers, crons: [...crons, MAIL_CRON] },
     vars: {
       MAIL_DRIVER: 'cloudflare',
       MAIL_FROM: from,
@@ -186,6 +208,15 @@ function mailConfig(template, mail) {
       ...(mail.REPLY_TO ? { MAIL_REPLY_TO: mail.REPLY_TO.trim().toLowerCase() } : {}),
     },
   }
+}
+
+/**
+ * What WEBHOOKS gives the Worker: WEBHOOKS on, and SITE_SECRETS_KEY required, since their signing
+ * secrets are sealed with it (the Worker refuses WEBHOOKS on without it). Nothing without it.
+ */
+function webhooksConfig(config) {
+  if (config.WEBHOOKS !== true) return { vars: {}, secrets: [] }
+  return { vars: { WEBHOOKS: 'on' }, secrets: ['SITE_SECRETS_KEY'] }
 }
 
 /** INSTANCE.SERVERS names who may publish a site server: anything but off (or unset) is on. */
@@ -260,14 +291,16 @@ const rebase = (path, dir) => {
 
 /**
  * The deployable wrangler config: the template with this instance's account, resources, routes
- * and vars, plus, with `MAIL`, the Email Service binding, the drain's cron and the mail vars, and,
- * with INSTANCE.SERVERS on, the Worker Loader and the servers' rate limit. The dev vars are
- * dropped, never merged: production gets only what is configured.
+ * and vars, plus, with `MAIL`, the Email Service binding and the mail vars; with `WEBHOOKS`,
+ * WEBHOOKS on and SITE_SECRETS_KEY required; with either, the every-minute cron; and, with
+ * INSTANCE.SERVERS on, the Worker Loader and the servers' rate limit. The dev vars are dropped,
+ * never merged: production gets only what is configured.
  */
 export function renderWranglerConfig(template, config, outDir) {
   checkDeployConfig(config)
   const appHost = new URL(config.APP_ORIGIN).hostname
-  const mail = mailConfig(template, config.MAIL)
+  const mail = mailConfig(config.MAIL)
+  const webhooks = webhooksConfig(config)
   const instance = Object.fromEntries(
     Object.entries(config.INSTANCE ?? {}).map(([k, v]) => [k, String(v)])
   )
@@ -303,13 +336,16 @@ export function renderWranglerConfig(template, config, outDir) {
       STORAGE_DRIVER: 'r2',
       KVS_DRIVER: 'workers-kv',
       ...mail.vars,
+      ...webhooks.vars,
     },
-    triggers: mail.triggers,
+    triggers: triggersConfig(template, config),
   }
   if (config.WORKERS_LOGS === false) out.observability = { enabled: false }
   delete out.worker_loaders
   delete out.ratelimits
   Object.assign(out, serversConfig(template, config.INSTANCE))
+  const required = [...new Set([...(out.secrets?.required ?? []), ...webhooks.secrets])]
+  out.secrets = { ...out.secrets, required }
   if (mail.send_email) out.send_email = mail.send_email
   else delete out.send_email
   delete out.dev

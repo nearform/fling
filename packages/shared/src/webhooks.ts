@@ -222,6 +222,8 @@ export const WebhookSchema = z.object({
   active: z.boolean(),
   /** why it is off when Fling turned it off: its deliveries kept failing */
   disabledReason: z.enum(['failing']).optional(),
+  /** when Fling turned it off for failing (ISO 8601), or null; turning it back on clears it */
+  disabledAt: z.string().nullable(),
   createdBy: z.string(),
   createdAt: z.string(),
   lastDelivery: WebhookLastDeliverySchema.nullable(),

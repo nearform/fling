@@ -15,6 +15,8 @@
 //                                                   site servers, on the Worker Loader's beta)
 //     [--paths-per-site 200]   (optional, never asked for; '' removes it: the most live Paths
 //                                a site may have, 1 to 1000)
+//     [--webhooks on|off]   (optional, never asked for: site webhooks, the deploy config's
+//                             WEBHOOKS, with the every-minute cron that delivers them)
 //     [--oidc-issuer https://…] [--oidc-client-id …]
 //     [--instance-name Fling] [--location weur] [--out deploy-config.json]
 //     [--oidc-client-secret-file path]   (instead of the prompt, e.g. when stdin isn't a terminal)
@@ -53,6 +55,7 @@ const { values: args } = parseArgs({
     suggestions: { type: 'string' },
     servers: { type: 'string' },
     'paths-per-site': { type: 'string' },
+    webhooks: { type: 'string' },
     'oidc-issuer': { type: 'string' },
     'oidc-client-id': { type: 'string' },
     'oidc-client-secret-file': { type: 'string' },
@@ -216,6 +219,13 @@ if (args['paths-per-site'] !== undefined) {
   if (max) instance.PATHS_PER_SITE_MAX = max
   else delete instance.PATHS_PER_SITE_MAX
 }
+// Site webhooks (off by default): the deploy config's WEBHOOKS, only from the flag, like the admins.
+let webhooks = previous.WEBHOOKS
+if (args.webhooks !== undefined) {
+  const v = args.webhooks.trim()
+  if (v !== 'on' && v !== 'off') throw new Error('--webhooks must be on or off')
+  webhooks = v === 'on'
+}
 instance.INSTANCE_NAME = await value(
   'instance-name',
   'Instance name',
@@ -303,6 +313,7 @@ const config = checkDeployConfig({
   // Email (DEPLOY.md, Email) and the zone-apex cookie opt-in are added by hand; setup keeps them.
   ...(previous.MAIL ? { MAIL: previous.MAIL } : {}),
   ...(previous.WORKERS_LOGS !== undefined ? { WORKERS_LOGS: previous.WORKERS_LOGS } : {}),
+  ...(webhooks !== undefined ? { WEBHOOKS: webhooks } : {}),
   ...(previous.SITE_COOKIE_ZONE_ONLY_FLING !== undefined
     ? { SITE_COOKIE_ZONE_ONLY_FLING: previous.SITE_COOKIE_ZONE_ONLY_FLING }
     : {}),
@@ -332,7 +343,8 @@ for (const name of ['SESSION_SECRET', 'SITE_HMAC_KEY']) {
   if (existing.includes(name)) console.log(`${name}: set`)
   else secrets[name] = randomBytes(32).toString('base64url')
 }
-// Seals site secrets: set once, never replaced (a new one leaves every stored secret unreadable).
+// Seals site secrets and webhooks' signing secrets: set once, never replaced (a new one leaves every
+// stored secret unreadable).
 if (existing.includes('SITE_SECRETS_KEY')) console.log('SITE_SECRETS_KEY: set')
 else secrets.SITE_SECRETS_KEY = randomBytes(32).toString('hex')
 if (instance.OIDC_ISSUER && !existing.includes('OIDC_CLIENT_SECRET')) {

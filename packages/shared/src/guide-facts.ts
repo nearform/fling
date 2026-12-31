@@ -39,6 +39,7 @@ import {
   SITE_SECRET_MAX_BYTES,
   SITE_SECRETS_MAX,
 } from './site-server.ts'
+import { WEBHOOK_DISABLE_AFTER, WEBHOOKS_PER_SITE_MAX } from './webhooks.ts'
 
 const mb = (bytes: number) => `${bytes / (1024 * 1024)} MB`
 /** A count as the Guide writes it (`1,000`). */
@@ -90,6 +91,10 @@ export const PINNED_GUIDE_FACTS = {
   'suggestions-per-person-max': '100',
   /** what a site's or Path's suggestions weigh together (`SUGGESTIONS_BYTES_PER_TARGET_MAX`) */
   'suggestions-size-max': '4 MB',
+  /** how long a webhook's receiver has to answer (`WEBHOOK_TIMEOUT_MS`) */
+  'webhook-timeout': '10 seconds',
+  /** the retries of a failed webhook delivery, and the wait before each (`WEBHOOK_RETRY_MINUTES`) */
+  'webhook-retries': '1, 5, 15, 60, 180 and 360 minutes',
 } as const
 
 export const GUIDE_FACTS: Readonly<Record<string, string>> = {
@@ -141,5 +146,7 @@ export const GUIDE_FACTS: Readonly<Record<string, string>> = {
   'metric-months': `${METRIC_MONTHS} months`,
   /** how far ahead Admin → Archive policy's preview looks */
   'archive-preview-days': `${ARCHIVE_PREVIEW_DAYS} days`,
+  'webhooks-per-site-max': count(WEBHOOKS_PER_SITE_MAX),
+  'webhook-disable-after': count(WEBHOOK_DISABLE_AFTER),
   ...PINNED_GUIDE_FACTS,
 }

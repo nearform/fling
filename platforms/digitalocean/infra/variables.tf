@@ -105,6 +105,13 @@ variable "bucket_name" {
   default     = null
 }
 
+variable "webhooks" {
+  description = "Site webhooks (DEPLOY.md, Webhooks): true sets WEBHOOKS on the Node host and generates the SITE_SECRETS_KEY their signing secrets are sealed with (kept in state, never replaced). The host delivers them on its own one-minute tick. Default false."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "instance" {
   description = "The instance's own configuration, passed to the Node host as environment variables: INSTANCE_NAME, ALLOWED_EMAIL_DOMAINS / ALLOWED_EMAILS, ADMIN_EMAILS, OIDC_*, BRAND_*, MAIL_* and SMTP_*, … (platforms/aws/DEPLOY.md, Instance configuration). Not secrets: those go in instance_secrets."
   type        = map(string)
@@ -116,7 +123,8 @@ variable "instance" {
       "STORE_DRIVER", "STORAGE_DRIVER", "KVS_DRIVER", "SITES_BUCKET", "DATABASE_URL",
       "DATABASE_CA_CERT", "S3_ENDPOINT", "S3_PUBLIC_ENDPOINT", "S3_REGION", "S3_FORCE_PATH_STYLE",
       "S3_UPLOAD_DIGEST", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "SESSION_SECRET",
-      "SITE_HMAC_KEY", "TICK_SECRET", "DEV_LOGIN",
+      "SITE_HMAC_KEY", "TICK_SECRET", "DEV_LOGIN", "SITE_SECRETS_KEY", "WEBHOOKS",
+      "WEBHOOKS_ALLOW_PRIVATE",
     ])) == 0
     error_message = "instance sets a variable the module owns (addresses, drivers, storage, database or the generated secrets)."
   }
@@ -141,7 +149,8 @@ variable "instance_secrets" {
       "STORE_DRIVER", "STORAGE_DRIVER", "KVS_DRIVER", "SITES_BUCKET", "DATABASE_URL",
       "DATABASE_CA_CERT", "S3_ENDPOINT", "S3_PUBLIC_ENDPOINT", "S3_REGION", "S3_FORCE_PATH_STYLE",
       "S3_UPLOAD_DIGEST", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "SESSION_SECRET",
-      "SITE_HMAC_KEY", "TICK_SECRET", "DEV_LOGIN",
+      "SITE_HMAC_KEY", "TICK_SECRET", "DEV_LOGIN", "SITE_SECRETS_KEY", "WEBHOOKS",
+      "WEBHOOKS_ALLOW_PRIVATE",
     ])) == 0
     error_message = "instance_secrets sets a variable the module owns (addresses, drivers, storage, database or the generated secrets)."
   }

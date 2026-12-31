@@ -82,6 +82,7 @@ export function toWebhook(r: WebhookRecord): Webhook {
     events: r.events,
     active: r.active,
     ...(r.disabledReason ? { disabledReason: r.disabledReason } : {}),
+    disabledAt: r.disabledAt ?? null,
     createdBy: r.createdBy,
     createdAt: r.createdAt,
     lastDelivery: r.lastDelivery ?? null,
@@ -188,6 +189,7 @@ export async function updateWebhook(
       // Turned back on: a fresh start, and no reason to be off.
       if (req.active) {
         delete out.disabledReason
+        delete out.disabledAt
         out.failures = 0
       }
     }

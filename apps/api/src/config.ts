@@ -182,7 +182,7 @@ const envSchema = z.object({
   INVITES: flag,
   /** Site webhooks (webhooks/): off unless `on` (or true/yes/1); on needs SITE_SECRETS_KEY. */
   WEBHOOKS: flag,
-  /** Webhooks may call http:// and private addresses: local runtimes and the e2e only. */
+  /** Webhooks may call http:// and private addresses: local runtimes and the e2e (never production). */
   WEBHOOKS_ALLOW_PRIVATE: flag,
   /** Sites' view counts (views.ts): on unless `off` (or false/no/0). */
   SITE_VIEW_COUNTS: flagDefaultOn,
@@ -728,7 +728,7 @@ export interface Config {
   /**
    * Webhooks may call `http://` URLs and private, loopback and link-local addresses
    * (`WEBHOOKS_ALLOW_PRIVATE`, default off; webhooks/url.ts): for local runtimes and the e2e,
-   * whose receivers run on the same machine. Never on for an instance on the internet.
+   * whose receivers run on the same machine. Ignored in production, as DEV_LOGIN is.
    */
   webhooksAllowPrivate: boolean
   /**
@@ -889,7 +889,7 @@ export function loadBaseConfig(env: Record<string, string | undefined> = process
     invites: e.INVITES,
     invitesPerDay: e.INVITES_PER_DAY,
     webhooks: e.WEBHOOKS,
-    webhooksAllowPrivate: e.WEBHOOKS_ALLOW_PRIVATE,
+    webhooksAllowPrivate: e.WEBHOOKS_ALLOW_PRIVATE && !production,
     apiKeyIdleDays: e.API_KEY_IDLE_DAYS,
     viewCounts: e.SITE_VIEW_COUNTS,
     siteDelete: e.SITE_DELETE,

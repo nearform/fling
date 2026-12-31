@@ -64,6 +64,6 @@ output "function_name" {
 }
 
 output "notify_schedule" {
-  description = "The EventBridge Scheduler schedule that drains the notifications every minute; null without var.mail."
+  description = "The EventBridge Scheduler schedule that drains the notifications and webhooks every minute; null without var.mail and var.webhooks."
   value       = one(aws_scheduler_schedule.notify[*].name)
 }

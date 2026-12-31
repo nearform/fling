@@ -8,12 +8,19 @@
 # - manual_secrets (and smtp-password, with var.mail): created with the placeholder "unset", which
 #   the service reads as not set. Someone adds the real value as a new version
 #   (gcloud secrets versions add); Terraform never reads it back, so that is not drift.
+# - site-secrets-key, with var.webhooks: the key webhooks' signing secrets are sealed with
+#   (SITE_SECRETS_KEY), 43 random characters read as base64url (32 bytes). Generated once and never
+#   regenerated, not even by secrets_version: a new key leaves every sealed secret unreadable.
 #
 # A new version reaches instances that start after it: deploy again to replace the running ones.
 
 locals {
   manual_secrets = distinct(concat(var.manual_secrets, var.mail == null ? [] : ["smtp-password"]))
-  secrets        = toset(concat(var.generated_secrets, local.manual_secrets))
+  secrets = toset(concat(
+    var.generated_secrets,
+    local.manual_secrets,
+    var.webhooks ? ["site-secrets-key"] : [],
+  ))
 }
 
 resource "google_secret_manager_secret" "this" {
@@ -44,6 +51,21 @@ resource "google_secret_manager_secret_version" "generated" {
   secret                 = google_secret_manager_secret.this[each.key].id
   secret_data_wo         = ephemeral.random_password.generated[each.key].result
   secret_data_wo_version = var.secrets_version
+}
+
+ephemeral "random_password" "site_secrets_key" {
+  count = var.webhooks ? 1 : 0
+
+  length  = 43
+  special = false
+}
+
+resource "google_secret_manager_secret_version" "site_secrets_key" {
+  count = var.webhooks ? 1 : 0
+
+  secret                 = google_secret_manager_secret.this["site-secrets-key"].id
+  secret_data_wo         = ephemeral.random_password.site_secrets_key[0].result
+  secret_data_wo_version = 1
 }
 
 resource "google_secret_manager_secret_version" "manual" {

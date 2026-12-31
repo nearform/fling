@@ -90,7 +90,8 @@ variable "environment" {
     Extra or overriding environment variables for the app and its jobs. The module sets the
     plumbing (APP_ENV, APP_ORIGIN, SITES_DOMAIN, SITE_SCHEME, SITE_COOKIE_DOMAIN, the drivers and
     the Azure endpoints, LIVE_URL). Not secret: they are in the Container App's configuration.
-    Instance values belong in var.instance. MAIL_* and ACS_* are refused: email is set in var.mail.
+    Instance values belong in var.instance. MAIL_* and ACS_* are refused: email is set in var.mail;
+    WEBHOOKS and WEBHOOKS_ALLOW_PRIVATE too: webhooks are var.webhooks.
   EOT
   type        = map(string)
   default     = {}
@@ -98,6 +99,11 @@ variable "environment" {
   validation {
     condition     = length([for k in keys(var.environment) : k if can(regex("^(MAIL|ACS)_", k))]) == 0
     error_message = "environment may not set MAIL_* or ACS_*: email is set in var.mail."
+  }
+
+  validation {
+    condition     = length(setintersection(keys(var.environment), ["WEBHOOKS", "WEBHOOKS_ALLOW_PRIVATE"])) == 0
+    error_message = "environment may not set WEBHOOKS or WEBHOOKS_ALLOW_PRIVATE: webhooks are set by var.webhooks, and never reach private addresses here."
   }
 }
 
@@ -107,7 +113,8 @@ variable "instance" {
     OIDC_CLIENT_ID, INSTANCE_NAME, BRAND_*...; platforms/aws/DEPLOY.md, Instance configuration),
     passed through as INSTANCE in the deploy output. The deploy workflow builds them into the image
     as instance.json, so they need no apply to reach it, only a redeploy. MAIL_* and ACS_* are
-    refused: email is set in var.mail.
+    refused: email is set in var.mail; WEBHOOKS and WEBHOOKS_ALLOW_PRIVATE too: webhooks are
+    var.webhooks.
   EOT
   type        = map(string)
   default     = {}
@@ -115,6 +122,11 @@ variable "instance" {
   validation {
     condition     = length([for k in keys(var.instance) : k if can(regex("^(MAIL|ACS)_", k))]) == 0
     error_message = "instance may not set MAIL_* or ACS_*: email is set in var.mail."
+  }
+
+  validation {
+    condition     = length(setintersection(keys(var.instance), ["WEBHOOKS", "WEBHOOKS_ALLOW_PRIVATE"])) == 0
+    error_message = "instance may not set WEBHOOKS or WEBHOOKS_ALLOW_PRIVATE: webhooks are set by var.webhooks, and never reach private addresses here."
   }
 }
 
@@ -181,6 +193,18 @@ variable "log_retention_days" {
   description = "How long the app's and the jobs' logs are kept in Log Analytics."
   type        = number
   default     = 30
+}
+
+variable "webhooks" {
+  description = <<-EOT
+    Site webhooks (DEPLOY.md, Webhooks): a site's owners point Fling at URLs that hear of its
+    changes. true sets WEBHOOKS on the app and its jobs, creates the site-secrets-key Key Vault
+    secret their signing secrets are sealed with (generated once, never regenerated) and the
+    every-minute notify job that delivers them, which var.mail also needs. Default false.
+  EOT
+  type        = bool
+  default     = false
+  nullable    = false
 }
 
 variable "mail" {

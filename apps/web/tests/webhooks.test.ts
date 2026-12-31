@@ -47,6 +47,7 @@ function webhook(overrides: Partial<Webhook> = {}): Webhook {
     url: 'https://hooks.acme.example/fling',
     events: '*',
     active: true,
+    disabledAt: null,
     createdBy: 'ana@example.test',
     createdAt: '2026-12-30T10:00:00.000Z',
     lastDelivery: { at: '2026-12-31T06:41:00.000Z', ok: true, status: 200 },
@@ -249,11 +250,12 @@ describe('a webhook’s card', () => {
     const failing = webhook({
       active: false,
       disabledReason: 'failing',
+      disabledAt: '2026-12-29T12:00:00.000Z',
       lastDelivery: { at: '2026-12-31T12:00:00.000Z', ok: false, status: 503 },
     })
     expect(disabledText(failing)).toMatch(
       new RegExp(
-        `^Fling turned this off on \\d+ \\w+ because ${WEBHOOK_DISABLE_AFTER} deliveries in a row failed`
+        `^Fling turned this off on 29 December because ${WEBHOOK_DISABLE_AFTER} deliveries in a row failed`
       )
     )
     expect(disabledText(webhook({ active: false }))).toBeNull()

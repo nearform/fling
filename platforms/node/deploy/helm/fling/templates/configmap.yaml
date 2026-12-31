@@ -32,6 +32,9 @@ data:
   {{- with .Values.storage.uploadDigest }}
   S3_UPLOAD_DIGEST: {{ . | quote }}
   {{- end }}
+  {{- if .Values.webhooks }}
+  WEBHOOKS: "on"
+  {{- end }}
   MAX_REQUEST_BYTES: {{ .Values.maxRequestBytes | int64 | toString | quote }}
   {{- range $key, $value := .Values.env }}
   {{ $key }}: {{ $value | toString | quote }}

@@ -42,6 +42,7 @@ const webhook = (over: Partial<Webhook> = {}): Webhook => ({
   url: HOOK,
   events: '*',
   active: true,
+  disabledAt: null,
   createdBy: 'alice@example.test',
   createdAt: '2026-12-01T10:00:00.000Z',
   lastDelivery: { at: '2026-12-02T10:00:00.000Z', ok: true, status: 200 },

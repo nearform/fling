@@ -89,6 +89,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { crc32, deflateSync } from 'node:zlib'
@@ -147,6 +148,12 @@ export interface ScenarioOptions {
    * Without it, or without `slackUnfurls`, skipped.
    */
   slackSigningSecret?: string
+  /**
+   * The instance may call a receiver on this machine (WEBHOOKS_ALLOW_PRIVATE, local runtimes
+   * only), and has the dev drain (`POST /dev/notify/drain`): the webhook step starts one and checks
+   * what it is sent. Without it, or without the `webhooks` capability, skipped.
+   */
+  webhookReceiver?: boolean
   /** how long a changed route may take to show (default 5 s) */
   propagationMs?: number
   log?: (line: string) => void
@@ -1040,6 +1047,31 @@ export async function runScenario(opts: ScenarioOptions): Promise<void> {
       })
     } else {
       step('suggestions: not on this instance (skipped)')
+    }
+
+    // Webhooks: a site's webhook hears, signed, of a Path going live, a form response on it and a
+    // suggestion taken in there. Only where the runtime lets webhooks call this machine.
+    if (
+      meta.capabilities.webhooks === true &&
+      meta.capabilities.pathPublish === true &&
+      meta.capabilities.forms === true &&
+      opts.webhookReceiver &&
+      opts.session.cookie
+    ) {
+      await webhooksStep({
+        appOrigin,
+        name: `e2e-${nonce}-hook`,
+        nonce,
+        work,
+        levels,
+        suggestions: meta.capabilities.suggestEdits === true,
+        fling,
+        made,
+        opts,
+        step,
+      })
+    } else {
+      step('webhooks: not on this instance, or no receiver it may call (skipped)')
     }
 
     // Invitations: an outsider shared with signs in by the emailed link and reviews as a guest;
@@ -3890,6 +3922,254 @@ async function suggestStep(ctx: {
   step(
     `Publish accepted takes a suggestion in on its base; the site serves it only then${ctx.live ? "; the live room passes on the member's editing and caret, and hears each change" : ''}`
   )
+}
+
+/** One POST a webhook receiver got: the Standard Webhooks headers and the raw body. */
+interface Received {
+  id: string
+  timestamp: string
+  signature: string
+  body: string
+}
+
+/** A receiver on this machine, for the webhook step: what it got, its URL, and stop. */
+async function webhookReceiver(): Promise<{
+  url: string
+  got: Received[]
+  close: () => Promise<void>
+}> {
+  const got: Received[] = []
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', c => chunks.push(c as Buffer))
+    req.on('end', () => {
+      const header = (n: string) => String(req.headers[n] ?? '')
+      got.push({
+        id: header('webhook-id'),
+        timestamp: header('webhook-timestamp'),
+        signature: header('webhook-signature'),
+        body: Buffer.concat(chunks).toString('utf8'),
+      })
+      res.writeHead(204).end()
+    })
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  const port = typeof address === 'object' && address ? address.port : 0
+  return {
+    url: `http://127.0.0.1:${port}/hook`,
+    got,
+    close: () => new Promise(resolve => server.close(() => resolve())),
+  }
+}
+
+/** Whether a Standard Webhooks signature header holds `v1,<sig>` for this message and secret. */
+function signedBy(secret: string, m: Received): boolean {
+  const key = Buffer.from(secret.replace(/^whsec_/, ''), 'base64')
+  const expected = createHmac('sha256', key)
+    .update(`${m.id}.${m.timestamp}.${m.body}`)
+    .digest('base64')
+  return m.signature.split(' ').some(s => s === `v1,${expected}`)
+}
+
+interface WebhookMessage {
+  id: string
+  type: string
+  path: string | null
+  page: string | null
+  site: { name: string }
+  data: Record<string, unknown>
+}
+
+/**
+ * Webhooks: the owner adds one for a site through the API, pointing at a receiver on this machine,
+ * and is answered with the settings page for its secret, never the secret; the secret is revealed
+ * only to their browser session (an API key gets 403 session_required). Then a Path goes live, a
+ * form response is made on its page and, where suggested edits are on, a suggestion on it is taken
+ * in with Publish accepted. The dev drain delivers: each message is signed to the Standard
+ * Webhooks spec with that secret, under its own id, and `version.live`, `response.created` and
+ * `suggestion.taken` name the Path in `path` and a page without a leading or trailing `/`. The
+ * webhook is removed at the end.
+ */
+async function webhooksStep(ctx: {
+  appOrigin: string
+  name: string
+  nonce: string
+  work: string
+  levels: boolean
+  suggestions: boolean
+  fling: (...args: string[]) => Promise<unknown>
+  made: string[]
+  opts: ScenarioOptions
+  step: (line: string) => void
+}) {
+  const { appOrigin, name, nonce, fling, opts, step } = ctx
+  const folder = `PAY-${nonce}`
+  const owner = (method: string, path: string, body?: unknown, browser = false) =>
+    fetch(`${appOrigin}/api/sites/${name}${path}`, {
+      method,
+      headers: {
+        ...(browser
+          ? { cookie: opts.session.cookie ?? '' }
+          : { authorization: `Bearer ${opts.session.apiKey}` }),
+        accept: 'application/json',
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  const forms = {
+    title: 'Checks',
+    forms: [
+      {
+        id: 'check',
+        title: 'Check this page',
+        kind: 'page',
+        schema: {
+          type: 'object',
+          required: ['verdict'],
+          properties: { verdict: { enum: ['pass', 'fail'] } },
+        },
+      },
+    ],
+  }
+  const site = siteDir(ctx.work, 'hook-site', {
+    'index.html': page('hooks', `hooks ${nonce}`),
+    'fling.forms.json': `${JSON.stringify(forms, null, 2)}\n`,
+  })
+  const deployed = (await fling(
+    'deploy',
+    site,
+    '--name',
+    name,
+    ...(ctx.levels ? ['--access', 'public'] : ['--public'])
+  )) as { status: string; site: CliSite }
+  ctx.made.push(name)
+  check(deployed.status === 'live', `webhooks: deploy: ${JSON.stringify(deployed)}`)
+
+  const receiver = await webhookReceiver()
+  let hookId: string | null = null
+  try {
+    const addRes = await owner('POST', '/webhooks', { url: receiver.url, events: '*' })
+    const added = (await addRes.json()) as { id: string; secretUrl?: string; active: boolean }
+    check(
+      addRes.status === 201 &&
+        added.active &&
+        added.secretUrl === `${appOrigin}/sites/${name}/settings#webhook-${added.id}` &&
+        !JSON.stringify(added).includes('whsec_'),
+      `webhooks: add: ${addRes.status} ${JSON.stringify(added)}`
+    )
+    hookId = added.id
+    const byKey = await owner('GET', `/webhooks/${hookId}/secret`)
+    const byKeyBody = (await byKey.json()) as { error?: { code?: string } }
+    check(
+      byKey.status === 403 && byKeyBody.error?.code === 'session_required',
+      `webhooks: the secret by API key: ${byKey.status} ${JSON.stringify(byKeyBody)}`
+    )
+    const revealed = await owner('GET', `/webhooks/${hookId}/secret`, undefined, true)
+    const { secret } = (await revealed.json()) as { secret: string }
+    check(
+      revealed.status === 200 && /^whsec_/.test(secret),
+      `webhooks: the secret by browser session: ${revealed.status}`
+    )
+    step(
+      `added a webhook to ${name}: the answer links its settings page, the secret only in the browser`
+    )
+
+    // A Path goes live; a form response on its page; a suggestion there taken in.
+    const pathDoc = `<!doctype html>\n<html>\n<head><title>${folder}</title></head>\n<body>\n<main>\n  <p>Ticket ${folder}, as filed.</p>\n</main>\n</body>\n</html>\n`
+    const pathDir = siteDir(ctx.work, 'hook-path', { 'index.html': pathDoc })
+    const published = (await fling('deploy', pathDir, '--name', name, '--path', folder)) as {
+      status: string
+      path?: string
+    }
+    check(
+      published.status === 'live' && published.path === folder,
+      `webhooks: Path publish: ${JSON.stringify(published)}`
+    )
+    const respond = await owner('POST', '/comments', {
+      path: `/${folder}/`,
+      response: { formId: 'check', data: { verdict: 'pass' } },
+    })
+    check(respond.status === 201, `webhooks: response: ${respond.status} ${await respond.text()}`)
+    const expected = ['version.live', 'response.created']
+    if (ctx.suggestions) {
+      await fling('suggestions', name, 'everyone')
+      const listed = (await (await owner('GET', `/suggestions?path=${folder}`)).json()) as {
+        versionId: string | null
+      }
+      check(listed.versionId, `webhooks: the Path's suggestions: ${JSON.stringify(listed)}`)
+      const chain: Chain = [
+        ['main', 1],
+        ['p', 1],
+      ]
+      const before = blockInFile(pathDoc, chain, 'inner')
+      check(before !== null, 'webhooks: no paragraph in the Path page')
+      const made = await owner('POST', '/suggestions', {
+        file: `${folder}/index.html`,
+        chain,
+        kind: 'inner',
+        table: false,
+        beforeHash: await hash(before),
+        after: `Ticket ${folder}, resolved.`,
+        versionId: listed.versionId,
+      })
+      const suggestion = (await made.json()) as { id: string }
+      check(made.status === 201, `webhooks: suggest: ${made.status} ${JSON.stringify(suggestion)}`)
+      const took = await owner('POST', '/suggestions/publish', {
+        ids: [suggestion.id],
+        base: listed.versionId,
+      })
+      check(took.status === 200, `webhooks: Publish accepted: ${took.status} ${await took.text()}`)
+      expected.push('suggestion.taken')
+    }
+
+    // The dev drain delivers what is due; a delivery can land on the next one.
+    const messages = () =>
+      receiver.got.map(m => ({ raw: m, message: JSON.parse(m.body) as WebhookMessage }))
+    const missing = () => expected.filter(t => !messages().some(m => m.message.type === t))
+    for (let i = 0; i < 10 && missing().length > 0; i++) {
+      const res = await fetch(`${appOrigin}/dev/notify/drain`, { method: 'POST' })
+      const drained = (await res.json()) as { webhooks?: unknown }
+      check(res.ok && drained.webhooks, `webhooks: the dev drain: ${res.status}`)
+      if (missing().length > 0) await sleep(500)
+    }
+    check(
+      missing().length === 0,
+      `webhooks: never delivered ${missing().join(', ')}; got ${receiver.got.map(m => m.body).join(' | ')}`
+    )
+    for (const { raw, message } of messages()) {
+      check(
+        raw.id === message.id && /^\d+$/.test(raw.timestamp) && signedBy(secret, raw),
+        `webhooks: ${message.type} is not signed with the webhook's secret: ${JSON.stringify(raw)}`
+      )
+      check(
+        message.site.name === name && (message.page === null || !/^\/|\/$/.test(message.page)),
+        `webhooks: ${message.type}'s site or page: ${raw.body}`
+      )
+    }
+    for (const type of expected) {
+      const onPath = messages().filter(m => m.message.type === type && m.message.path === folder)
+      check(
+        onPath.length > 0,
+        `webhooks: no ${type} naming the Path ${folder}: ${receiver.got.map(m => m.body).join(' | ')}`
+      )
+      if (type !== 'version.live') {
+        check(
+          onPath.every(m => m.message.page === folder),
+          `webhooks: ${type}'s page is not ${folder}: ${onPath.map(m => m.raw.body).join(' | ')}`
+        )
+      }
+    }
+    step(
+      `the dev drain delivered ${expected.join(', ')}, each signed (Standard Webhooks), naming the Path ${folder} and its page`
+    )
+  } finally {
+    if (hookId) {
+      const removed = await owner('DELETE', `/webhooks/${hookId}`)
+      await removed.arrayBuffer()
+    }
+    await receiver.close()
+  }
 }
 
 async function adminStep(ctx: {

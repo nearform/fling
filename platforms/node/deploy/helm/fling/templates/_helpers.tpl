@@ -44,13 +44,17 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 
 {{/*
 Site servers stay off: the Node host runs them as child processes, which isolate nothing. Refuse
-SERVERS set to anything else, in env or in the secrets.
+SERVERS set to anything else, in env or in the secrets. Refuse WEBHOOKS and WEBHOOKS_ALLOW_PRIVATE
+there too: webhooks are the webhooks value, which also asks for their key.
 */}}
 {{- define "fling.refuseServers" -}}
 {{- range $source := list .Values.env .Values.secrets.extra -}}
 {{- range $key, $value := $source -}}
 {{- if and (eq (upper $key) "SERVERS") (ne (lower (trim (toString $value))) "off") -}}
 {{- fail "SERVERS must be off: the Node host's site servers are child processes, which isolate nothing (platforms/node/DEPLOY.md, Site servers)" -}}
+{{- end -}}
+{{- if has (upper $key) (list "WEBHOOKS" "WEBHOOKS_ALLOW_PRIVATE") -}}
+{{- fail "WEBHOOKS and WEBHOOKS_ALLOW_PRIVATE are not set in env: webhooks are the webhooks value, and never reach private addresses in a deployment (platforms/node/DEPLOY.md, Webhooks)" -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

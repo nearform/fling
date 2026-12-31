@@ -17,7 +17,7 @@
  *   (what a quiet site's last views wait for) and once more when the host closes.
  *
  * Ticks and migrations are endpoints a scheduler or the deploy calls, `POST /ticks/notify` (every
- * minute, with mail), `POST /ticks/maintain` (every 15 minutes) and `POST /ticks/migrate` (the
+ * minute, with mail or webhooks), `POST /ticks/maintain` (every 15 minutes) and `POST /ticks/migrate` (the
  * deploy, until it reports `done`), behind a caller check the platform supplies
  * (`ticks.authorize`): by default a shared secret (`sharedSecretTicks`, TICK_SECRET); a cloud plugs
  * in its scheduler's identity. Without a check they answer 404. Each runs the core's platform

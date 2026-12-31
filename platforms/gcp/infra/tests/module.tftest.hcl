@@ -1,6 +1,6 @@
 # The module, planned against mocked providers: no Google Cloud project or credentials needed
 # (scripts/check-terraform.mjs runs it in the gate). The service's environment and secrets, live
-# rooms and scaling, the schedules with and without mail, the backends with and without Cloud CDN,
+# rooms and scaling, the schedules with and without mail or webhooks, the backends with and without Cloud CDN,
 # DNS with and without a zone, and the inputs it refuses.
 
 mock_provider "google" {
@@ -114,6 +114,11 @@ run "defaults" {
   }
 
   assert {
+    condition     = !contains(keys(local.environment), "WEBHOOKS") && !contains(keys(google_secret_manager_secret.this), "site-secrets-key")
+    error_message = "Without webhooks there is no WEBHOOKS and no site secrets key."
+  }
+
+  assert {
     condition     = !google_compute_backend_service.sites.enable_cdn && !google_compute_backend_service.app.enable_cdn
     error_message = "Cloud CDN is off by default."
   }
@@ -218,6 +223,47 @@ run "refuses_live_on_several_instances" {
   }
 
   expect_failures = [google_cloud_run_v2_service.api]
+}
+
+run "with_webhooks" {
+  command = plan
+
+  variables {
+    webhooks = true
+  }
+
+  assert {
+    condition     = local.environment.WEBHOOKS == "true"
+    error_message = "With webhooks, the service has WEBHOOKS on."
+  }
+
+  assert {
+    condition     = google_cloud_scheduler_job.tick["notify"].schedule == "* * * * *"
+    error_message = "With webhooks and no mail, the notify tick still runs every minute."
+  }
+
+  assert {
+    condition = (
+      local.secret_environment["SITE_SECRETS_KEY"] == "site-secrets-key" &&
+      length(google_secret_manager_secret_version.site_secrets_key) == 1
+    )
+    error_message = "With webhooks, the site secrets key is a generated secret."
+  }
+
+  assert {
+    condition     = length([for k in keys(local.environment) : k if can(regex("^(MAIL|SMTP)_", k))]) == 0
+    error_message = "Webhooks bring no mail."
+  }
+}
+
+run "refuses_webhooks_settings_outside_var_webhooks" {
+  command = plan
+
+  variables {
+    instance = { WEBHOOKS_ALLOW_PRIVATE = "on" }
+  }
+
+  expect_failures = [var.instance]
 }
 
 run "refuses_mail_settings_outside_var_mail" {

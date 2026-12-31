@@ -6,7 +6,8 @@
 # the code: it pushes the image and points the service at its digest, which Terraform then ignores
 # (with the tag).
 #
-# The generated secrets (session, site HMAC, tick) and the database and Spaces keys are in the app's
+# The generated secrets (session, site HMAC, tick, and the site secrets key with webhooks) and the
+# database and Spaces keys are in the app's
 # encrypted environment and also in Terraform state: App Platform's env has no write-only argument.
 # Keep the state in an encrypted backend that only the operators can read.
 
@@ -56,16 +57,16 @@ locals {
     # x-amz-checksum-sha256 is unconfirmed.
     S3_UPLOAD_DIGEST = "md5"
     DATABASE_CA_CERT = data.digitalocean_database_ca.fling.certificate
-  })
+  }, var.webhooks ? { WEBHOOKS = "true" } : {})
 
-  secret_env = {
+  secret_env = merge({
     DATABASE_URL         = local.database_url
     S3_ACCESS_KEY_ID     = digitalocean_spaces_key.fling.access_key
     S3_SECRET_ACCESS_KEY = digitalocean_spaces_key.fling.secret_key
     SESSION_SECRET       = random_password.session.result
     SITE_HMAC_KEY        = random_password.site_hmac.result
     TICK_SECRET          = random_password.tick.result
-  }
+  }, { for k in random_password.site_secrets_key : "SITE_SECRETS_KEY" => k.result })
 }
 
 resource "random_password" "session" {
@@ -81,6 +82,16 @@ resource "random_password" "site_hmac" {
 # The bearer token of POST /ticks/*: the deploy workflow runs the data migrations with it.
 resource "random_password" "tick" {
   length  = 48
+  special = false
+}
+
+# With var.webhooks, the key their signing secrets are sealed with (SITE_SECRETS_KEY): 43 random
+# characters, read as base64url, are its 32 bytes. Never replace it: a new key leaves every sealed
+# secret unreadable.
+resource "random_password" "site_secrets_key" {
+  count = var.webhooks ? 1 : 0
+
+  length  = 43
   special = false
 }
 

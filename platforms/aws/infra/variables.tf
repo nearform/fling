@@ -76,7 +76,7 @@ variable "environment" {
     and LIVE_URL (the live rooms' stage, live.tf), and always sets TABLE_NAME, SITES_BUCKET, KVS_ARN
     and SSM_PREFIX. Not secret: they are in the function's configuration. Instance values belong in var.instance instead. MAIL_* and
     SES_CONFIGURATION_SET are refused: email is set in var.mail; PATHS_PER_SITE_MAX too: it is
-    var.paths_per_site.
+    var.paths_per_site; and WEBHOOKS and WEBHOOKS_ALLOW_PRIVATE: webhooks are var.webhooks.
   EOT
   type        = map(string)
   default     = {}
@@ -90,6 +90,11 @@ variable "environment" {
     condition     = !contains(keys(var.environment), "PATHS_PER_SITE_MAX")
     error_message = "environment may not set PATHS_PER_SITE_MAX: it is set by var.paths_per_site."
   }
+
+  validation {
+    condition     = length(setintersection(keys(var.environment), ["WEBHOOKS", "WEBHOOKS_ALLOW_PRIVATE"])) == 0
+    error_message = "environment may not set WEBHOOKS or WEBHOOKS_ALLOW_PRIVATE: webhooks are set by var.webhooks, and never reach private addresses here."
+  }
 }
 
 variable "instance" {
@@ -99,7 +104,8 @@ variable "instance" {
     passed through as INSTANCE in the deploy output. The deploy workflow writes them into the
     function's bundle, so they need no apply to reach it, only a redeploy. Empty: the deploy output has no INSTANCE (add it yourself).
     MAIL_* and SES_CONFIGURATION_SET are refused: email is set in var.mail; PATHS_PER_SITE_MAX
-    too: it is var.paths_per_site.
+    too: it is var.paths_per_site; and WEBHOOKS and WEBHOOKS_ALLOW_PRIVATE: webhooks are
+    var.webhooks.
   EOT
   type        = map(string)
   default     = {}
@@ -112,6 +118,11 @@ variable "instance" {
   validation {
     condition     = !contains(keys(var.instance), "PATHS_PER_SITE_MAX")
     error_message = "instance may not set PATHS_PER_SITE_MAX: it is set by var.paths_per_site."
+  }
+
+  validation {
+    condition     = length(setintersection(keys(var.instance), ["WEBHOOKS", "WEBHOOKS_ALLOW_PRIVATE"])) == 0
+    error_message = "instance may not set WEBHOOKS or WEBHOOKS_ALLOW_PRIVATE: webhooks are set by var.webhooks, and never reach private addresses here."
   }
 }
 
@@ -230,8 +241,9 @@ variable "mail" {
   description = <<-EOT
     Email, for notifications (mail.tf; DEPLOY.md, Email). null: no email, and none of mail.tf exists.
     Sends through an SES v2 identity you already have, in this region; the module creates no SES
-    resources. It lets the function send from `from` only, sets MAIL_* on it and adds an EventBridge
-    Scheduler schedule that drains the notifications every minute.
+    resources. It lets the function send from `from` only, sets MAIL_* on it and adds the
+    EventBridge Scheduler schedule that drains the notifications every minute (tick.tf, shared with
+    var.webhooks).
     - from: the sender address, on the identity's domain and not on the sites domain itself
       (e.g. fling@mail.<hostname>). The function refuses to start otherwise.
     - from_name: the sender's display name. Default: the instance's INSTANCE_NAME.
@@ -261,6 +273,18 @@ variable "mail" {
     condition     = var.mail == null ? true : can(regex("^arn:aws[a-z-]*:ses:[a-z0-9-]+:[0-9]{12}:identity/.+$", var.mail.identity_arn))
     error_message = "mail.identity_arn must be an SES identity ARN (arn:aws:ses:<region>:<account>:identity/<name>)."
   }
+}
+
+variable "webhooks" {
+  description = <<-EOT
+    Site webhooks (DEPLOY.md, Webhooks): a site's owners point Fling at URLs that hear of its
+    changes. true sets WEBHOOKS on the function, creates the site-secrets-key parameter their
+    signing secrets are sealed with (shared with var.servers, never rotated) and the one-minute
+    schedule that delivers them (tick.tf), which var.mail also needs. Default false.
+  EOT
+  type        = bool
+  default     = false
+  nullable    = false
 }
 
 variable "servers" {

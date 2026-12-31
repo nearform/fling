@@ -17,7 +17,7 @@
  *    delivery on success, or moves it on: retries wait 1, 5, 15, 60, 180 and 360 minutes, then it
  *    is given up. Each give-up adds one to the webhook's streak, a success resets it, and after
  *    `WEBHOOK_DISABLE_AFTER` give-ups in a row the webhook is turned off (`disabledReason:
- *    'failing'`) until an owner turns it back on. A test is tried once and never touches the
+ *    'failing'`, `disabledAt` the time) until an owner turns it back on. A test is tried once and never touches the
  *    streak but to reset it.
  *
  * Finishing and moving a delivery are conditioned on its lease, so a drain whose lease was taken
@@ -282,11 +282,13 @@ async function disable(run: Run, siteId: string, id: string) {
   for (let i = 0; i < 3; i++) {
     const webhook = await store.getWebhook(siteId, id)
     if (!webhook?.active || webhook.failures < WEBHOOK_DISABLE_AFTER) return
+    const now = clock.now().toISOString()
     const off = {
       ...webhook,
       active: false,
       disabledReason: 'failing' as const,
-      updatedAt: clock.now().toISOString(),
+      disabledAt: now,
+      updatedAt: now,
     }
     if (await store.putWebhook(off, webhook.updatedAt)) {
       run.result.disabled++

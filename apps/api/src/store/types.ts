@@ -14,6 +14,9 @@ import type {
   SuggestLevel,
   VersionSuggestionCounts,
   Visibility,
+  WebhookEvents,
+  WebhookEventType,
+  WebhookLastDelivery,
 } from '@fling/shared'
 import { accessLevelOf } from '@fling/shared'
 import type { ServerLimits } from '../config.ts'
@@ -927,7 +930,7 @@ export interface DeletedTotals {
   bytes: number
 }
 
-export interface Store extends NotificationStore {
+export interface Store extends NotificationStore, WebhookStore {
   getUser(email: string): Promise<User | null>
   /**
    * A sign-in: create the user (claiming a unique userSlug derived from `preferredSlug`) or
@@ -1710,6 +1713,141 @@ export interface NotificationStore {
   countMailTest(email: string, hour: Hour): Promise<number>
   /** Test emails counted for the admin `email` this hour, without counting one. */
   mailTests(email: string, hour: Hour): Promise<number>
+}
+
+// --- webhooks ---
+
+/**
+ * A site's webhook (`SITE#<siteId>/WEBHOOK#<id>`): where its events go and the sealed secret they
+ * are signed with. At most WEBHOOKS_PER_SITE_MAX per site; deleted with the site's partition.
+ */
+export interface WebhookRecord {
+  siteId: string
+  id: string
+  url: string
+  /** the signing secret (`whsec_…`), sealed (servers/secrets.ts `sealSecret`) */
+  secret: string
+  events: WebhookEvents
+  active: boolean
+  /** set when the drainer turned it off: its deliveries kept failing */
+  disabledReason?: 'failing'
+  /** deliveries given up in a row since the last success */
+  failures: number
+  lastDelivery?: WebhookLastDelivery
+  createdBy: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** Names one delivery: its due minute, webhook and event. */
+export type WebhookDeliveryRef = Pick<WebhookDeliveryRecord, 'due' | 'webhookId' | 'eventId'>
+
+/**
+ * One event on its way to one webhook (`WHDUE#<minute>/<webhookId>#<eventId>`): the message,
+ * frozen when the change happened (`body`, the exact bytes signed and sent on every attempt).
+ * `due` until a drainer leases it; a lease lasts until `leaseUntil`, and an expired one can be
+ * taken over. Kept 8 days past its due minute.
+ */
+export interface WebhookDeliveryRecord {
+  siteId: string
+  webhookId: string
+  /** the message's id (`evt_…`), the `webhook-id` header */
+  eventId: string
+  type: WebhookEventType
+  /** the message as JSON */
+  body: string
+  due: Minute
+  state: 'due' | 'leased'
+  /** failed attempts so far */
+  attempts: number
+  lease?: string
+  leaseUntil?: string
+  createdAt: string
+  expiresAt: string
+}
+
+/**
+ * One delivery attempt (`SITE#<siteId>/WHLOG#<webhookId>#<sortable id>`), for the webhook's
+ * recent deliveries. No body. Kept 7 days.
+ */
+export interface WebhookLogRecord {
+  siteId: string
+  id: string
+  webhookId: string
+  eventId: string
+  type: WebhookEventType
+  at: string
+  attempt: number
+  ok: boolean
+  status?: number
+  error?: string
+  durationMs: number
+  expiresAt: string
+}
+
+/** What a delivery attempt does to its webhook's streak of give-ups. */
+export type WebhookStreak = 'reset' | 'keep' | 'add'
+
+/** The persistence of webhooks, part of the Store. Nothing here scans. */
+export interface WebhookStore {
+  /** The site's webhooks, by id. One query. */
+  listWebhooks(siteId: string): Promise<WebhookRecord[]>
+  getWebhook(siteId: string, id: string): Promise<WebhookRecord | null>
+  /**
+   * Write the webhook, only while it is as read: `previous` is the `updatedAt` read, or null to
+   * create it (false when one with its id exists). false when it changed meanwhile: read again.
+   */
+  putWebhook(webhook: WebhookRecord, previous: string | null): Promise<boolean>
+  deleteWebhook(siteId: string, id: string): Promise<void>
+  /**
+   * After an attempt: record how it went and change the streak of give-ups (`add` one, `reset`
+   * to 0, or `keep` it). The webhook as it now is, or null when it is gone.
+   */
+  recordWebhookDelivery(
+    siteId: string,
+    id: string,
+    last: WebhookLastDelivery,
+    streak: WebhookStreak
+  ): Promise<WebhookRecord | null>
+
+  /**
+   * Queue an event's deliveries due at `due`, with a marker for the event
+   * (`SITE#<siteId>/WHEVENT#<eventId>`, 8 days), all in one transaction. false when the event was
+   * queued already (a retried request): nothing is written. At most WEBHOOKS_PER_SITE_MAX.
+   */
+  queueWebhookDeliveries(
+    siteId: string,
+    eventId: string,
+    deliveries: readonly Omit<WebhookDeliveryRecord, 'expiresAt' | 'state' | 'attempts' | 'due'>[],
+    due: Minute
+  ): Promise<boolean>
+  /** Every delivery due at `minute`. One query. */
+  listDueWebhookDeliveries(minute: Minute): Promise<WebhookDeliveryRecord[]>
+  /**
+   * Lease a delivery until `leaseUntil`: one that is due, or whose lease expired by `now`. Null when
+   * it is gone or someone else holds it; of concurrent leases exactly one wins.
+   */
+  leaseWebhookDelivery(
+    delivery: WebhookDeliveryRef,
+    now: string,
+    leaseUntil: string
+  ): Promise<WebhookDeliveryRecord | null>
+  /** Move a leased delivery to `to` (a later minute), due again, with `attempts`. false when the lease was lost. */
+  rescheduleWebhookDelivery(
+    delivery: WebhookDeliveryRecord,
+    to: Minute,
+    attempts: number
+  ): Promise<boolean>
+  /** Done with a leased delivery (sent, or given up): delete it. false when the lease was lost. */
+  finishWebhookDelivery(delivery: WebhookDeliveryRecord): Promise<boolean>
+  /** Record one attempt (7 days). */
+  addWebhookLog(entry: Omit<WebhookLogRecord, 'id' | 'expiresAt'>): Promise<void>
+  /** The webhook's latest attempts, newest first. */
+  listWebhookLogs(siteId: string, webhookId: string, limit: number): Promise<WebhookLogRecord[]>
+  /** The last minute the webhook drain fully drained, or null before the first. */
+  getWebhookCursor(): Promise<Minute | null>
+  /** Move the cursor from `previous` (what was read) to `minute`. false when it moved meanwhile. */
+  setWebhookCursor(minute: Minute, previous: Minute | null): Promise<boolean>
 }
 
 /** `alice` → `alice`, `alice-2`, `alice-3`… within USER_SLUG_MAX. */

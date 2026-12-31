@@ -527,7 +527,7 @@ to a site without one returns the hint `webhook_for_responses`: offer one, once.
   `page` is the page without its leading or trailing slash (`"PAY-412/summary.html"`, `""` for
   the home page).
 - **Check it.** `fling_webhook_test { name, id }` (`fling webhooks test <name> <id>`) sends a
-  signed `webhook.test` within the minute; `fling_webhooks { name, id }` (`fling webhooks
+  signed `webhook.test` within a couple of minutes; `fling_webhooks { name, id }` (`fling webhooks
   deliveries <name> <id>`) shows how each delivery went. Failures retry for about ten hours; after
   20 failed messages in a row Fling turns the webhook off, and the user turns it back on in the
   settings (`fling webhooks enable <name> <id>`) once their receiver answers 2xx.

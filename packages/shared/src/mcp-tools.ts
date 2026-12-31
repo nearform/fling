@@ -1903,7 +1903,7 @@ export function mcpToolsFor(w: McpWording) {
       name: 'fling_webhook_test',
       title: 'Send a test message',
       description:
-        'Send a webhook a `webhook.test` message, signed like the others, within the minute: to check the ' +
+        'Send a webhook a `webhook.test` message, signed like the others, within a couple of minutes: to check the ' +
         "user's receiver takes it and verifies the signature. Then fling_webhooks with its `id` shows how it went.",
       inputSchema: { name: siteName, id: webhookId.describe('The webhook (its id)') },
       annotations: { openWorldHint: true },

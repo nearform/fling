@@ -130,7 +130,9 @@ export async function runWebhookRemove(
 
 export async function runWebhookTest(ctx: CommandContext, name: string, id: string): Promise<void> {
   const { eventId } = await testWebhook(await webhooksClient(ctx), name, id)
-  ctx.log.success(`Test message queued for webhook ${id} of ${name}: sent within the minute`)
+  ctx.log.success(
+    `Test message queued for webhook ${id} of ${name}: sent within a couple of minutes`
+  )
   ctx.log.hint(`See how it went: \`${ctx.binName} webhooks deliveries ${name} ${id}\`.`)
   if (ctx.json) ctx.out.data({ name, id, eventId }, () => '')
   else ctx.out.text(`webhook-id: ${eventId}`)

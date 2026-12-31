@@ -1059,7 +1059,7 @@ export const mcpHandlers: { [K in SharedTool]: McpHandler<ToolInput<K>> } = {
       return {
         summary:
           `Queued a webhook.test message (webhook-id ${eventId}) for webhook ${args.id} of ${args.name}; it is sent ` +
-          'within the minute. Call fling_webhooks with its `id` to see how the delivery went.',
+          'within a couple of minutes. Call fling_webhooks with its `id` to see how the delivery went.',
         data: { name: args.name, id: args.id, eventId },
       }
     },

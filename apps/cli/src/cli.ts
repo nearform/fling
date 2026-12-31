@@ -72,6 +72,15 @@ import {
   runVisibility,
 } from './commands/sites.ts'
 import { runSuggestions } from './commands/suggestions.ts'
+import {
+  runWebhookActive,
+  runWebhookAdd,
+  runWebhookDeliveries,
+  runWebhookRemove,
+  runWebhooks,
+  runWebhookTest,
+  WEBHOOK_EVENTS_HELP,
+} from './commands/webhooks.ts'
 import { ENV } from './config.ts'
 import { type CommandContext, createContext } from './context.ts'
 import { CliError, exitCodeFor } from './errors.ts'
@@ -807,6 +816,55 @@ program
       ) => runResponses(ctx, name, opts)
     )
   )
+
+// ---- webhooks ------------------------------------------------------------------------------
+
+const webhooks = program
+  .command('webhooks')
+  .helpGroup('Webhooks:')
+  .description(
+    'URLs Fling POSTs a signed message to for each change on a site and its Paths: responses, suggested edits, publishes, comments (site owners; default: list)'
+  )
+webhooks
+  .command('list <name>', { isDefault: true })
+  .alias('ls')
+  .description(
+    "list a site's webhooks (`webhooks <name>`): id, URL, events, on or off, last delivery"
+  )
+  .action(action((ctx, name: string) => runWebhooks(ctx, name)))
+webhooks
+  .command('add <name>')
+  .description(
+    'add a webhook; prints the page where you copy its signing secret (never the secret itself)'
+  )
+  .requiredOption('--url <url>', 'where Fling POSTs: an https URL')
+  .option('--events <events>', `only these events, comma-separated (${WEBHOOK_EVENTS_HELP})`)
+  .action(
+    action((ctx, name: string, opts: { url: string; events?: string }) =>
+      runWebhookAdd(ctx, name, opts)
+    )
+  )
+webhooks
+  .command('enable <name> <id>')
+  .description('turn a webhook on, such as one Fling turned off after its deliveries kept failing')
+  .action(action((ctx, name: string, id: string) => runWebhookActive(ctx, name, id, true)))
+webhooks
+  .command('disable <name> <id>')
+  .description('turn a webhook off, keeping it and its secret')
+  .action(action((ctx, name: string, id: string) => runWebhookActive(ctx, name, id, false)))
+webhooks
+  .command('remove <name> <id>')
+  .alias('rm')
+  .description('remove a webhook: Fling stops sending to it and its secret is gone')
+  .action(action((ctx, name: string, id: string) => runWebhookRemove(ctx, name, id)))
+webhooks
+  .command('test <name> <id>')
+  .description('send a webhook a signed webhook.test message, within the minute')
+  .action(action((ctx, name: string, id: string) => runWebhookTest(ctx, name, id)))
+webhooks
+  .command('deliveries <name> <id>')
+  .description("a webhook's recent delivery attempts: time, event, HTTP status, duration")
+  .action(action((ctx, name: string, id: string) => runWebhookDeliveries(ctx, name, id)))
 
 // ---- notifications -------------------------------------------------------------------------
 

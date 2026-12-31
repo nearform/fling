@@ -503,6 +503,54 @@ path? }` returns every response as data and how many pages each form has left
 `fling_response_submit { name, path, formId, data }` when the user asks, for example to pre-label
 pages so your judgements can be compared with the reviewers'.
 
+## Webhooks
+
+When the Fling has webhooks (the `fling_webhooks` tools are listed), a site's owners can point
+Fling at a URL of their own: for each change on the site, its root and every Path, Fling POSTs a
+signed JSON message there. Use one when the user wants form responses, suggested edits, approvals,
+publishes or comments to reach their own system (a spreadsheet, a Slack bot, a ticket tracker, a
+labelling pipeline) as they happen, instead of polling `fling_responses_list`. A publish with forms
+to a site without one returns the hint `webhook_for_responses`: offer one, once.
+
+- **Add one.** `fling_webhook_add { name, url, events? }` (`fling webhooks add <name> --url <url>
+  [--events a,b]`). The URL must be https and public; all events by default; at most 5 per site.
+- **The secret is the user's.** The result gives a `secretUrl`, the site's settings page: give the
+  user that link to reveal and copy the signing secret (`whsec_…`) into their receiver's
+  configuration, such as an environment variable. You never see it: the API shows it only in a
+  browser, never to a token, so never ask the user to paste it to you. Rotating it is there too.
+- **The events.** `response.created`, `response.updated`, `suggestion.created`,
+  `suggestion.removed`, `suggestion.rejected`, `suggestion.taken` (taken in by a publish: the
+  approval), `version.live` (a publish or rollback, with `cause`), `comment.created`,
+  `comment.resolved`, and `webhook.test`. Each message is `{ id, type, timestamp, site: { name,
+  url }, path, page, actor, data }`: `path` is the Path's folder (`"PAY-412"`) or `null` at the
+  site's root, so one webhook serves a site with a Path per ticket and the receiver routes on it;
+  `page` is the page without its leading or trailing slash (`"PAY-412/summary.html"`, `""` for
+  the home page).
+- **Check it.** `fling_webhook_test { name, id }` (`fling webhooks test <name> <id>`) sends a
+  signed `webhook.test` within the minute; `fling_webhooks { name, id }` (`fling webhooks
+  deliveries <name> <id>`) shows how each delivery went. Failures retry for about ten hours; after
+  20 failed messages in a row Fling turns the webhook off, and the user turns it back on in the
+  settings (`fling webhooks enable <name> <id>`) once their receiver answers 2xx.
+- **Remove one** only when the user asks: `fling_webhook_remove { name, id }`.
+
+A receiver verifies each message to the Standard Webhooks spec, on the raw body, and deduplicates
+on `webhook-id` (a retry sends the same id and bytes):
+
+```js
+import { createHmac, timingSafeEqual } from 'node:crypto'
+// headers: lower-case names; body: the raw request body, as received
+export function verifyFling(headers, body, secret = process.env.FLING_WEBHOOK_SECRET) {
+  const id = headers['webhook-id'], ts = headers['webhook-timestamp']
+  if (Math.abs(Date.now() / 1000 - Number(ts)) > 300) return false // too old or too new
+  const key = Buffer.from(secret.slice('whsec_'.length), 'base64')
+  const want = createHmac('sha256', key).update(`${id}.${ts}.${body}`).digest()
+  return headers['webhook-signature'].split(' ').some(sig => {
+    const got = Buffer.from(sig.slice(3), 'base64') // after "v1,"
+    return sig.startsWith('v1,') && got.length === want.length && timingSafeEqual(got, want)
+  })
+}
+```
+
 ## Site servers
 
 When the Fling runs site servers (the `fling_logs`, `fling_server_template` and, locally,
@@ -618,6 +666,6 @@ What was sent to them is on their settings page (`<their Fling>/settings/notific
 - `fling_rollback { name, versionId }` — serve an earlier version (ids from `fling_info`).
 
 CLI equivalents: `fling ls` (`--shared`), `fling info <name>`, `fling stats [name]`, `fling versions <name>`, `fling files <name>`, `fling share <name>
-[--refresh|--revoke]`, `fling visibility <name> private|public`, `fling access <name> [--add|--remove <emails>|--group|--remove-group <slugs>|--clear]`, `fling owners|publishers <name> [--add|--remove|--set <emails>|--group|--remove-group <slugs>]`, `fling groups [list|show|create|add|remove|rename|delete]`, `fling notifications [set <event> <channel> on|off|default|mute|unmute|sent]`, `fling archive|unarchive <name>`, `fling keep <name> [--off]`,
+[--refresh|--revoke]`, `fling visibility <name> private|public`, `fling access <name> [--add|--remove <emails>|--group|--remove-group <slugs>|--clear]`, `fling owners|publishers <name> [--add|--remove|--set <emails>|--group|--remove-group <slugs>]`, `fling groups [list|show|create|add|remove|rename|delete]`, `fling notifications [set <event> <channel> on|off|default|mute|unmute|sent]`, `fling webhooks [add|enable|disable|remove|test|deliveries] <name>`, `fling archive|unarchive <name>`, `fling keep <name> [--off]`,
 `fling rm <name> --yes`, `fling admin deleted [name]`, `fling admin archive-policy` (admins), `fling rollback <name> <versionId>` (prefix with `npx @nearform/fling`
 if it is not installed globally; add `--json` for machine-readable output).

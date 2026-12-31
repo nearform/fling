@@ -86,6 +86,9 @@ const tsx = join(REPO, 'node_modules', '.bin', 'tsx')
 const SLACK_SIGNING_SECRET = secret()
 const SLACK = { SLACK_SIGNING_SECRET, SLACK_BOT_TOKEN: 'xoxb-e2e-never-used' }
 
+/** An app that may embed sites, on every runtime: the scenario opens frames as it would. */
+const EMBED = { EMBED_ORIGINS: 'https://chat.example.test' }
+
 /**
  * Site webhooks on every runtime, allowed to call the scenario's receiver on this machine
  * (WEBHOOKS_ALLOW_PRIVATE, never in production), with the key their secrets are sealed with.
@@ -121,6 +124,7 @@ async function awsRuntime(): Promise<Runtime> {
           ...ARCHIVE_POLICY,
           ...SITE_DATA,
           ...SLACK,
+          ...EMBED,
         },
       }),
   }
@@ -160,6 +164,7 @@ async function cloudflareRuntime(): Promise<Runtime> {
             ...ARCHIVE_POLICY,
             ...SITE_DATA,
             ...SLACK,
+            ...EMBED,
           },
         }
       ),
@@ -281,6 +286,7 @@ async function nodeRuntime(): Promise<Runtime> {
           ...ARCHIVE_POLICY,
           ...SITE_DATA,
           ...SLACK,
+          ...EMBED,
         },
       }),
   }

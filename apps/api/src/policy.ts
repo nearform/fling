@@ -73,6 +73,8 @@ export type Actor =
       groups?: readonly string[]
       guest?: true
       admin?: AdminVia
+      /** they are in another app's frame (auth/embed.ts): EMBED_ACTIONS at most */
+      embed?: true
     }
   | { kind: 'share'; token: string }
   | { kind: 'anonymous' }
@@ -407,7 +409,24 @@ export function pathPolicySite<S extends PolicySite>(
   }
 }
 
+/**
+ * All a user may do in another app's frame (auth/embed.ts), and then only what their roles allow:
+ * see the site and take part in its review. Never manage or publish it, nor take suggestions in.
+ */
+export const EMBED_ACTIONS: ReadonlySet<Action> = new Set<Action>([
+  'site.view',
+  'comment.read',
+  'comment.create',
+  'comment.resolve',
+  'comment.edit.own',
+  'comment.react',
+  'comment.delete.own',
+  'response.read.all',
+  'site.suggest',
+])
+
 export function can(actor: Actor, action: Action, site: PolicySite): boolean {
+  if (actor.kind === 'user' && actor.embed && !EMBED_ACTIONS.has(action)) return false
   const access = accessOf(site)
   const facts = factsOf(actor, site)
   return rolesOf(actor, site).some(role => RULES[action](role, access, facts))
@@ -465,18 +484,20 @@ export function byAdminOnly(actor: Actor, action: Action, site: PolicySite): boo
 }
 
 /**
- * A signed-in user as an actor; a request's user carries `guest` when their standing is, and
- * `admin` when they are one.
+ * A signed-in user as an actor; a request's user carries `guest` when their standing is,
+ * `admin` when they are one and `embed` in another app's frame.
  */
 export const userActor = (user: {
   email: string
   guest?: true
   admin?: AdminVia
+  embed?: true
 }): Extract<Actor, { kind: 'user' }> => ({
   kind: 'user',
   email: user.email,
   ...(user.guest ? { guest: true as const } : {}),
   ...(user.admin ? { admin: user.admin } : {}),
+  ...(user.embed ? { embed: true as const } : {}),
 })
 
 /** Whether the actor wrote a comment. Guests can't be recognised yet (no guest identity). */
@@ -571,7 +592,7 @@ export interface Principal {
   /** the effective user is in ADMIN_EMAILS (never true while impersonating: admins can't be) */
   admin: boolean
   /** how the request authenticated */
-  via: 'session' | 'api_key' | 'oauth'
+  via: 'session' | 'api_key' | 'oauth' | 'embed'
   /** the admin acting as `email` (a browser session only) */
   impersonator?: string
   /** the effective user's standing is `guest` (auth/standing.ts; never an admin) */
@@ -748,6 +769,8 @@ export function principalRole(p: Principal): PrincipalRole {
 }
 
 export function canInstance(p: Principal, action: InstanceAction): boolean {
+  // Another app's frame shows sites and their reviews, nothing of the account or the instance.
+  if (p.via === 'embed') return false
   const rule = INSTANCE_RULES[action]
   const role = principalRole(p)
   // An admin acting as a guest may do only what both may.

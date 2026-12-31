@@ -145,6 +145,8 @@ const CommentCreatedDataSchema = z.object({
 
 const CommentResolvedDataSchema = z.object({
   commentId: z.string(),
+  /** the thread's first comment, as it reads now; absent for a form response */
+  body: z.string().optional(),
   url: z.string(),
 })
 

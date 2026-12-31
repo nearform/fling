@@ -22,6 +22,7 @@ import {
   canEditComment,
   canGroup,
   canInstance,
+  EMBED_ACTIONS,
   GROUP_ACTIONS,
   type GroupAction,
   INSTANCE_ACTIONS,
@@ -373,6 +374,20 @@ describe('canInstance', () => {
         )
       }
     }
+  })
+})
+
+describe("in another app's frame", () => {
+  it('an owner views and reviews, and does nothing else; an account does nothing', () => {
+    const mine = { ...siteWith('private'), owners: { emails: ['a@example.test'], groups: [] } }
+    const actor: Actor = { kind: 'user', email: 'a@example.test' }
+    for (const action of ACTIONS) {
+      const may = can({ ...actor, embed: true }, action, mine)
+      expect([action, may]).toEqual([action, EMBED_ACTIONS.has(action) && can(actor, action, mine)])
+      if (SITE_CHANGES.has(action)) expect([action, may]).toEqual([action, false])
+    }
+    const principal = { email: 'a@example.test', admin: true, via: 'embed', guest: false } as const
+    for (const action of INSTANCE_ACTIONS) expect(canInstance(principal, action)).toBe(false)
   })
 })
 

@@ -87,6 +87,7 @@ deploy. The main ones:
 | Delete what it archived | `DELETE_ARCHIVED_DAYS`: delete a site the policy archived this many days after; never one its owners archived. Off unless set; needs `ARCHIVE_INACTIVE_DAYS`, and deletes nothing where the instance sends no email |
 | Purge deleted sites | `PURGE_DELETED_DAYS`: delete for good what a delete kept, this many days after it, whoever deleted it. Off unless set, and like archiving, only once an admin turns the policy live |
 | Previews in Slack | `SLACK_SIGNING_SECRET` and `SLACK_BOT_TOKEN`, from a Slack app you create: with both set, a site's link posted in your Slack workspace gets a rich preview |
+| Sites inside another app | `EMBED_ORIGINS`: the addresses of apps, such as your team's chat, that may show sites and their review pages in a frame, to people who have connected the app to Fling. Nobody, unless set; on AWS it goes in Terraform's `instance` |
 | Live Paths per site | `PATHS_PER_SITE_MAX` ({{fact:max-paths}} unless set lower; on AWS the Terraform module's `paths_per_site`, 200 unless set) |
 
 The domains come from the infrastructure: Terraform's inputs on AWS, Google Cloud, Azure and

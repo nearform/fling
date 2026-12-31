@@ -53,6 +53,11 @@ export interface User {
    * impersonating), with how they signed in, so policy (`userActor`) gives them the admin role.
    */
   admin?: 'session' | 'token'
+  /**
+   * Never stored: set on the user of a request made in another app's frame (auth/embed.ts), so
+   * policy lets them view and review, nothing more.
+   */
+  embed?: true
 }
 
 /**
@@ -826,6 +831,19 @@ export interface AuthCodeRecord {
   expiresAt: string
 }
 
+/** A connected app's one-use address for a frame (auth/embed.ts), stored by hash. */
+export interface EmbedTicketRecord {
+  hash: string
+  email: string
+  /** the grant it was asked with; null for an outside authorization server's token */
+  grantId: string | null
+  /** the site's name, the page of it (a path) and what the frame shows */
+  site: string
+  path: string
+  mode: 'site' | 'review'
+  expiresAt: string
+}
+
 /** One app's standing authorization (a "connection"): refresh tokens and access tokens hang off it. */
 export interface GrantRecord {
   id: string
@@ -1341,6 +1359,9 @@ export interface Store extends NotificationStore, WebhookStore {
   putAuthCode(code: AuthCodeRecord): Promise<void>
   /** Atomically fetch and delete (single use). */
   takeAuthCode(hash: string): Promise<AuthCodeRecord | null>
+  putEmbedTicket(ticket: EmbedTicketRecord): Promise<void>
+  /** Atomically fetch and delete (single use). */
+  takeEmbedTicket(hash: string): Promise<EmbedTicketRecord | null>
   /** Create a grant with its first refresh token. */
   createGrant(grant: GrantRecord, refresh: RefreshTokenRecord): Promise<void>
   getGrant(email: string, id: string): Promise<GrantRecord | null>

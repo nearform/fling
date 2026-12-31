@@ -1378,8 +1378,10 @@ export async function siteThumbnail(
  * policy lets view it goes by its
  * `/_fling-pass` with a 60-second handoff naming them and the site; anyone else goes the same way
  * with a 60-second deny handoff naming only the site, after which the edge answers the site as a
- * missing one (its 404 page at the address asked for). An admin is let in to any site, and an
- * admin let in only as one is audited (`site.open`). Every other return URL is unchanged.
+ * missing one (its 404 page at the address asked for). A user in another app's frame (`embed`,
+ * auth/embed.ts) needs one for a members-level site too, as the frame holds no `fling_site`. An
+ * admin is let in to any site, and an admin let in only as one is audited (`site.open`). Every
+ * other return URL is unchanged.
  */
 export async function signedInReturn(deps: Deps, user: User, ret: string): Promise<string> {
   const { config } = deps
@@ -1396,9 +1398,10 @@ export async function signedInReturn(deps: Deps, user: User, ret: string): Promi
   const site = await deps.store.findSite(label.name)
   // The edge wants a pass for a restricted site, and for a members-level one from a guest.
   if (!site || site.visibility === 'public') return ret
-  if (!isRestricted(site) && !user.guest) return ret
-  // Always a browser session here: an admin opens any site, on the record.
-  const actor = await actorOn(deps, userActor(asRequestUser(config, user, 'session')), site)
+  if (!isRestricted(site) && !user.guest && !user.embed) return ret
+  // A browser session: an admin opens any site, on the record. A frame's user is never an admin.
+  const viewing = user.embed ? user : asRequestUser(config, user, 'session')
+  const actor = await actorOn(deps, userActor(viewing), site)
   const x = Math.floor(deps.clock.now().getTime() / 1000) + PASS_HANDOFF_TTL_SECONDS
   const key = config.secrets.siteHmacKey
   const viewer = can(actor, 'site.view', site)
@@ -1407,5 +1410,6 @@ export async function signedInReturn(deps: Deps, user: User, ret: string): Promi
     ? signPassHandoff({ s: site.id, e: user.email, x }, key)
     : signDenyHandoff({ s: site.id, x }, key)
   const r = encodeURIComponent(`${url.pathname}${url.search}`)
-  return `${url.origin}${SITE_PASS_PATH}?t=${t}&r=${r}`
+  // `p=1`: a pass the browser keeps for a frame inside another app (site-routing.ts).
+  return `${url.origin}${SITE_PASS_PATH}?t=${t}&r=${r}${user.embed ? '&p=1' : ''}`
 }

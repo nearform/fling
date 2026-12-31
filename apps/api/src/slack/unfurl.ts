@@ -16,11 +16,9 @@
  *   the site exists or not, so it tells nobody which names are taken.
  */
 
-import { isValidSiteName, parseLabel, siteLabel, siteUrl } from '@fling/shared'
 import { withStanding } from '../auth/standing.ts'
-import { can } from '../policy.ts'
-import { siteActor } from '../sites.ts'
-import { accessOfSite, type SiteRecord } from '../store/types.ts'
+import { cardFacts, openSite, siteLinkOf } from '../site-cards.ts'
+import type { SiteRecord } from '../store/types.ts'
 import type { Deps } from '../types.ts'
 import { linkCard, siteCard } from './card.ts'
 import type { SlackClient, SlackUnfurl } from './client.ts'
@@ -29,26 +27,6 @@ import { thumbnailSignature } from './signature.ts'
 
 /** At most this many links of one message get a card (Slack sends up to five). */
 export const UNFURL_LINKS_MAX = 5
-
-/** The site a link names, if it names one (see the header). */
-export function siteNameOf(deps: Pick<Deps, 'config'>, link: string): string | null {
-  let url: URL
-  try {
-    url = new URL(link)
-  } catch {
-    return null
-  }
-  const { sitesDomain, appOrigin } = deps.config
-  const suffix = `.${sitesDomain}`
-  if (url.host.endsWith(suffix)) {
-    const label = parseLabel(url.host.slice(0, -suffix.length))
-    return label?.kind === 'site' ? label.name : null
-  }
-  if (url.origin !== new URL(appOrigin).origin) return null
-  const page = /^\/(?:review|sites)\/([^/]+)\/?$/.exec(url.pathname)
-  const name = page?.[1] ? decodeURIComponent(page[1]) : null
-  return name && isValidSiteName(name) ? name : null
-}
 
 /** What `unfurlLinks` did, for the log: counts only, never who posted. */
 export interface UnfurlSummary {
@@ -68,7 +46,9 @@ export async function unfurlLinks(
   slackUserId: string,
   links: string[]
 ): Promise<{ unfurls: Record<string, SlackUnfurl>; summary: UnfurlSummary }> {
-  const posted = links.slice(0, UNFURL_LINKS_MAX).map(url => ({ url, name: siteNameOf(deps, url) }))
+  const posted = links
+    .slice(0, UNFURL_LINKS_MAX)
+    .map(url => ({ url, name: siteLinkOf(deps.config, url)?.name ?? null }))
   const unfurls: Record<string, SlackUnfurl> = {}
   for (const { url, name } of posted) unfurls[url] = linkCard(deps.config, url, name)
   const named = posted.filter((l): l is { url: string; name: string } => l.name !== null)
@@ -84,25 +64,17 @@ export async function unfurlLinks(
 
   await Promise.all(
     named.map(async ({ url, name }) => {
-      const site = await deps.store.findSite(name)
-      if (!site || site.archived || !site.currentVersionId) return
-      if (!can(await siteActor(deps, user, site), 'site.view', site)) return
-      unfurls[url] = await cardOf(deps, site, site.currentVersionId, url)
+      const site = await openSite(deps, user, name)
+      if (!site) return
+      unfurls[url] = await cardOf(deps, site, url)
       summary.cards++
     })
   )
   return { unfurls, summary }
 }
 
-async function cardOf(
-  deps: Deps,
-  site: SiteRecord,
-  versionId: string,
-  url: string
-): Promise<SlackUnfurl> {
+async function cardOf(deps: Deps, site: SiteRecord, url: string): Promise<SlackUnfurl> {
   const { config } = deps
-  const version = await deps.store.getVersion(site, versionId)
-  const publisher = version?.publishedBy ? await deps.store.getUser(version.publishedBy) : null
   // Signed, not expiring: Slack fetches the picture again whenever it shows the message.
   const secret = config.secrets.slackSigningSecret
   const imageUrl =
@@ -110,15 +82,10 @@ async function cardOf(
       ? `${config.appOrigin}${SLACK_BASE}/thumbnails/${encodeURIComponent(site.id)}/${thumbnailSignature(secret, site.id)}`
       : undefined
   return siteCard({
-    name: site.name,
+    ...(await cardFacts(deps, site)),
     url,
-    siteUrl: siteUrl(siteLabel(site.name), config.sitesDomain, `${config.siteScheme}:`),
     appOrigin: config.appOrigin,
     instanceName: config.instanceName,
-    ...(version?.title ? { title: version.title } : {}),
-    access: accessOfSite(site),
-    publishedAt: version?.createdAt ?? site.updatedAt,
-    ...(version?.publishedBy ? { publishedBy: publisher?.name || version.publishedBy } : {}),
     ...(imageUrl ? { imageUrl } : {}),
     review: config.comments,
   })

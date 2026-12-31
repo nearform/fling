@@ -468,6 +468,13 @@ version, use R2's S3-compatible API with an R2 API token (read on the bucket):
 s3://$R2_BUCKET/sites/<siteId>/<versionId>/ ./recovered`. The bucket's lifecycle rule touches only
 `server-logs/`, never a kept prefix.
 
+## Embedding
+
+`EMBED_ORIGINS` in `INSTANCE` names the apps, such as a team chat, that may show a site or its
+review page in a frame, to people who have connected the app to Fling:
+`"EMBED_ORIGINS": "https://chat.example.test"`. The Worker sends the headers that allow it itself.
+See [Embedding](../aws/DEPLOY.md#embedding) in the AWS guide.
+
 ## Link previews in Slack
 
 **Optional.** With a Slack app, a site's link posted in your workspace gets a rich preview when the

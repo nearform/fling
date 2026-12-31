@@ -13,10 +13,12 @@ import {
 } from '@fling/shared'
 import { badRequest } from './errors.ts'
 
-type Sortable = { name: string; createdAt: string; updatedAt: string }
+type Sortable = { name: string; createdAt: string; updatedAt: string; owner?: string }
 
 /** What a list request asks for: an order, and a page when `limit` is set. */
 export interface PageRequest {
+  /** only the sites whose name (or, where the list shows one, owner) has this in it; lowercase */
+  q?: string
   sort?: SiteSort
   limit?: number
   cursor?: string
@@ -45,7 +47,7 @@ function decode(cursor: string, sort: SiteSort): Sortable {
 }
 
 /**
- * `sites` in `sort` order, and with `limit` only the page after `cursor` (at most
+ * `sites` matching `q`, in `sort` order, and with `limit` only the page after `cursor` (at most
  * SITE_LIST_PAGE_MAX) and the cursor for the next (null at the end).
  */
 export function pageOfSites<T extends Sortable>(
@@ -53,13 +55,17 @@ export function pageOfSites<T extends Sortable>(
   req: PageRequest
 ): { sites: T[]; cursor?: string | null } {
   const sort = req.sort ?? DEFAULT_SITE_SORT
-  const sorted = sortSites(sites, sort)
+  const { q } = req
+  const found = q
+    ? sites.filter(s => s.name.includes(q) || (s.owner?.toLowerCase().includes(q) ?? false))
+    : sites
+  const sorted = sortSites(found, sort)
   if (req.limit === undefined) return { sites: sorted }
   const limit = Math.min(Math.max(1, Math.floor(req.limit)), SITE_LIST_PAGE_MAX)
   const compare = compareSites(sort)
   const at = req.cursor ? decode(req.cursor, sort) : null
-  const found = at ? sorted.findIndex(s => compare(s, at) > 0) : 0
-  const start = found === -1 ? sorted.length : found
+  const next = at ? sorted.findIndex(s => compare(s, at) > 0) : 0
+  const start = next === -1 ? sorted.length : next
   const page = sorted.slice(start, start + limit)
   const last = page.at(-1)
   return {

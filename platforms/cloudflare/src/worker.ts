@@ -62,7 +62,12 @@ function compactExtra(logs: R2ServerLogs): TickExtra {
 }
 
 /** The web UI from Static Assets, with the headers the AWS app distribution gives it. */
-async function serveUi(request: Request, env: Env, https: boolean): Promise<Response> {
+async function serveUi(
+  request: Request,
+  env: Env,
+  https: boolean,
+  embedOrigins: readonly string[]
+): Promise<Response> {
   const res = await env.ASSETS.fetch(request as never)
   const path = new URL(request.url).pathname
   // A Worker deployed without the extension would answer with index.html (the SPA's fallback).
@@ -70,7 +75,7 @@ async function serveUi(request: Request, env: Env, https: boolean): Promise<Resp
     return new Response('Not found', { status: 404, headers: { 'cache-control': 'no-cache' } })
   }
   const out = new Response(res.body as never, res as never)
-  const headers = uiHeaders(path, out.headers.get('content-type') ?? '', https)
+  const headers = uiHeaders(path, out.headers.get('content-type') ?? '', https, embedOrigins)
   for (const [name, value] of headers) {
     if (res.ok || !['cache-control', 'content-type', 'content-disposition'].includes(name)) {
       out.headers.set(name, value)
@@ -117,7 +122,7 @@ export default {
         )
       }
       if (isApiPath(path)) return app.fetch(request, env, ctx as never)
-      return serveUi(request, env, config.secureCookies)
+      return serveUi(request, env, config.secureCookies, config.embedOrigins)
     }
 
     if (host.endsWith(`.${config.sitesDomain}`)) {

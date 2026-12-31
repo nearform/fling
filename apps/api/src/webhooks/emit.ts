@@ -255,7 +255,11 @@ export function emitResolved(deps: Deps, site: SiteRecord, comment: CommentRecor
       cause: `${site.id}:${comment.id}:${comment.resolvedAt}`,
       actor: comment.resolvedBy ?? { kind: 'guest' },
       place: { page: comment.path },
-      data: { commentId: comment.id, url: pageUrl(deps, site, comment.path) },
+      data: {
+        commentId: comment.id,
+        ...(comment.response === undefined ? { body: comment.body } : {}),
+        url: pageUrl(deps, site, comment.path),
+      },
     },
     acting
   )

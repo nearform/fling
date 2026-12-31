@@ -59,7 +59,7 @@ Settings in the web app offer the same features, all gated on the `webhooks` cap
 | `suggestion.taken` | A publish takes a suggested edit in (the approval) | `suggestionId`, `author`, `file`, `block`, `versionId` |
 | `version.live` | A version goes live: a publish or a rollback, of the site or a Path | `versionId`, `cause` (`publish` or `rollback`), `previousVersionId` (or null) |
 | `comment.created` | Someone comments or replies | `commentId`, `threadId`, `body`, `url` |
-| `comment.resolved` | Someone resolves a thread | `commentId`, `url` |
+| `comment.resolved` | Someone resolves a thread | `commentId`, `body` (the thread's first comment; none for a form response), `url` |
 | `webhook.test` | An owner presses Send test (that webhook only, whatever it subscribes to) | `webhookId` |
 
 `suggestion.taken` is sent once per suggestion a publish takes in, beside that publish's

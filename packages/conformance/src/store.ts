@@ -1615,6 +1615,26 @@ export function storeConformance(name: string, factory: () => Store | Promise<St
         expect(await store.takeAuthCode('missing')).toBeNull()
       })
 
+      it('embed tickets: taken once even under a race; an unknown or expired one is null', async () => {
+        const store = await factory()
+        const ticket = {
+          hash: `${uid()}${uid()}`,
+          email: email(),
+          grantId: uid(),
+          site: 'deck',
+          path: '/docs/?a=1#top',
+          mode: 'review' as const,
+          expiresAt: EXPIRES,
+        }
+        await store.putEmbedTicket(ticket)
+        const taken = await Promise.all(
+          Array.from({ length: 5 }, () => store.takeEmbedTicket(ticket.hash))
+        )
+        expect(taken.filter(t => t !== null)).toEqual([ticket])
+        expect(await store.takeEmbedTicket(ticket.hash)).toBeNull()
+        expect(await store.takeEmbedTicket('missing')).toBeNull()
+      })
+
       it('grants: create with a refresh token, get, list newest first, touch, delete', async () => {
         const store = await factory()
         const e = email()

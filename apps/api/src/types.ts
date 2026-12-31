@@ -98,7 +98,7 @@ export interface ServerDataWay {
   later?: (work: Promise<unknown>) => unknown
 }
 
-export type AuthVia = 'session' | 'api_key' | 'oauth'
+export type AuthVia = 'session' | 'api_key' | 'oauth' | 'embed'
 
 export interface AppEnv {
   Variables: {
@@ -109,6 +109,10 @@ export interface AppEnv {
     session: SessionClaims | undefined
     /** the admin acting as `user`, while impersonating (session auth only) */
     impersonator: string | undefined
+    /** the grant of a connected app's token; null for an outside server's (oauth only) */
+    grantId: string | null | undefined
+    /** the response may be framed as its own Content-Security-Policy says (auth/embed.ts) */
+    framed: boolean | undefined
   }
 }
 

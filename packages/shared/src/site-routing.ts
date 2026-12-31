@@ -50,6 +50,12 @@
 // 404 page at the URL asked for), and afterwards the next visit asks the app again, so someone
 // added to the audience gets in within seconds and nobody loops between the two hosts.
 //
+// Another app's frame (auth/embed.ts in the API) never sends `fling_site` or a `SameSite=Lax` pass,
+// so its user has a site pass for every site that isn't public, a members-level one too, and the
+// redirect that brings its handoff says `p=1`: the pass, or the refusal, is then set
+// `SameSite=None; Partitioned`, which a browser keeps apart for each app that frames the site.
+// `p` says only how the cookie is kept, so it is not signed.
+//
 // Members-level sites (private, no audience) open with any valid `fling_site` that isn't a guest's
 // (`g: 1`) and was issued after any revocation of its email on the revocation list
 // (`revoked:<mac>`, route-keys.ts); an older one goes to sign in like no cookie, where the app
@@ -478,11 +484,12 @@ async function passFromHandoff(
     payload = { k: 'denied', s: siteId, x: now + ttl }
   }
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url')
-  const secure = ctx.siteScheme === 'https' ? 'Secure; ' : ''
+  const framed = queryParam(req.query, 'p')
+  const secure = framed || ctx.siteScheme === 'https' ? 'Secure; ' : ''
   res.cookies = {}
   res.cookies[SITE_PASS_COOKIE_NAME] = {
     value: `${body}.${ctx.hmac(key, body)}`,
-    attributes: `${secure}HttpOnly; SameSite=Lax; Path=/; Max-Age=${ttl}`,
+    attributes: `${secure}HttpOnly; SameSite=${framed ? 'None; Partitioned' : 'Lax'}; Path=/; Max-Age=${ttl}`,
   }
   return res
 }
@@ -692,10 +699,10 @@ async function decide(req: SiteRequest, ctx: SiteRoutingContext): Promise<SiteDe
     // biome-ignore lint/suspicious/noExplicitAny: the claims siteCookieClaims checked
     let claims: any = null
     if (key) claims = siteCookieClaims(cookie || '', key, ctx.nowSeconds, ctx.hmac)
-    if (!claims) return toSignIn(req, ctx, host)
-    if (claims.g === 1) {
-      // A guest's cookie may be stale (they have since become a member): the app decides, through
-      // the same sign-in hop as a restricted site, which refreshes the cookie on the way.
+    if (!claims || claims.g === 1 || uri === SITE_PASS_PATH) {
+      // A handoff is taken whoever's cookie comes with it. No cookie: a frame's user may hold a pass. A guest's may be stale (they have since become
+      // a member). Without a pass the app decides, through the same sign-in hop as a restricted
+      // site, which refreshes the cookie on the way.
       const held = await bySitePass(req, ctx, host, site.id)
       if (held) return held
     } else {
@@ -732,15 +739,16 @@ async function serveSite(
       return refuse(503, 'Service Unavailable', 'server_stopped', 'Server stopped')
     }
     // Who the checks above let in: a restricted site's pass names them, else their `fling_site`
-    // (whose `g` says whether they are a guest; a pass says nothing of standing).
+    // (whose `g` says whether they are a guest; a pass says nothing of standing), else a frame's pass.
     let viewer: SiteViewer | null = null
     if (checked) {
       let key = await ctx.getCookieKey()
       key = key || ''
       const claims = siteCookieClaims(req.cookie || '', key, ctx.nowSeconds, ctx.hmac)
-      const email = site.r
-        ? validSitePass(req.pass || '', key, 'pass', site.id, ctx.nowSeconds, ctx.hmac)
-        : claims.e
+      const email =
+        claims && !site.r
+          ? claims.e
+          : validSitePass(req.pass || '', key, 'pass', site.id, ctx.nowSeconds, ctx.hmac)
       const guest = !!claims && claims.g === 1
       viewer = { id: viewerIdOf(key, site.id, email, ctx.hmac), email: email, guest: guest }
     }

@@ -40,6 +40,7 @@ export type Kind =
   | 'oauthclient'
   | 'oauthreq'
   | 'oauthcode'
+  | 'embedticket'
   | 'grant'
   | 'refresh'
   | 'upload'

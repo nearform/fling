@@ -1,6 +1,6 @@
 {
   "name": "@nearform/fling",
-  "version": "0.30.0",
+  "version": "0.31.0",
   "license": "MIT",
   "description": "Fling a folder of static files at a Fling server and get a link back. CLI + MCP server.",
   "type": "module",

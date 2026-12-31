@@ -45,7 +45,7 @@ export function countLabel({
 }): string {
   if (shared) {
     const sites = (n: number) => (n === 1 ? 'site' : 'sites')
-    if (total === undefined) return 'Restricted sites other people have shared with you'
+    if (total === undefined) return 'Private sites other people have shared with you'
     if (searching) return `${shown} of ${total} shared ${sites(total)}`
     if (total === 0) return 'Nothing shared with you yet'
     return `${total} ${sites(total)} shared with you`

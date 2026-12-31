@@ -182,7 +182,8 @@ describe('searching the lists', () => {
       audience: { emails: [BOB] },
     })
     expect(await names(bob.accessToken, '/api/shared?q=secr')).toEqual(['secret'])
-    expect(await names(bob.accessToken, '/api/shared?q=alice')).toEqual(['secret'])
+    // `team` is open to every member, so it is shared with him too.
+    expect(await names(bob.accessToken, '/api/shared?q=alice')).toEqual(['secret', 'team'])
     expect(await names(bob.accessToken, '/api/shared?q=carol')).toEqual([])
   })
 })

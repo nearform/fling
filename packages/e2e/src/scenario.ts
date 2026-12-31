@@ -2109,6 +2109,10 @@ async function defaultAccessStep(ctx: {
       !meta.capabilities.comments || reads?.status === 200,
       `a member reads the comments once it is open to members: ${reads?.status}`
     )
+    if (meta.capabilities.audiences) {
+      const listed = (await sharedWith(appOrigin, member)).find(s => s.name === name)
+      check(listed?.via.everyone === true, `a member's shared list: ${JSON.stringify(listed)}`)
+    }
     if (member.siteCookie) {
       await eventually(
         'the member sees it',
@@ -2120,7 +2124,7 @@ async function defaultAccessStep(ctx: {
         }
       )
     }
-    step('opened to members: the member sees it')
+    step('opened to members: the member finds it in Shared with me, and sees it')
   } else {
     step('opened to members')
   }
@@ -2637,7 +2641,7 @@ async function invitationStep(ctx: {
 interface SharedListed {
   name: string
   owner: string
-  via: { direct: boolean; groups: string[] }
+  via: { direct: boolean; groups: string[]; everyone?: true }
 }
 
 /** The sites shared with `session` (GET /api/shared). */

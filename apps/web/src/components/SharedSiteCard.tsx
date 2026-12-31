@@ -1,14 +1,14 @@
 /**
  * One site shared with you in the Shared list. As a row (`layout` list): its thumbnail, when the
- * instance has thumbnails, its name, then who owns it, how it reached you (your address, or a
- * group you are in) and when it was updated, as plain muted text that shares the name's left edge;
+ * instance has thumbnails, its name, then who owns it, how it reached you (your address, a
+ * group you are in, or everyone) and when it was updated, as plain muted text that shares the name's left edge;
  * then Review (when the instance has comments) and View, laid out like your own sites' rows. As a
  * card (`layout` grid), small so many fit a row: the thumbnail on top, then the same on short
  * lines (the owner on one, how and when on the next) and the links as icon buttons. Either way the
  * name is the card's link (CardLink), to the site's review page (or the site itself, without
  * comments): it has no site page for you, since only its owners and publishers manage it.
  */
-import { type SharedSite, sharedVia } from '@fling/shared'
+import { type SharedSite, sharedHow } from '@fling/shared'
 import { useInstance } from '../hooks/instance'
 import { fullDate, timeAgo } from '../lib/format'
 import type { SitesLayout } from '../lib/sites'
@@ -26,6 +26,7 @@ export function SharedSiteCard({
   const instance = useInstance()
   const reviewable = instance?.capabilities.comments === true
   const thumbs = instance?.capabilities.thumbnails === true
+  const reached = site.via.everyone ? 'Everyone' : sharedHow(site)
 
   // Shared with you to view: its review page (or the site, without comments). Only its owners and
   // publishers have its site page, and they find it in their own list.
@@ -39,7 +40,7 @@ export function SharedSiteCard({
         <span className="min-w-0 truncate" title={site.owner}>
           {site.owner}
         </span>
-        <span>· through {sharedVia(site)}</span>
+        <span>· {reached}</span>
         <span>
           · <span title={fullDate(site.updatedAt)}>{timeAgo(site.updatedAt)}</span>
         </span>
@@ -59,13 +60,12 @@ export function SharedSiteCard({
         <SiteThumbnail name={site.name} thumbnail={site.thumbnail} />
         <div className="site-tile-body">
           <h2 className="truncate text-sm font-semibold leading-tight">{link}</h2>
-          <p className="site-tile-meta" title={`${site.owner}, through ${sharedVia(site)}`}>
+          <p className="site-tile-meta" title={`${site.owner}, ${sharedHow(site)}`}>
             <span className="truncate">{site.owner}</span>
           </p>
           <p className="site-tile-meta">
             <span className="truncate">
-              through {sharedVia(site)} ·{' '}
-              <span title={fullDate(site.updatedAt)}>{timeAgo(site.updatedAt)}</span>
+              {reached} · <span title={fullDate(site.updatedAt)}>{timeAgo(site.updatedAt)}</span>
             </span>
           </p>
           <div className="site-tile-links">{links}</div>

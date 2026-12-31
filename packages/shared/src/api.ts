@@ -205,8 +205,8 @@ export const UpdatePathRequestSchema = z.object({
 })
 
 /**
- * A restricted site someone else owns that the caller may see, because its audience names them or
- * a group they are in (GET /api/shared, `audiences` capability). What a viewer needs to open it and
+ * A private site someone else owns that the caller may see: its audience names them or a group
+ * they are in, or it is open to every member (GET /api/shared, `audiences` capability). What a viewer needs to open it and
  * nothing of the owner's: no versions, share link or audience.
  */
 export const SharedSiteSchema = z.object({
@@ -215,8 +215,15 @@ export const SharedSiteSchema = z.object({
   /** the site's review page (`comments` capability) */
   reviewUrl: z.string().optional(),
   owner: z.string(),
-  /** how the caller is in the audience: by address, and through which of their groups (slugs) */
-  via: z.object({ direct: z.boolean(), groups: z.array(z.string()) }),
+  /**
+   * how the site reached the caller: by address, and through which of their groups (slugs); or
+   * `everyone`, open to every member of the instance and naming nobody
+   */
+  via: z.object({
+    direct: z.boolean(),
+    groups: z.array(z.string()),
+    everyone: z.literal(true).optional(),
+  }),
   /** when its thumbnail was taken, when it has one (`thumbnails` capability) */
   thumbnail: ThumbnailStampSchema.optional(),
   createdAt: z.string(),

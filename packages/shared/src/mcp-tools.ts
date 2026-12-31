@@ -879,7 +879,8 @@ export function mcpToolsFor(w: McpWording) {
       title: 'List sites',
       description:
         "List the user's Fling sites with URL, visibility and share link. With `shared: true`, list instead " +
-        "the restricted sites other people have shared with the user (by address or through a group they're in), " +
+        "the private sites other people have shared with the user (by address, through a group they're in, or with " +
+        'everyone who signs in), ' +
         'with URL, review link and owner. Lists every site unless `limit` asks for one page; when more ' +
         'remain, the result gives the `cursor` to call again with.',
       inputSchema: {

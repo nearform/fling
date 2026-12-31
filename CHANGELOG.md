@@ -13,6 +13,8 @@ Up to 0.6.0, each release was the CLI's alone (tagged `cli-v<version>`).
 
 ## Unreleased
 
+- **Shared with me includes sites open to everyone.** The private sites other people have opened to everyone signed in are now in the Sites page's Shared with me tab, `fling ls --shared`, `fling_list { shared: true }` and `GET /api/shared` (`via.everyone`), marked Everyone. Until now only their address found them. Guests don't get them, and public sites stay out. Upgrade note: members can now see the names of all such sites, including any that got that level from an older default. Set a site to Only you, or to specific people, to keep it off the list.
+
 ## 0.31.0 (2026-12-31)
 
 - **Connected apps can read more than `/mcp`.** With its user's access token, an app connected by OAuth can list their sites and those shared with them, fetch thumbnails, and ask for a card (title, access, when it was published and by whom) for up to 20 addresses with `POST /api/cards`. A site its user can't open gives nothing, the same as one that doesn't exist. Every other API route still refuses the token. The `connectedApps` capability.

@@ -3,8 +3,8 @@
  * each as a compact `SiteCard` linking to its site page, narrowed by a client-side search kept in
  * `?q=`. The order (`sortSites`, last updated first by default) is kept in `?sort=` and
  * remembered in localStorage. No sites yet → the CLI quick start. With the `audiences`
- * capability, a Shared tab (`?view=shared`) lists the restricted sites others have shared with
- * you, each a `SharedSiteCard`, searched and ordered the same way. A guest sees only that list,
+ * capability, a Shared tab (`?view=shared`) lists the private sites others have opened to
+ * you or to everyone, each a `SharedSiteCard`, searched and ordered the same way. A guest sees only that list,
  * with no tabs and no quick start: they review what is shared with them. Admins also get All sites
  * (`?view=all`): every site on the instance from the site directory, by name only, a page at a
  * time ("Load more"); its search is a name prefix the server answers (as you pause typing), and
@@ -174,8 +174,8 @@ function SharedList({
   if (list.data.length === 0) {
     return (
       <div className="surface-panel text-center text-sm text-secondary">
-        Nothing shared with you yet. When someone limits a private site to you, or to a group you
-        are in, it shows up here.
+        Nothing shared with you yet. When someone opens a private site to you, to a group you are in
+        or to everyone signed in, it shows up here.
       </div>
     )
   }

@@ -221,6 +221,59 @@ describe('MAIL', () => {
   })
 })
 
+describe('WEBHOOKS', () => {
+  type Rendered = Record<string, unknown> & {
+    vars: Record<string, string>
+    triggers: { crons: string[] }
+    secrets: { required: string[] }
+  }
+  const base = config({ ALLOWED_EMAIL_DOMAINS: 'example.test' })
+  const render = (extra: Record<string, unknown>) =>
+    renderWranglerConfig(
+      readJsonc(TEMPLATE),
+      { ...base, ...extra },
+      '/tmp/dist'
+    ) as unknown as Rendered
+
+  it('turns webhooks on with the every-minute cron and SITE_SECRETS_KEY required, without mail', () => {
+    const out = render({ WEBHOOKS: true })
+    expect(out.vars.WEBHOOKS).toBe('on')
+    expect(out.triggers.crons).toEqual(['*/15 * * * *', '* * * * *'])
+    expect(out.secrets.required).toContain('SITE_SECRETS_KEY')
+    expect(out).not.toHaveProperty('send_email')
+  })
+
+  it('renders the every-minute cron once with mail too, and the key once with servers too', () => {
+    const out = render({
+      WEBHOOKS: true,
+      MAIL: { FROM: 'fling@mail.example.test' },
+      INSTANCE: { ALLOWED_EMAIL_DOMAINS: 'example.test', SERVERS: 'members' },
+    })
+    expect(out.triggers.crons.filter(c => c === '* * * * *')).toHaveLength(1)
+    expect(out.secrets.required.filter(s => s === 'SITE_SECRETS_KEY')).toHaveLength(1)
+  })
+
+  it('is off unless true: no WEBHOOKS var, no cron of its own, no key required', () => {
+    for (const extra of [{}, { WEBHOOKS: false }]) {
+      const out = render(extra)
+      expect(out.vars).not.toHaveProperty('WEBHOOKS')
+      expect(out.triggers.crons).toEqual(['*/15 * * * *'])
+      expect(out.secrets.required).not.toContain('SITE_SECRETS_KEY')
+    }
+  })
+
+  it('refuses anything but a boolean, and webhook settings in INSTANCE', () => {
+    expect(() => checkDeployConfig({ ...base, WEBHOOKS: 'on' })).toThrow(
+      /WEBHOOKS must be true or false/
+    )
+    for (const key of ['WEBHOOKS', 'WEBHOOKS_ALLOW_PRIVATE']) {
+      expect(() =>
+        checkDeployConfig(config({ ALLOWED_EMAILS: 'a@example.test', [key]: 'on' }))
+      ).toThrow(new RegExp(`INSTANCE.${key} is not allowed`))
+    }
+  })
+})
+
 describe('INSTANCE.SERVERS', () => {
   const render = (instance: Record<string, string>) =>
     renderWranglerConfig(

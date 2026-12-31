@@ -12,10 +12,10 @@
  *   Worker Loader (src/servers/), whose isolates are handed the `SiteFiles`, `SiteData` and
  *   `ServerTail` entrypoints exported from here.
  * - `scheduled` (the crons in wrangler.jsonc), each a tick of the core's platform runtime
- *   (@fling/api/runtime) inside `ctx.waitUntil`: every minute (`* * * * *`, with mail) the
- *   notifications outbox is drained (@fling/api/notifications); every 15 minutes maintenance runs
- *   (@fling/api/maintenance: version retention, replaced rendered pages, due revocations off the
- *   edge's revocation list) beside this platform's own work: deleting expired items from D1
+ *   (@fling/api/runtime) inside `ctx.waitUntil`: every minute (`* * * * *`, with mail or webhooks)
+ *   the notifications outbox and the webhook deliveries are drained; every 15 minutes
+ *   maintenance runs (@fling/api/maintenance: version retention, replaced rendered pages, due
+ *   revocations off the edge's revocation list) beside this platform's own work: deleting expired items from D1
  *   (reads already ignore them; that reclaims the space) and, with site servers, folding the past
  *   hours' log pieces into hourly chunks (src/servers/logs.ts).
  *
@@ -43,7 +43,7 @@ import { D1Table } from './table/d1.ts'
 export { LiveRoom } from './live.ts'
 export { ServerTail, SiteData, SiteFiles } from './servers/entrypoints.ts'
 
-/** The every-minute cron: the notifications outbox's tick. Any other cron purges expired items. */
+/** The every-minute cron: the outboxes' tick (mail, webhooks). Any other cron is maintenance. */
 const NOTIFY_CRON = '* * * * *'
 /** How long server-log compaction runs on a maintenance cron; the next one carries on. */
 const COMPACT_BUDGET_MS = 20_000

@@ -1731,6 +1731,8 @@ export interface WebhookRecord {
   active: boolean
   /** set when the drainer turned it off: its deliveries kept failing */
   disabledReason?: 'failing'
+  /** when the drainer turned it off (ISO 8601); cleared when it is turned back on */
+  disabledAt?: string
   /** deliveries given up in a row since the last success */
   failures: number
   lastDelivery?: WebhookLastDelivery

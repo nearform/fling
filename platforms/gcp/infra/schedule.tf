@@ -6,12 +6,13 @@
 # - maintain: every 15 minutes (var.maintenance_schedule), up to 4 minutes a run: the sites queued
 #   for maintenance, then a sweep of every site (version retention, replaced home pages), and the
 #   revocation sweep.
-# - notify: every minute, with var.mail only: drains the notifications outbox.
+# - notify: every minute, with var.mail or var.webhooks: drains the notifications outbox and the
+#   sites' webhook deliveries.
 
 locals {
   ticks = merge(
     { maintain = { schedule = var.maintenance_schedule, deadline = "300s" } },
-    var.mail == null ? {} : { notify = { schedule = "* * * * *", deadline = "60s" } },
+    var.mail == null && !var.webhooks ? {} : { notify = { schedule = "* * * * *", deadline = "60s" } },
   )
 }
 

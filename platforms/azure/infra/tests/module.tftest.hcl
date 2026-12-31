@@ -1,6 +1,6 @@
 # The module planned against mocked providers: no Azure subscription or credentials needed
-# (scripts/check-terraform.mjs runs it in the gate). The defaults, the jobs with and without mail,
-# DNS with and without a zone (Front Door's validation tokens sharing one record set when the
+# (scripts/check-terraform.mjs runs it in the gate). The defaults, the jobs with and without mail
+# or webhooks, DNS with and without a zone (Front Door's validation tokens sharing one record set when the
 # hostname is the sites domain, an alias record at a zone's apex) and the deploy output.
 #
 # Computed values are unknown in a plan, except those the assertions read, given below with ids in
@@ -187,6 +187,44 @@ run "with_mail" {
     condition     = output.deploy.INSTANCE.INSTANCE_NAME == "Example Fling"
     error_message = "var.instance becomes INSTANCE in the deploy output."
   }
+}
+
+run "with_webhooks" {
+  command = plan
+
+  variables {
+    webhooks = true
+  }
+
+  assert {
+    condition     = local.environment.WEBHOOKS == "true"
+    error_message = "With webhooks, the app has WEBHOOKS on."
+  }
+
+  assert {
+    condition     = azurerm_container_app_job.this["notify"].schedule_trigger_config[0].cron_expression == "* * * * *"
+    error_message = "With webhooks and no mail, the notify job still runs every minute."
+  }
+
+  assert {
+    condition     = contains(keys(local.secrets), "site-secrets-key") && local.secret_env["site-secrets-key"] == "SITE_SECRETS_KEY"
+    error_message = "With webhooks, the site secrets key reaches the app from Key Vault."
+  }
+
+  assert {
+    condition     = length(azurerm_communication_service.this) == 0
+    error_message = "Webhooks bring no mail."
+  }
+}
+
+run "refuses_webhooks_settings_outside_var_webhooks" {
+  command = plan
+
+  variables {
+    environment = { WEBHOOKS = "on" }
+  }
+
+  expect_failures = [var.environment]
 }
 
 run "dns_one_name" {

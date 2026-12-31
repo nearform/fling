@@ -9,7 +9,7 @@
 # values (INSTANCE_NAME, ALLOWED_EMAIL_DOMAINS…) come from var.instance through the deploy, written
 # into the image. var.environment can set or override any key here except the four the module owns.
 # LIVE_URL is set only with live rooms on one instance (var.live); MAIL_* and SMTP_* only from
-# var.mail.
+# var.mail; WEBHOOKS only from var.webhooks.
 locals {
   environment = merge(
     {
@@ -28,6 +28,7 @@ locals {
       TICK_SERVICE_ACCOUNTS = join(",", [google_service_account.scheduler.email, google_service_account.deploy.email])
     },
     local.mail_environment,
+    var.webhooks ? { WEBHOOKS = "true" } : {},
   )
 
   mail_environment = var.mail == null ? {} : {

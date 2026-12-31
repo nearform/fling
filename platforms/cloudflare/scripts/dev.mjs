@@ -6,7 +6,7 @@
 //      http://<name>.flingcf.lvh.me:<port> (lvh.me resolves to 127.0.0.1), dev login on.
 //
 //   node scripts/dev.mjs [--port 47103] [--persist-to .wrangler/state] [--test-scheduled] [--mail]
-//     [--invites] [--servers members|admins|groups:a,b]
+//     [--invites] [--servers members|admins|groups:a,b] [--webhooks]
 //
 // `--mail` turns email on (MAIL_DRIVER=cloudflare, MAIL_FROM=fling@mail.flingcf.lvh.me): the real
 // CloudflareMailer over wrangler's simulated `send_email` binding, which logs each message and
@@ -14,6 +14,9 @@
 // (with `--mail`) turns outside invitations on (INVITES=on). The e2e runs with both. `--servers`
 // turns site servers on for whom it names (SERVERS): each version's server in an isolate
 // of the local Worker Loader, as deployed, except that local workerd doesn't enforce SERVER_CPU_MS.
+// `--webhooks` turns site webhooks on (WEBHOOKS=on) and lets them call receivers on this machine
+// (WEBHOOKS_ALLOW_PRIVATE=on, over http:// and loopback): the e2e runs with it. The every-minute
+// cron doesn't fire under wrangler dev; `POST /dev/notify/drain` delivers instead.
 //
 // The archive policy (ARCHIVE_INACTIVE_DAYS, ARCHIVE_WARN_DAYS, DELETE_ARCHIVED_DAYS,
 // PURGE_DELETED_DAYS) goes as vars from the environment when set, as the e2e sets them. So do a
@@ -21,8 +24,9 @@
 // (SITE_DATA_INDEX_GRACE_SECONDS).
 //
 // Secrets: SESSION_SECRET and SITE_HMAC_KEY from the environment when both are set (the e2e),
-// else from .dev.vars, created with random values the first time. SITE_SECRETS_KEY (site servers)
-// likewise: from the environment, else .dev.vars, which gains one the first time servers are on.
+// else from .dev.vars, created with random values the first time. SITE_SECRETS_KEY (site servers
+// and webhooks) likewise: from the environment, else .dev.vars, which gains one the first time
+// servers or webhooks are on.
 import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
@@ -39,6 +43,7 @@ const { values: args } = parseArgs({
     mail: { type: 'boolean', default: false },
     invites: { type: 'boolean', default: false },
     servers: { type: 'string' },
+    webhooks: { type: 'boolean', default: false },
   },
 })
 
@@ -59,6 +64,11 @@ if (args.mail) {
   if (args.invites) vars.INVITES = 'on'
 }
 if (args.servers !== undefined) vars.SERVERS = args.servers.trim()
+if (args.webhooks) {
+  vars.WEBHOOKS = 'on'
+  vars.WEBHOOKS_ALLOW_PRIVATE = 'on'
+}
+const sealing = Boolean(vars.SERVERS || vars.WEBHOOKS)
 // The archive policy's settings and a Slack app's secrets, from the environment when set (the e2e
 // sets them).
 for (const key of [
@@ -89,9 +99,9 @@ const devVars = join(ROOT, '.dev.vars')
 const fileKey = () =>
   existsSync(devVars) ? /^SITE_SECRETS_KEY=(.+)$/m.exec(readFileSync(devVars, 'utf8'))?.[1] : null
 if (process.env.SITE_SECRETS_KEY) vars.SITE_SECRETS_KEY = process.env.SITE_SECRETS_KEY
-else if (vars.SERVERS && vars.SESSION_SECRET) {
+else if (sealing && vars.SESSION_SECRET) {
   vars.SITE_SECRETS_KEY = randomBytes(32).toString('hex')
-} else if (vars.SERVERS) {
+} else if (sealing) {
   if (!fileKey()) appendFileSync(devVars, `SITE_SECRETS_KEY=${randomBytes(32).toString('hex')}\n`)
   vars.SITE_SECRETS_KEY = fileKey()
 }

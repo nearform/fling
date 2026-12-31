@@ -4,16 +4,18 @@
  *   aws         apps/api/src/dev.ts: the core on Node with the memory table, fs blobs and the
  *               real CloudFront Function (the generated bundle) in front of the sites; mail
  *               through MemoryMailer (MAIL_DRIVER=memory); outside invitations on (INVITES=on);
- *               site servers on for members (dev.ts's default) as Node child processes
+ *               site servers on for members (dev.ts's default) as Node child processes; webhooks
+ *               on, allowed to call this machine
  *   cloudflare  platforms/cloudflare under `wrangler dev`: the Worker with local D1, R2 and KV
  *               (scripts/dev.mjs applies the D1 schema and the data migrations first); mail
  *               through the real CloudflareMailer over wrangler's simulated `send_email` binding,
  *               kept for `/dev/mail` (KeptMailer); outside invitations on (`--invites`); site
- *               servers on for members (`--servers members`) in the local Worker Loader
+ *               servers on for members (`--servers members`) in the local Worker Loader; webhooks
+ *               on, allowed to call this machine (`--webhooks`)
  *   node        platforms/node's host (src/main.ts): one server for the app and the sites, the
  *               Postgres Table on PGlite, fs blobs, the core's sites host; mail through
  *               MemoryMailer; outside invitations on; site servers on for members as Node child
- *               processes
+ *               processes; webhooks on, allowed to call this machine
  *
  *
  *   Each runs the archive policy (ARCHIVE_POLICY below), in dry run until the scenario turns it
@@ -84,6 +86,12 @@ const tsx = join(REPO, 'node_modules', '.bin', 'tsx')
 const SLACK_SIGNING_SECRET = secret()
 const SLACK = { SLACK_SIGNING_SECRET, SLACK_BOT_TOKEN: 'xoxb-e2e-never-used' }
 
+/**
+ * Site webhooks on every runtime, allowed to call the scenario's receiver on this machine
+ * (WEBHOOKS_ALLOW_PRIVATE, never in production), with the key their secrets are sealed with.
+ */
+const WEBHOOKS = { WEBHOOKS: 'on', WEBHOOKS_ALLOW_PRIVATE: 'on' }
+
 async function awsRuntime(): Promise<Runtime> {
   const [api, sites] = [await freePort(), await freePort()]
   const appOrigin = `http://fling.lvh.me:${api}`
@@ -108,6 +116,8 @@ async function awsRuntime(): Promise<Runtime> {
           MAIL_DRIVER: 'memory',
           MAIL_FROM: 'fling@mail.fling.lvh.me',
           INVITES: 'on',
+          ...WEBHOOKS,
+          SITE_SECRETS_KEY: randomBytes(32).toString('hex'),
           ...ARCHIVE_POLICY,
           ...SITE_DATA,
           ...SLACK,
@@ -136,6 +146,7 @@ async function cloudflareRuntime(): Promise<Runtime> {
           '--invites',
           '--servers',
           'members',
+          '--webhooks',
         ],
         {
           cwd: REPO,
@@ -145,6 +156,7 @@ async function cloudflareRuntime(): Promise<Runtime> {
             ...process.env,
             SESSION_SECRET: secret(),
             SITE_HMAC_KEY: secret(),
+            SITE_SECRETS_KEY: randomBytes(32).toString('hex'),
             ...ARCHIVE_POLICY,
             ...SITE_DATA,
             ...SLACK,
@@ -219,7 +231,7 @@ async function run(runtime: Runtime): Promise<boolean> {
       member,
       admin,
       outsider,
-      ...(runtime.start ? { slackSigningSecret: SLACK_SIGNING_SECRET } : {}),
+      ...(runtime.start ? { slackSigningSecret: SLACK_SIGNING_SECRET, webhookReceiver: true } : {}),
     })
     console.log(`  passed in ${((Date.now() - t0) / 1000).toFixed(1)} s`)
     return true
@@ -265,6 +277,7 @@ async function nodeRuntime(): Promise<Runtime> {
           MAIL_FROM: 'fling@mail.flingnode.lvh.me',
           INVITES: 'on',
           SERVERS: 'members',
+          ...WEBHOOKS,
           ...ARCHIVE_POLICY,
           ...SITE_DATA,
           ...SLACK,

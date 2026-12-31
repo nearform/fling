@@ -22,6 +22,7 @@ import {
 } from '@fling/shared'
 import { describe, expect, it, vi } from 'vitest'
 import { deletedKey } from '../src/blobs/types.ts'
+import { loadBaseConfig } from '../src/config.ts'
 import { buildDeps } from '../src/deps.ts'
 import {
   minuteOf,
@@ -620,6 +621,7 @@ describe('delivery', () => {
     expect(await env.store.getWebhook(site.id, 'w1')).toMatchObject({
       active: false,
       disabledReason: 'failing',
+      disabledAt: env.deps.clock.now().toISOString(),
       failures: WEBHOOK_DISABLE_AFTER,
     })
     // Off, its deliveries are dropped unsent; a test still goes, so an owner can try it.
@@ -796,6 +798,21 @@ describe('where a webhook may point', () => {
     expect(webhookUrlProblem(open, 'ftp://127.0.0.1/')).toContain('https://')
   })
 
+  it('ignores WEBHOOKS_ALLOW_PRIVATE in production', () => {
+    const env = { WEBHOOKS: 'on', WEBHOOKS_ALLOW_PRIVATE: 'on' }
+    expect(loadBaseConfig(env).webhooksAllowPrivate).toBe(true)
+    expect(
+      loadBaseConfig({
+        ...env,
+        APP_ENV: 'production',
+        ALLOWED_EMAIL_DOMAINS: 'example.test',
+        STORE_DRIVER: 'memory',
+        STORAGE_DRIVER: 'fs',
+        KVS_DRIVER: 'memory',
+      }).webhooksAllowPrivate
+    ).toBe(false)
+  })
+
   it('reads addresses, not names', () => {
     expect(isPrivateAddress('hooks.example.test')).toBe(false)
     expect(isPrivateAddress('8.8.8.8')).toBe(false)
@@ -850,6 +867,7 @@ describe('the webhooks API', () => {
       url: HOOK,
       events: ['response.created'],
       active: true,
+      disabledAt: null,
       createdBy: ALICE,
       createdAt: env.deps.clock.now().toISOString(),
       lastDelivery: null,
@@ -900,6 +918,7 @@ describe('the webhooks API', () => {
         ...w,
         active: false,
         disabledReason: 'failing',
+        disabledAt: '2026-01-01T00:00:00.500Z',
         failures: 20,
         updatedAt: '2026-01-01T00:00:00.500Z',
       },
@@ -913,6 +932,7 @@ describe('the webhooks API', () => {
     const body = await json(on)
     expect(body).toMatchObject({ active: true, events: ['version.live'] })
     expect(body.disabledReason).toBeUndefined()
+    expect(body.disabledAt).toBeNull()
     expect((await env.store.getWebhook(site.id, made.id))?.failures).toBe(0)
     const empty = await api(env, alice.key, 'PATCH', `/api/sites/team/webhooks/${made.id}`, {})
     expect(empty.status).toBe(400)

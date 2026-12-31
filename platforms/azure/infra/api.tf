@@ -3,7 +3,8 @@
 # secrets, each running its work in its own process:
 # - migrate (started by the deploy): `node main.mjs migrate`, the data migrations until done;
 # - maintain (every 15 minutes): `node main.mjs tick maintain`;
-# - notify (every minute, with var.mail only): `node main.mjs tick notify`, the notifications drain.
+# - notify (every minute, with var.mail or var.webhooks): `node main.mjs tick notify`, the drain of
+#   the notifications and the sites' webhook deliveries.
 #
 # Ingress is external, because Front Door Standard reaches origins over the internet. The app
 # refuses a request without the X-Origin-Verify header Front Door adds (ORIGIN_VERIFY_SECRET).
@@ -46,6 +47,7 @@ locals {
       WEB_PUBSUB_HUB      = local.web_pubsub_hub
     },
     local.mail_environment,
+    var.webhooks ? { WEBHOOKS = "true" } : {},
   )
 
   # Container Apps secret names: lowercase letters, digits and hyphens, as the Key Vault names are.
@@ -54,6 +56,7 @@ locals {
       var.generated_secrets,
       var.manual_secrets,
       ["origin-verify-secret", "live-events-secret"],
+      var.webhooks ? ["site-secrets-key"] : [],
     ) : name => local.secret_ids[name]
   }
 
@@ -71,7 +74,7 @@ locals {
         timeout  = 900
       }
     },
-    local.mail == null ? {} : {
+    local.mail == null && !var.webhooks ? {} : {
       notify = {
         command  = ["node", "main.mjs", "tick", "notify"]
         schedule = "* * * * *"

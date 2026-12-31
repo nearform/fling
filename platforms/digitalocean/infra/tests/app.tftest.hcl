@@ -129,6 +129,11 @@ run "environment" {
   }
 
   assert {
+    condition     = length([for e in digitalocean_app.fling.spec[0].service[0].env : e if contains(["WEBHOOKS", "SITE_SECRETS_KEY"], e.key)]) == 0
+    error_message = "without webhooks, no WEBHOOKS and no site secrets key"
+  }
+
+  assert {
     condition = alltrue([for e in digitalocean_app.fling.spec[0].service[0].env : (
       e.key == "STORAGE_DRIVER" ? e.value == "s3" :
       e.key == "S3_ENDPOINT" ? e.value == "https://ams3.digitaloceanspaces.com" :
@@ -158,6 +163,32 @@ run "environment" {
     condition     = one(digitalocean_spaces_bucket_cors_configuration.sites.cors_rule).allowed_methods == toset(["GET", "HEAD", "PUT"])
     error_message = "a site's page may PUT, GET and HEAD site files in the bucket"
   }
+}
+
+run "webhooks" {
+  command = plan
+
+  variables {
+    webhooks = true
+  }
+
+  assert {
+    condition = alltrue([for e in digitalocean_app.fling.spec[0].service[0].env : (
+      e.key == "WEBHOOKS" ? e.value == "true" && e.type == "GENERAL" :
+      e.key == "SITE_SECRETS_KEY" ? e.type == "SECRET" : true
+    )]) && length([for e in digitalocean_app.fling.spec[0].service[0].env : e if contains(["WEBHOOKS", "SITE_SECRETS_KEY"], e.key)]) == 2
+    error_message = "with webhooks, the Node host gets WEBHOOKS and a generated SITE_SECRETS_KEY secret"
+  }
+}
+
+run "webhooks_settings_refused_in_instance" {
+  command = plan
+
+  variables {
+    instance = { WEBHOOKS_ALLOW_PRIVATE = "on" }
+  }
+
+  expect_failures = [var.instance]
 }
 
 run "site_servers_stay_off" {

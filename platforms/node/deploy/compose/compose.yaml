@@ -41,6 +41,10 @@ services:
       SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
       SITE_HMAC_KEY: ${SITE_HMAC_KEY:?set SITE_HMAC_KEY in .env}
       TICK_SECRET: ${TICK_SECRET:-}
+      # Site webhooks: FLING_WEBHOOKS=on, with SITE_SECRETS_KEY (their signing secrets are sealed
+      # with it). The host delivers them on its own one-minute tick.
+      WEBHOOKS: ${FLING_WEBHOOKS:-off}
+      SITE_SECRETS_KEY: ${SITE_SECRETS_KEY:-}
     volumes:
       - fling-data:/data
     depends_on:

@@ -72,6 +72,6 @@ output "service_account" {
 }
 
 output "tick_jobs" {
-  description = "The Cloud Scheduler jobs: maintain, and notify with var.mail."
+  description = "The Cloud Scheduler jobs: maintain, and notify with var.mail or var.webhooks."
   value       = { for k, j in google_cloud_scheduler_job.tick : k => j.name }
 }

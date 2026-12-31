@@ -37,6 +37,11 @@ env:
   # MAIL_FROM: fling@mail.example.com
   # SMTP_HOST: smtp.example.com
 
+# Site webhooks: a site's owners point Fling at URLs that hear of its changes. true sets WEBHOOKS
+# and needs secrets.siteSecretsKey (or SITE_SECRETS_KEY in secrets.existingSecret). The host
+# delivers them on its own one-minute tick. Set it here, not in env.
+webhooks: false
+
 # The Postgres the Table is in: a direct or session-mode connection (never a transaction-mode
 # pooler). The URL itself is the secret DATABASE_URL.
 database:
@@ -69,6 +74,9 @@ secrets:
   # TICK_SECRET (32+ characters): the bearer token for POST /ticks/*, which the migrate hook calls.
   # Empty: the hook is skipped (the host still migrates on start).
   tickSecret: ""
+  # SITE_SECRETS_KEY, with webhooks: 32 random bytes (openssl rand -hex 32) that seal webhooks'
+  # signing secrets. Keep it: a new one leaves every sealed secret unreadable.
+  siteSecretsKey: ""
   # DATABASE_URL: postgres://user:password@host:5432/db
   databaseUrl: ""
   # S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY. Empty: the AWS SDK's default chain (IRSA, …).

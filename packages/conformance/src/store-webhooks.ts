@@ -81,13 +81,25 @@ export function webhookStoreConformance(factory: () => Store | Promise<Store>) {
       expect(listed.map(w => w.id).sort()).toEqual([a.id, b.id].sort())
       expect(await store.getWebhook(siteId, b.id)).toEqual(b)
 
-      const changed = { ...a, active: false, updatedAt: '2026-01-02T00:00:00.000Z' }
+      const changed: WebhookRecord = {
+        ...a,
+        active: false,
+        disabledReason: 'failing',
+        disabledAt: '2026-01-02T00:00:00.000Z',
+        updatedAt: '2026-01-02T00:00:00.000Z',
+      }
       expect(await store.putWebhook(changed, a.updatedAt)).toBe(true)
       // A save of a copy read before that one writes nothing.
       expect(await store.putWebhook({ ...a, url: 'https://x.example.test' }, a.updatedAt)).toBe(
         false
       )
       expect(await store.getWebhook(siteId, a.id)).toEqual(changed)
+
+      // Turned back on: the fields it drops are gone, not kept from the item before.
+      const { disabledReason: _reason, disabledAt: _at, ...rest } = changed
+      const on = { ...rest, active: true, updatedAt: '2026-01-03T00:00:00.000Z' }
+      expect(await store.putWebhook(on, changed.updatedAt)).toBe(true)
+      expect(await store.getWebhook(siteId, a.id)).toEqual(on)
 
       await store.deleteWebhook(siteId, a.id)
       expect(await store.getWebhook(siteId, a.id)).toBeNull()

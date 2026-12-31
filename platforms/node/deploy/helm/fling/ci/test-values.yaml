@@ -11,7 +11,9 @@ storage:
   endpoint: http://minio.example.test:9000
   publicEndpoint: https://storage.example.test
   forcePathStyle: true
+webhooks: true
 secrets:
+  siteSecretsKey: placeholder-site-secrets-key-placeholder-00000
   sessionSecret: placeholder-session-secret-placeholder-0000
   siteHmacKey: placeholder-site-hmac-key-placeholder-00000
   tickSecret: placeholder-tick-secret-placeholder-0000000

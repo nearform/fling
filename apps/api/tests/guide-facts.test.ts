@@ -15,6 +15,7 @@ import {
   SUGGESTIONS_PER_AUTHOR_MAX,
   SUGGESTIONS_PER_TARGET_MAX,
 } from '../src/suggestion-service.ts'
+import { WEBHOOK_RETRY_MINUTES, WEBHOOK_TIMEOUT_MS } from '../src/webhooks/drain.ts'
 
 const DAY = 24 * 60 * 60
 
@@ -39,6 +40,11 @@ describe('the Guide facts pinned from the API', () => {
     )
     expect(PINNED_GUIDE_FACTS['suggestions-size-max']).toBe(
       `${SUGGESTIONS_BYTES_PER_TARGET_MAX / 1024 / 1024} MB`
+    )
+    expect(PINNED_GUIDE_FACTS['webhook-timeout']).toBe(`${WEBHOOK_TIMEOUT_MS / 1000} seconds`)
+    const waits = WEBHOOK_RETRY_MINUTES.map(String)
+    expect(PINNED_GUIDE_FACTS['webhook-retries']).toBe(
+      `${waits.slice(0, -1).join(', ')} and ${waits.at(-1)} minutes`
     )
   })
 

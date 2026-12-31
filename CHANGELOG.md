@@ -13,6 +13,8 @@ Up to 0.6.0, each release was the CLI's alone (tagged `cli-v<version>`).
 
 ## Unreleased
 
+## 0.31.0 (2026-12-31)
+
 - **Connected apps can read more than `/mcp`.** With its user's access token, an app connected by OAuth can list their sites and those shared with them, fetch thumbnails, and ask for a card (title, access, when it was published and by whom) for up to 20 addresses with `POST /api/cards`. A site its user can't open gives nothing, the same as one that doesn't exist. Every other API route still refuses the token. The `connectedApps` capability.
 - **Sites and review pages inside another app.** `EMBED_ORIGINS` names the apps, such as a team chat, that may show them in a frame, to people who have connected the app to Fling. The frame gets a sign-in of its own that views and reviews and can do nothing else, and ends after 12 hours, or when the person disconnects the app. Nobody may embed unless it is set. On AWS, set it in the Terraform module's `instance` and apply. The `embed` capability.
 - **Search in the site lists.** `GET /api/sites` and `GET /api/shared` take `q`: part of a site's name or, for shared sites, of its owner's address.

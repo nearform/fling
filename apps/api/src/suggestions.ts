@@ -38,6 +38,7 @@
  */
 import { type Chain, isStale } from '@fling/doc/html'
 import {
+  pathForFile,
   SuggestionChainSchema,
   type SuggestionCredit,
   siteObjectKey,
@@ -51,7 +52,10 @@ import { suggestionsCreditKey } from './blobs/types.ts'
 import type { Config } from './config.ts'
 import type { DocLog, DocLogEntry, DocLogRead } from './doc-log/types.ts'
 import { publishQuietly } from './live.ts'
+import type { Acting } from './notifications/notify.ts'
+import type { Target } from './target.ts'
 import type { Deps } from './types.ts'
+import { emitWebhook } from './webhooks/emit.ts'
 
 /** Suggested edits are on: an instance's review, so with comments (the `suggestEdits` capability). */
 export const suggestEditsOn = (config: Pick<Config, 'comments' | 'suggestions'>) =>
@@ -444,19 +448,21 @@ export function takeInCounts(plan: TakeIn): VersionSuggestionCounts | undefined 
 }
 
 /**
- * Once `versionId` is live: its credit (`writeVersionSuggestions`), a `taken` entry that closes what
- * it took in and starts the next version's rejected afresh, and the log compacted. The site's live
- * room hears of it. Nothing when it has nothing to credit.
+ * Once `versionId` is live on `target`: its credit (`writeVersionSuggestions`), a `taken` entry
+ * that closes what it took in and starts the next version's rejected afresh, and the log
+ * compacted. The site's live room hears of it, and its webhooks of each suggestion taken in
+ * (`suggestion.taken`). Nothing when it has nothing to credit.
  */
 export async function recordTakeIn(
   deps: Deps,
-  site: { id: string },
-  storage: string,
+  target: Target,
   versionId: string,
   plan: TakeIn,
-  by: string
+  by: string,
+  acting: Acting = {}
 ) {
   if (!takeInCounts(plan)) return
+  const { site, storage } = target
   const at = deps.clock.now().toISOString()
   await writeVersionSuggestions(deps.blobs, storage, versionId, {
     took: plan.took.map(s => creditOf(s, by, at)),
@@ -468,6 +474,20 @@ export async function recordTakeIn(
   ])
   await compactSuggestions(deps.docLog, doc)
   await suggestionsChanged(deps, site.id)
+  for (const s of plan.took) {
+    await emitWebhook(
+      deps,
+      site,
+      {
+        type: 'suggestion.taken',
+        cause: `${site.id}:${s.id}:${versionId}`,
+        actor: by,
+        place: { target, page: pathForFile(s.file) },
+        data: { suggestionId: s.id, author: s.by, file: s.file, block: s.blockKey, versionId },
+      },
+      acting
+    )
+  }
 }
 
 /** Tell the site's live room its suggestions changed, so open review pages refetch them. */

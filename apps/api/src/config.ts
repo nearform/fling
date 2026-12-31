@@ -180,6 +180,8 @@ const envSchema = z.object({
   SMTP_USER: optionalString,
   /** Outside invitations: off unless `on` (or true/yes/1); on needs mail. */
   INVITES: flag,
+  /** Site webhooks (webhooks/): off unless `on` (or true/yes/1). */
+  WEBHOOKS: flag,
   /** Sites' view counts (views.ts): on unless `off` (or false/no/0). */
   SITE_VIEW_COUNTS: flagDefaultOn,
   /** Deleting a site (deletion.ts): `soft` (the default) keeps its files for an admin to restore. */
@@ -306,6 +308,7 @@ export const SETTING_GROUP: Record<EnvKey, SettingGroup> = {
   LIVE_URL: 'features',
   INVITES: 'features',
   INVITES_PER_DAY: 'features',
+  WEBHOOKS: 'features',
   SITE_VIEW_COUNTS: 'features',
   SITE_DELETE: 'features',
   VERSION_RETENTION: 'features',
@@ -714,6 +717,11 @@ export interface Config {
    */
   invites: boolean
   /**
+   * Site webhooks (`WEBHOOKS`, default off): a site's owners point Fling at URLs that hear of its
+   * changes (webhooks/). Off, nothing is queued (`emitWebhook` reads nothing).
+   */
+  webhooks: boolean
+  /**
    * Whether the instance may count sites' views (`SITE_VIEW_COUNTS`, default on). On, an admin
    * turns view counting on or off for every site (Admin → Usage, views.ts): on, live versions'
    * pages are served from copies with the view beacon and the views it reports are counted. Off,
@@ -870,6 +878,7 @@ export function loadBaseConfig(env: Record<string, string | undefined> = process
     }),
     invites: e.INVITES,
     invitesPerDay: e.INVITES_PER_DAY,
+    webhooks: e.WEBHOOKS,
     apiKeyIdleDays: e.API_KEY_IDLE_DAYS,
     viewCounts: e.SITE_VIEW_COUNTS,
     siteDelete: e.SITE_DELETE,

@@ -957,7 +957,35 @@ update that sets a lease token; finishing or rescheduling it is conditioned on t
 overlapping drains never send it twice. A failed send is recorded (`NOTIFY/FAILURE#<id>`, no
 address) for the admins' mail page, and retried with backoff or given up. After a message about comments on a site, the
 recipient's next batch for that site waits out a **cool-down** (`coolDownUntil` on their batch
-pointer).
+pointer). Webhook **deliveries** are a second outbox (`WHDUE#<minute>`) with the same minute walk,
+cursor and leases (`apps/api/src/outbox.ts`), drained beside it in the same tick.
+
+**Webhook** — a URL a site's owners give Fling, with a signing secret Fling generates, to hear of
+the site's changes (`packages/shared/src/webhooks.ts`, `apps/api/src/webhooks/`). It belongs to the
+site and covers its root and every Path; it subscribes to every **webhook event** (`*`) or a list.
+At most 5 per site, managed only by its owners (and admins from their browser session;
+`site.webhooks`). The secret is sealed with SITE_SECRETS_KEY and shown only to an owner's browser
+session: the API, the CLI and MCP give the link to its settings page (`secretUrl`), never the secret.
+After 20 deliveries given up in a row Fling turns it off (`disabledReason`, `disabledAt`) until an
+owner turns it on. On with `WEBHOOKS` and SITE_SECRETS_KEY (the `webhooks` capability).
+`docs/design/webhooks.md`.
+
+**Webhook event** — one change a webhook hears of, sent as one signed JSON message
+(`WebhookEventSchema`): `response.created|updated`, `suggestion.created|removed|rejected|taken`,
+`version.live`, `comment.created|resolved`, and `webhook.test` from Send test. Its envelope names the
+site, the Path it happened in (`path`, null at the root), the page without its leading or trailing
+`/` (`page`), the actor and the event's `data`. Its `id`, derived from the cause, is the same on
+every retry (`webhook-id`); it is signed to the Standard Webhooks spec (`webhooks/sign.ts`).
+Queued in the request by `emitWebhook` (`webhooks/emit.ts`), never sent there.
+
+**Delivery** (a webhook's) — one webhook event on its way to one webhook
+(`WHDUE#<minute>/<webhookId>#<eventId>`, `apps/api/src/store/records.ts`): the message frozen at
+emit time, its attempts and lease. The webhook drain (`apps/api/src/webhooks/drain.ts`) POSTs it
+with a 10 s timeout and no redirects; only a 2xx delivers it. A failure is retried after 1, 5, 15,
+60, 180 and 360 minutes, then given up. Each attempt is logged (`WHLOG`, no body) for Recent
+deliveries. URLs must be https, without credentials, not a private address nor the instance's own
+domains, and the Node-based platforms send through a fetch that refuses private and metadata
+addresses (`deps.webhookFetch`).
 
 **Notification hub** — `apps/api/src/notifications/`: actions call `notify` (in the request: the
 event and its fan-out marker, never a send, never a failure of the action; nothing while an admin
@@ -1119,8 +1147,8 @@ migrations (once within a budget, or `untilDone`), and `instanceFileEnv`
 (`@fling/api/runtime/node`, Node only) reads a build's `instance.json`. The entry point only
 turns its trigger into one of these calls.
 
-**Tick** — one scheduled run of the core's recurring work: `notify` (every minute, with mail: the
-notifications drain) or `maintain` (every 15 minutes: **Maintenance**). It runs for the core's
+**Tick** — one scheduled run of the core's recurring work: `notify` (every minute, with mail or
+**Webhooks**: the notifications drain and the webhook drain, each with its share of the budget) or `maintain` (every 15 minutes: **Maintenance**). It runs for the core's
 budget or what its trigger has left, with the platform's **tick extras** beside it (its own work
 for the tick, each named and logged on its own, such as a store's purge of expired items), and
 writes the views the runtime holds when it ends.

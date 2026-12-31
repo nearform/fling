@@ -220,11 +220,23 @@ with a release tag as `ref`. In order:
 
 ## Ticks
 
-Each container runs the notifications tick every minute (with mail) and maintenance every 15 minutes, in
+Each container runs the notifications and webhooks tick every minute (with mail or webhooks) and maintenance every 15 minutes, in
 process. Every tick is safe to repeat (its leases are conditional writes in the Table), so any
 number of containers may run them. App Platform's scheduled jobs run at most every 15 minutes, too
 seldom for the minute tick. `POST /ticks/notify` and `/ticks/maintain` also answer with
 `TICK_SECRET`, for an outside scheduler.
+
+## Webhooks
+
+A site's owners can add [webhooks](../../docs/design/webhooks.md): URLs Fling POSTs a signed message
+to for each form response, suggested edit, publish and comment. Turn them on in the module with
+`webhooks = true`. That sets `WEBHOOKS` on the Node host and generates `SITE_SECRETS_KEY`, which
+seals their signing secrets (kept in Terraform state with the other secrets; never replace it).
+The containers deliver them on their own minute tick, through a fetch that refuses private and
+metadata addresses. `instance` and `instance_secrets` may not set `WEBHOOKS`,
+`WEBHOOKS_ALLOW_PRIVATE` or `SITE_SECRETS_KEY`.
+
+Never set `WEBHOOKS_ALLOW_PRIVATE` on a deployed instance: it lets webhooks call `http://` URLs and private addresses, for local runtimes and the e2e only. The core ignores it in production, and the module refuses it.
 
 ## Deleted sites
 

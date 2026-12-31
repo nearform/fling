@@ -316,6 +316,18 @@ Cache-Control ends in `s-maxage=60`. Once the `Age` would pass 60, the next requ
 `REVALIDATED_HIT`) and the `Age` starts again. With a `fling_site` cookie the Cache-Control is
 `private` and `x-cache` says `PRIVATE_NOSTORE`.
 
+## Webhooks
+
+A site's owners can add [webhooks](../../docs/design/webhooks.md): URLs Fling POSTs a signed message
+to for each form response, suggested edit, publish and comment. Turn them on in the module with
+`webhooks = true`. That sets `WEBHOOKS` on the app and its jobs, generates the `site-secrets-key`
+Key Vault secret (`SITE_SECRETS_KEY`, which seals their signing secrets; generated once, never by
+`secrets_version`, and never to be replaced) and the every-minute `notify` job that delivers them
+(the one mail uses too). The jobs send through a fetch that refuses private and metadata
+addresses, whatever a name resolves to.
+
+Never set `WEBHOOKS_ALLOW_PRIVATE` on a deployed instance: it lets webhooks call `http://` URLs and private addresses, for local runtimes and the e2e only. The core ignores it in production, and the module refuses it.
+
 ## Deleted sites
 
 With `SITE_DELETE=soft`, the default, a deleted site's files stay where they were, with a recovery

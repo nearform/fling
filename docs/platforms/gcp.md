@@ -40,7 +40,7 @@ Cloudflare Worker.
 | Site data | — | — | Off: it needs site servers. Firestore passes `siteDataConformance`, so it can be on once servers are |
 | Site files | Cloud Storage (ready) | `GcsBlobs` (`presignSizedPut`, `list`) | Off with site data. An upload link signs `x-goog-content-length-range` and Content-Type. The bucket's CORS rule (`storage.tf`) names any origin, since Cloud Storage takes no wildcard subdomain; the signed URL is the authority |
 | Realtime (watches) | — | `MemoryLiveHub` (`ping`) | Off with site data. The hub is ready: one process, so it counts watchers exactly |
-| Ticks | Cloud Scheduler calling the service over HTTPS, with an OIDC token | `platforms/gcp/src/ticks.ts` | `notify` every minute (with mail), `maintain` every 15 minutes (`maintenance_schedule`, with a 300 s attempt deadline), through the load balancer to the app host. The service verifies the Google-signed ID token (google-auth-library: signature, issuer, expiry, the app origin as audience) and its service account |
+| Ticks | Cloud Scheduler calling the service over HTTPS, with an OIDC token | `platforms/gcp/src/ticks.ts` | `notify` every minute (with mail or webhooks), `maintain` every 15 minutes (`maintenance_schedule`, with a 300 s attempt deadline), through the load balancer to the app host. The service verifies the Google-signed ID token (google-auth-library: signature, issuer, expiry, the app origin as audience) and its service account |
 | Migrations | the host's `POST /ticks/migrate`, called by the deploy | `platforms/node/src/host.ts` (shared) | With an ID token of the deploy service account; looped until done |
 | Secrets | Secret Manager, in the service's environment | `platforms/gcp/src/env.ts` | Cloud Run fills the environment from each secret's latest version when an instance starts. Generated secrets are written by Terraform with write-only attributes, so they stay out of state; secrets to fill by hand start as `unset`, which reads as not set |
 | Sign-in | (core OIDC) | — | The client secrets are in Secret Manager |
@@ -126,7 +126,7 @@ Terraform owns the shape, `deploy-gcp.yml` owns the image, and the app owns docu
 | `data.tf` | `google_firestore_database` (Native mode, pessimistic concurrency, PITR, delete protection); `google_firestore_index` `(pk, s)` both ways; `google_firestore_field` TTL on `ttl`, no indexes on `data` |
 | `storage.tf` | The `sites` bucket (uniform access, public access prevented, lifecycle on `uploads/`); bucket IAM |
 | `secrets.tf` | `google_secret_manager_secret` for each secret; write-only versions (generated, or the `unset` placeholder) |
-| `schedule.tf` | `google_cloud_scheduler_job` for `maintain` and, with mail, `notify`, with an OIDC token for the scheduler's service account |
+| `schedule.tf` | `google_cloud_scheduler_job` for `maintain` and, with mail or webhooks, `notify`, with an OIDC token for the scheduler's service account |
 | `iam.tf` | Service accounts for the service, the scheduler and the deploy; `google_iam_workload_identity_pool` and its provider for GitHub OIDC, limited to the repository and owner ids and the environment; role bindings |
 
 `infra/tests/*.tftest.hcl` run against mocked providers in the gate (`scripts/check-terraform.mjs`).

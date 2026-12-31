@@ -5,7 +5,7 @@ order: 40
 summary: Share the work on a site. Owners can do everything; publishers publish and roll back.
 requires: [siteRoles]
 sources: [packages/shared/src/site-roles.ts, apps/api/src/policy.ts, apps/api/src/publication.ts, apps/api/src/invitations.ts, apps/cli/src/commands/sites.ts, apps/web/src/components/site/SiteTeam.tsx, apps/web/src/components/site/RoleLists.tsx, packages/shared/src/mcp-tools.ts, packages/shared/src/mcp/**, apps/web/src/lib/site-tabs.ts]
-verified: a9fee33
+verified: 7eece3e
 ---
 
 A site can have several people working on it. **Owners** have every right over it. **Publishers**
@@ -23,7 +23,8 @@ then removing yourself.
 | See its [metrics](/guide/publish/metrics) | Yes | Yes |<!-- /requires -->
 | Change who can open it, and the share link | Yes | No |
 | Change its settings (such as the single-page app setting) | Yes | No |
-| Change its owners and publishers | Yes | No |
+| Change its owners and publishers | Yes | No |<!-- requires: webhooks -->
+| Add and manage its [webhooks](/guide/feedback/webhooks) | Yes | No |<!-- /requires -->
 | Archive, bring back from the archive, delete | Yes | No |<!-- requires: archivePolicy -->
 | [Keep it](/guide/publish/sites-nobody-uses) from being archived for nobody using it | Yes | No |<!-- /requires -->
 | Delete anyone's comment | Yes | No, only their own |<!-- requires: suggestEdits -->

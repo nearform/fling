@@ -30,7 +30,7 @@ CloudFront. Everything is serverless and in one region, except CloudFront and it
 | Site data | DynamoDB, the instance's table (`sd#`, `sx#`, `su#` items) | the core's `SiteData` (`apps/api/src/servers/site-data/`) over `DynamoTable` | Servers reach it over HTTPS at `/api/_site-data/<op>` on the app origin with `FLING_DATA_TOKEN`, an HMAC of the site's id and its token generation under `SITE_DATA_KEY` (SSM `site-data-key`), renewed whenever a server version goes live or the site's owners or publishers change. So only with egress `open`: with `none` the VPC has no route out and `siteData` is off. A call waits for its change pings, since Lambda freezes once it answers. Data calls are not in the server's log (CloudWatch takes only what the function prints) |
 | Site files | S3, the `sites` bucket under `site-data/<siteId>/` | `S3Blobs` (`presignSizedPut`, `list`) | An upload link signs Content-Length and Content-Type. With servers and egress `open`, `storage.tf` gives the bucket a CORS rule for `https://*.<hostname>` (PUT, GET, HEAD); CloudFront forwards no `Origin`, so pages it serves are unchanged. Off with egress `none` |
 | Realtime (watches) | the API Gateway WebSocket API | `platforms/aws/src/live.ts` (`ping`) | Watchers are records apart from peers (`SITE#<id>/WATCH#<connectionId>`). `$connect` refuses one past `SITE_WATCHERS` with 429, counting the stored records, so racing connects may pass it by a few. Pings are not coalesced. On with site data and live rooms |
-| Ticks | EventBridge Scheduler invoking the Lambda | `platforms/aws/src/lambda.ts` | `{"fling":"notify"}` every minute (with mail); `{"fling":"maintain"}` every 15 minutes, up to 4 minutes of the function's timeout (300 s by default) |
+| Ticks | EventBridge Scheduler invoking the Lambda | `platforms/aws/src/lambda.ts` | `{"fling":"notify"}` every minute (with mail or webhooks); `{"fling":"maintain"}` every 15 minutes, up to 4 minutes of the function's timeout (300 s by default) |
 | Migrations | Lambda invoke `{"fling":"migrate"}` | `platforms/aws/src/lambda.ts` | Looped by the deploy until done |
 | Secrets | SSM Parameter Store SecureStrings under `SSM_PREFIX` | `platforms/aws/src/secrets.ts` | Read at cold start. Generated secrets are written write-only, never into state. The site HMAC key is copied into the KVS as `cfg:site-hmac` |
 | Sign-in | (core OIDC) | — | The client secrets are in SSM |
@@ -93,7 +93,7 @@ the code, and the app owns KVS keys and table items.
 | `storage.tf` | `ui` and `sites` buckets with policies and lifecycle rules |
 | `secrets.tf` | SSM parameters, generated and manual |
 | `iam.tf` | API role; GitHub OIDC deploy role (trusted on repo, owner and environment ids) |
-| `maintenance.tf`, `mail.tf` | Scheduler schedules and roles; SES grant |
+| `maintenance.tf`, `tick.tf`, `mail.tf` | Scheduler schedules and roles (the minute's with mail or webhooks); SES grant |
 | `servers.tf` | Server role, zips bucket, IAM fence, and with egress `none` a VPC and network connector |
 
 `infra/tests/*.tftest.hcl` run against mocked providers in the gate (`scripts/check-terraform.mjs`).

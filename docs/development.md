@@ -191,6 +191,14 @@ including everything due in the next hour (`flush`), and answers what it did:
 `curl -X POST http://localhost:47101/dev/notify/drain` on Node (or `http://flingcf.lvh.me:47103/dev/notify/drain`).
 `wrangler dev` runs no crons, so there the drain route is the only way mail goes out.
 
+**Webhooks.** `pnpm dev` runs with site webhooks on (`WEBHOOKS`) and `WEBHOOKS_ALLOW_PRIVATE`, so
+a webhook may point at a receiver on your machine over `http://` (`http://127.0.0.1:8787/hook`,
+say); the dev key in `.fling-dev` seals their secrets. Add one on a site's **Settings** tab or
+with `pnpm cli webhooks add <site> --url …`, and reveal its secret there. Deliveries go out on the
+same minute drain as mail, and `POST /dev/notify/drain` delivers at once (its answer has the
+webhook drain's result as `webhooks`). Under `wrangler dev`, pass `--webhooks` to
+`scripts/dev.mjs`. The design is [docs/design/webhooks.md](design/webhooks.md).
+
 **Moving the clock on.** With the dev login on, the API's clock can be moved forward, to see what
 happens days from now (the archive policy's warnings, archives, deletes and purges):
 `curl -X POST -H 'content-type: application/json' -d '{"days":31}' http://localhost:47101/dev/clock`
@@ -226,7 +234,11 @@ scenario's archive policy step runs last, because it moves the dev clock on (`PO
 for good and the jump expires sessions: with an idle site and a kept one, it checks the dry run's
 preview, turns the policy live from an admin's browser session, and runs maintenance
 (`POST /dev/maintain`) through the warning, the archive, the second warning, the delete and the
-purge, the kept site untouched throughout.
+purge, the kept site untouched throughout. Each runtime also runs with webhooks on
+(`WEBHOOKS`, `WEBHOOKS_ALLOW_PRIVATE`, a `SITE_SECRETS_KEY`; the Worker with `--webhooks`): the
+scenario starts a receiver on this machine, adds a webhook through the API, publishes a Path,
+answers a form and takes a suggestion in there, drains, and checks the signed `version.live`,
+`response.created` and `suggestion.taken` messages name the Path.
 
 ## Adding a feature
 

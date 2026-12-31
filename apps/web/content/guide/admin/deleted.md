@@ -5,7 +5,7 @@ order: 24
 summary: Find a deleted site or Path whose files are kept, restore it, or delete it for good.
 audience: admin
 sources: [apps/web/src/pages/AdminDeleted.tsx, apps/web/src/lib/deleted.ts, packages/shared/src/deletion.ts, apps/api/src/routes/admin.ts, apps/api/src/deletion.ts, apps/cli/src/commands/admin.ts, apps/cli/src/deleted.ts, apps/api/src/archive-policy.ts]
-verified: a9fee33
+verified: 7eece3e
 ---
 
 When someone deletes a site or a Path, its address stops working and the name is free for anyone.
@@ -65,7 +65,9 @@ The result gives the site's address and says:
   starts once its owner sets them on the site's **Server** tab. If the server can't start, the
   result says why.
 
-A site comes back without its share link: its owner can [share it again](/guide/share/share-links).
+A site comes back without its share link: its owner can [share it again](/guide/share/share-links).<!-- requires: webhooks -->
+Its [webhooks](/guide/feedback/webhooks) come back turned off, each with a new signing secret,
+for an owner to copy and turn on.<!-- /requires -->
 
 Choose **Delete for good…** on a row to remove what is kept: its files<!-- requires: suggestEdits -->, its suggested edits<!-- /requires --> and its row<!-- requires: siteData -->,
 and its server's [site data and files](/guide/servers/data), deleted a batch at a time soon

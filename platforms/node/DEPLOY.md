@@ -212,6 +212,23 @@ hide the feature). They need a sandboxed runtime (gVisor, Firecracker) that this
 yet provide. Site data and site files need servers, so `siteData`, `siteFiles` and `siteRealtime`
 are off too, and `SITE_DATA_KEY` is not needed.
 
+## Webhooks
+
+A site's owners can add [webhooks](../../docs/design/webhooks.md): URLs Fling POSTs a signed message
+to for each form response, suggested edit, publish and comment. They need `SITE_SECRETS_KEY`, 32
+random bytes (`openssl rand -hex 32`) that seal their signing secrets: generate it once and keep it,
+since a new one leaves every sealed secret unreadable.
+
+- **Compose**: `FLING_WEBHOOKS=on` and `SITE_SECRETS_KEY` in `.env`.
+- **Helm**: `webhooks: true` and `secrets.siteSecretsKey` (or `SITE_SECRETS_KEY` in
+  `secrets.existingSecret`). The chart refuses `WEBHOOKS` and `WEBHOOKS_ALLOW_PRIVATE` in `env`.
+
+The host delivers them on its own minute tick, through a fetch that refuses private and metadata
+addresses, whatever a name resolves to.
+
+Never set `WEBHOOKS_ALLOW_PRIVATE` on a deployed instance: it lets webhooks call `http://` URLs and
+private addresses, for local runtimes and the e2e only. The core ignores it in production.
+
 ## Deleted sites
 
 With `SITE_DELETE=soft`, the default, a deleted site's files stay where they were, with a recovery

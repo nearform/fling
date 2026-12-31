@@ -556,6 +556,36 @@ fling responses my-app --format csv -o labels.csv          # the export: json, j
 | `fling forms check [path]` | check a folder's `fling.forms.json` (or a file) against the folder's pages |
 | `fling responses <name> [--form <id>] [--path <page>] [--format json\|jsonl\|csv] [-o file]` | the responses as a table with progress, or the export |
 
+## Webhooks
+
+A webhook sends what happens on a site to a system of yours: a signed JSON message for each form
+response, suggested edit, approval, publish and comment, on the site and every Path in it (each
+message names its Path in `path`). On a Fling with webhooks (the `webhooks` capability), a site's
+owners manage them:
+
+```sh
+fling webhooks my-app                                                  # id, URL, events, on or off, last delivery
+fling webhooks add my-app --url https://hooks.example.com/fling        # every event
+fling webhooks add my-app --url https://hooks.example.com/fling --events response.created,version.live
+fling webhooks test my-app <id>                                        # a signed webhook.test, within the minute
+fling webhooks deliveries my-app <id>                                  # recent attempts: time, event, status, duration
+```
+
+- `add` prints the page of the web app where you copy the signing secret (`secretUrl` in
+  `--json`), never the secret: only an owner's browser session reveals it.
+- Messages are signed to the [Standard Webhooks](https://www.standardwebhooks.com) spec
+  (`webhook-id`, `webhook-timestamp`, `webhook-signature`); verify them with its libraries.
+- After 20 deliveries in a row are given up, Fling turns a webhook off; `enable` turns it back on.
+
+| Command | |
+|---|---|
+| `fling webhooks <name>` (`list`, `ls`) | the site's webhooks |
+| `fling webhooks add <name> --url <url> [--events <a,b>]` | add one (every event unless `--events`; `*` or `all` for every one) |
+| `fling webhooks enable <name> <id>` / `disable <name> <id>` | turn one on or off, keeping it and its secret |
+| `fling webhooks remove <name> <id>` (`rm`) | remove one: Fling stops sending and its secret is gone |
+| `fling webhooks test <name> <id>` | send it a `webhook.test` message |
+| `fling webhooks deliveries <name> <id>` | its recent delivery attempts |
+
 ## Site servers
 
 On a Fling that runs them (`servers` in its `/.well-known/fling`), a site can have a small server
@@ -701,6 +731,9 @@ The MCP tools:
   its check), which need no Fling. `fling_info`, `fling_files` and `fling_rollback` take `path` to
   act on one Path.
 - `fling_stats` (a site's views and pushes, or without a name your live sites', counts only) where a Fling has metrics.
+- `fling_webhooks` (a site's webhooks, or with `id` that one's recent deliveries), `fling_webhook_add`,
+  `fling_webhook_remove` and `fling_webhook_test` where a Fling has webhooks. `fling_webhook_add`
+  returns the link where the user copies the signing secret; Claude never sees the secret.
 - `fling_check_name`, `fling_list`, `fling_info`, `fling_files`, `fling_share`,
   `fling_set_visibility`, `fling_archive`, `fling_keep` (where a Fling has the archive policy), `fling_rollback`, `fling_delete` (needs
   `confirm: true`; its result says whether an admin can recover the site), `fling_admin_deleted`

@@ -36,7 +36,7 @@ the routing decision runs in the Container App, as it does in the Cloudflare Wor
 | Site data | — | — | Off: it needs site servers. Cosmos DB passes `siteDataConformance` |
 | Site files | Blob Storage (ready) | `AzureBlobs` (`presignSizedPut`, `list`) | Off with site data. A SAS binds no size, so an upload link is the host's upload route, which checks the size and type and answers CORS for the sites' origins. Downloads are read SAS URLs; the account's CORS rule (`storage.tf`) allows GET and HEAD from `https://*.<sites domain>` |
 | Realtime (watches) | Web PubSub (ready) | `WebPubSubLiveHub` (`ping`) | Off with site data. Watchers are records (`SITE#<id>/WATCH#<connectionId>`) in a group per room; the cap counts the records, so racing connects may pass it by a few; pings are not coalesced |
-| Ticks | Container Apps jobs with a cron trigger | `platforms/azure/src/main.ts` (`tick notify`, `tick maintain`) | `notify` every minute (with mail), `maintain` every 15 minutes (`*/15 * * * *`). Each job runs the tick in its own process with the same image and identity, so no endpoint can start one |
+| Ticks | Container Apps jobs with a cron trigger | `platforms/azure/src/main.ts` (`tick notify`, `tick maintain`) | `notify` every minute (with mail or webhooks), `maintain` every 15 minutes (`*/15 * * * *`). Each job runs the tick in its own process with the same image and identity, so no endpoint can start one |
 | Migrations | a Container Apps job, started by the deploy | `platforms/azure/src/main.ts` (`migrate`) | Runs until the runner reports done, then exits; a failure fails the execution |
 | Secrets | Key Vault, as Container Apps secret references | `platforms/azure/infra/secrets.tf` | Container Apps resolves them with the host's identity into environment variables, so nothing reads Key Vault at start |
 | Sign-in | (core OIDC) | — | Entra ID is one OIDC issuer. The client secrets are in Key Vault |
@@ -216,7 +216,7 @@ owns the code (the image).
 | File | Resources |
 |---|---|
 | `main.tf` | the resource group (or an existing one); Log Analytics; the Container Registry |
-| `api.tf` | the Container Apps environment; the Container App (the Node host; the image is the deploy's); the jobs for `migrate`, `notify` (with mail) and `maintain` |
+| `api.tf` | the Container Apps environment; the Container App (the Node host; the image is the deploy's); the jobs for `migrate`, `notify` (with mail or webhooks) and `maintain` |
 | `edge.tf` | the Front Door Standard profile, endpoint, origin group, origin and route; the custom domains for the hostname and the wildcard with managed certificates; the rule set adding `X-Origin-Verify` |
 | `dns.tf` | with a zone: the validation TXT records and the CNAME records |
 | `data.tf` | the Cosmos DB account (serverless, one region, Strong); its database and container (partition key `/p`, TTL on, `/j` not indexed) |

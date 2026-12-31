@@ -304,7 +304,7 @@ export const api = {
   /** With `metrics`, live sites carry their days and the list them all added up. */
   listSites: (archived: boolean, metrics = false): Promise<SiteList> =>
     request(`/api/sites${archived ? '?archived=1' : metrics ? '?metrics=1' : ''}`, SiteListSchema),
-  /** The restricted sites others have shared with the caller (`audiences` capability). */
+  /** The private sites others have opened to the caller or to everyone (`audiences` capability). */
   async listShared(): Promise<SharedSite[]> {
     const { sites } = await request('/api/shared', SharedSiteListSchema)
     return sites

@@ -58,7 +58,8 @@ fling access q3-report --public                 # anyone, no sign-in
 ```
 
 `fling ls` shows each site's level in its ACCESS column. `fling ls --shared` lists the sites other
-people have opened to you, by your address or through a group.
+people have opened to you, by your address, through a group or by opening them to everyone signed
+in.
 
 ## In the web app
 
@@ -73,7 +74,9 @@ choose an option:
 When you list two or more people, the web app offers to **Save these people as a group**, or to use
 an existing group that holds exactly the same people.
 
-Sites other people have opened to you are on the **Shared with me** tab of the Sites page.
+Sites other people have opened to you are on the **Shared with me** tab of the Sites page. Those
+open to everyone signed in are there too, marked **Everyone**: choosing that level lets every
+member find the site, not only open it. Public sites are not listed.
 
 ## When it goes wrong
 

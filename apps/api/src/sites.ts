@@ -22,8 +22,9 @@
  * policy lets view it (`signedInReturn`). Deleting a group takes it out of the audiences that name
  * it, never widening one (`dropGroup`).
  *
- * Shared with me (`listShared`): the restricted sites of others that the user may see, listed from
- * their direct grants and their groups' site items, which carry each site's listing.
+ * Shared with me (`listShared`): the private sites of others that the user may see, listed from
+ * their direct grants and their groups' site items, which carry each site's listing, and from the
+ * site directory for those open to every member.
  *
  * Owners and publishers (site-roles.ts): the owners may name other members, people or groups, as
  * owners or publishers (`applyRoles` through `updateSite`); the owners always keep an address.
@@ -121,6 +122,7 @@ import {
   byAdminOnly,
   can,
   isRestricted,
+  type PolicySite,
   type Principal,
   rolesOf,
   SITE_CHANGES,
@@ -926,13 +928,42 @@ async function listingGroups(deps: Deps, email: string): Promise<string[]> {
 /** Group-site queries, and sites read for v1 index items, run at once while listing. */
 const SHARED_READ_CONCURRENCY = 10
 
+/** Site directory items read at once for the sites open to every member. */
+const DIRECTORY_PAGE = 1000
+
 /**
- * GET /api/shared — the restricted sites of others that the user may see because the audience
- * names them, directly or through a group they are in. One query for their direct grants, one for
- * their memberships and one per group for its site items; each item carries the site's listing
- * (`SharedListing`), so no site is read. Sites that aren't live (archived, or no current version)
- * are left out, as are merely private ones, which every member sees anyway, and those the user
- * owns or publishes (`roleSites`), which are in their own list. In `page.sort` order (last
+ * The live sites open to every member (access level `members`), for someone who may open such a
+ * site: policy is asked of one, so a guest gets none. Read from the site directory, whose items
+ * are written in the site's own transaction, so none lingers once the site is restricted.
+ */
+async function memberSites(deps: Deps, actor: Actor): Promise<SharedListing[]> {
+  const open: PolicySite = {
+    owners: NO_AUDIENCE(),
+    publishers: NO_AUDIENCE(),
+    visibility: 'private',
+    shareToken: null,
+    audience: NO_AUDIENCE(),
+    restricted: false,
+  }
+  if (!can(actor, 'site.view', open)) return []
+  const found: SharedListing[] = []
+  let after: string | null = null
+  for (;;) {
+    const page = await deps.store.pageSites({ after, limit: DIRECTORY_PAGE })
+    found.push(...page.sites.filter(s => s.access === 'members' && s.live && !s.archived))
+    after = page.sites.at(-1)?.name ?? null
+    if (!page.more || after === null) return found
+  }
+}
+
+/**
+ * GET /api/shared — the private sites of others that the user may see: those whose audience names
+ * them, directly or through a group they are in, and those open to every member (`memberSites`).
+ * One query for their direct grants, one for their memberships, one per group for its site items,
+ * and the site directory; each item carries the site's listing (`SharedListing`), so no site is
+ * read. Sites that aren't live (archived, or no current version) are left out, as are public ones,
+ * whose address may be meant for someone else, and those the user owns or publishes (`roleSites`),
+ * which are in their own list. In `page.sort` order (last
  * updated first by default), all of them or, with `page.limit`, one page (`pageOfSites`).
  *
  * Being in the audience is implied by the item existing (items are written and removed with the
@@ -951,12 +982,20 @@ export async function listShared(
     deps.store.listSiteGrants(user.email),
     listingGroups(deps, user.email),
   ])
-  const [groupSites, held] = await Promise.all([
+  const actor: Actor = {
+    kind: 'user',
+    email: user.email,
+    groups,
+    ...(user.guest ? { guest: true as const } : {}),
+  }
+  const [groupSites, held, everyone] = await Promise.all([
     mapLimit(groups, SHARED_READ_CONCURRENCY, id => deps.store.listGroupSites(id)).then(s =>
       s.flat()
     ),
     roleSites(deps, user, groups).then(sites => new Set(sites.map(s => s.id))),
+    memberSites(deps, actor),
   ])
+  const open = new Set(everyone.map(s => s.siteId))
 
   const listed = new Map<string, SharedListing>()
   const unlisted = new Map<string, string>()
@@ -971,24 +1010,26 @@ export async function listShared(
   for (const item of groupSites) {
     viaGroups.set(item.siteId, [...(viaGroups.get(item.siteId) ?? []), item.groupId])
   }
-  const shown = (s: SharedListing) => !held.has(s.siteId) && !s.archived && s.live && s.restricted
-  const visible: { listing: SharedListing; direct: boolean; groups: string[] }[] = [
-    ...listed.values(),
-  ]
-    .filter(shown)
-    .map(listing => ({
+  // An item left from before a site was opened to everyone gives way to the directory's.
+  const shown = (s: SharedListing) =>
+    !held.has(s.siteId) && !open.has(s.siteId) && !s.archived && s.live && s.restricted
+  const visible: {
+    listing: SharedListing
+    direct: boolean
+    groups: string[]
+    everyone?: true
+  }[] = [
+    ...[...listed.values()].filter(shown).map(listing => ({
       listing,
       direct: direct.has(listing.siteId),
       groups: viaGroups.get(listing.siteId) ?? [],
-    }))
+    })),
+    ...everyone
+      .filter(s => !held.has(s.siteId))
+      .map(listing => ({ listing, direct: false, groups: [], everyone: true as const })),
+  ]
 
   // v1 items: read the site and ask policy, as the listing would have answered.
-  const actor: Actor = {
-    kind: 'user',
-    email: user.email,
-    groups,
-    ...(user.guest ? { guest: true as const } : {}),
-  }
   const fromSites = await mapLimit(
     [...unlisted].filter(([id]) => !listed.has(id)),
     SHARED_READ_CONCURRENCY,
@@ -1014,12 +1055,16 @@ export async function listShared(
   )
   const { sitesDomain, appOrigin, comments } = deps.config
   return pageOfSites(
-    visible.map(({ listing, direct, groups }) => ({
+    visible.map(({ listing, direct, groups, everyone }) => ({
       name: listing.name,
       url: siteUrl(siteLabel(listing.name), sitesDomain, protocol(deps)),
       ...(comments ? { reviewUrl: reviewUrl(appOrigin, listing.name) } : {}),
       owner: listing.owner,
-      via: { direct, groups: groups.flatMap(id => slugs.get(id) ?? []) },
+      via: {
+        direct,
+        groups: groups.flatMap(id => slugs.get(id) ?? []),
+        ...(everyone ? { everyone } : {}),
+      },
       ...(listing.thumbnailAt ? { thumbnail: { updatedAt: listing.thumbnailAt } } : {}),
       createdAt: listing.createdAt,
       updatedAt: listing.updatedAt,

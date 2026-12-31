@@ -175,6 +175,10 @@ describe('commands', () => {
     const sites = [
       shared('plan', '2026-10-02T00:00:00.000Z', []),
       shared('deck', '2026-10-03T00:00:00.000Z', ['design']),
+      {
+        ...shared('all', '2026-10-01T00:00:00.000Z', []),
+        via: { direct: false, groups: [], everyone: true },
+      },
     ]
     const m = mockFetch({ 'GET /api/shared': () => jsonResponse({ sites }) })
     const table = await testContext({ store, fetch: m.fetch })
@@ -182,11 +186,12 @@ describe('commands', () => {
     expect(table.out.content()).toMatch(/NAME\s+URL\s+OWNER\s+VIA\s+UPDATED/)
     expect(table.out.content()).toMatch(/deck.*ann@example\.test\s+group design/)
     expect(table.out.content()).toMatch(/plan.*your address/)
+    expect(table.out.content()).toMatch(/all.*ann@example\.test\s+everyone/)
     const json = await testContext({ store, fetch: m.fetch, json: true })
     await runListShared(json.ctx, { sort: 'name' })
     const listed = JSON.parse(json.out.content()).sites as { name: string }[]
-    expect(listed.map(s => s.name)).toEqual(['deck', 'plan'])
-    expect(listed[0]).toMatchObject({ owner: 'ann@example.test', via: { groups: ['design'] } })
+    expect(listed.map(s => s.name)).toEqual(['all', 'deck', 'plan'])
+    expect(listed[1]).toMatchObject({ owner: 'ann@example.test', via: { groups: ['design'] } })
   })
 
   it('versions marks the live version', async () => {

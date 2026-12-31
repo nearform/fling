@@ -655,8 +655,8 @@ What was sent to them is on their settings page (`<their Fling>/settings/notific
   order. Without `limit` it lists them all. With `limit` it lists one page; when more remain, the
   result gives a `cursor`: call again with it (and the same `sort` and `limit`) for the next page.
   Page when the user has many sites and only wants the first few.
-  `shared: true` lists instead the restricted sites other people have shared with the user (by
-  address or through a group), with owner and review link: use it when the user asks what has
+  `shared: true` lists instead the private sites other people have shared with the user (by
+  address, through a group, or with everyone who signs in), with owner and review link: use it when the user asks what has
   been shared with them. Only the owner manages those sites (and the instance's admins, from the
   web app).
 - `fling_info { name }` — one site with its version history. An admin reads anyone's site this

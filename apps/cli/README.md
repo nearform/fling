@@ -268,7 +268,7 @@ and a taken name fails (exit 1) with suggestions rather than picking another nam
 | Command | |
 |---|---|
 | `fling ls [--archived] [--sort updated\|created\|name]` | your sites, last updated first (`created`: newest first; `name`: A–Z) |
-| `fling ls --shared [--sort …]` | the restricted sites others have shared with you: owner, and how (your address or a group) |
+| `fling ls --shared [--sort …]` | the private sites others have shared with you: owner, and how (your address, a group or everyone) |
 | `fling ls … --limit <n> [--after <cursor>]` | one page of at most n sites, in the same order, then the command for the next page (`--after` the cursor it prints); without `--limit`, every site |
 | `fling info <name>` / `fling versions <name> [--path <folder>]` | details and version history, with who published each version; `--path`: a Path's own versions |
 | `fling stats [name]` | how a site is doing (without a name, all your live sites together): views (page loads, where the Fling counts them) and pushes (versions going live) over the last 28 days and 12 months, last viewed and last pushed, and a bar a UTC day; counts only, never who. For its owners and publishers; `--json` for every day, week and month |
@@ -377,10 +377,10 @@ minutes. `--json` prints the site with its `audience` (`{ emails: [{ email, know
 gives each site's `access`, `restricted`, `audienceSize` and `audienceGroups` (how many of those
 are groups). A share link opens a site only you can see as well: it is your choice to hand it out.
 
-`fling ls --shared` lists the other side: the restricted sites whose audience names you, or a group
-you are in, with their owner and how they reached you. With `--json`, each is `{ name, url,
-reviewUrl?, owner, via: { direct, groups }, createdAt, updatedAt }`. Your own sites, and private
-sites open to everyone signed in, aren't listed.
+`fling ls --shared` lists the other side: the private sites of others that name you or a group you
+are in, or are open to everyone signed in, with their owner and how they reached you. With `--json`, each is `{ name, url,
+reviewUrl?, owner, via: { direct, groups, everyone? }, createdAt, updatedAt }`. Your own sites and public
+ones aren't listed.
 
 ### Owners and publishers
 

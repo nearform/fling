@@ -112,7 +112,7 @@ export async function listSites(
   return sortSites(res.sites, opts.sort)
 }
 
-/** The restricted sites others have shared with the caller, in `sort` order (default updated). */
+/** The private sites others have opened to the caller or to every member, in `sort` order (default updated). */
 export async function listShared(
   client: ApiClient,
   opts: { sort?: SiteSort } = {}

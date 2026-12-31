@@ -498,13 +498,14 @@ how clients suggest a group that already holds the people listed. `/api/groups`,
 the `fling_group*` tools and the web's group editor (`apps/web/src/components/GroupEditor.tsx`,
 opened from the Groups page and a site's Access section); the `groups` capability.
 
-**Shared with me** — the restricted sites of others that someone may see because the audience
-names them, by address or through a group they are a member of (`listShared` in
+**Shared with me** — the private sites of others that someone may see: those whose audience
+names them, by address or through a group they are a member of, and, for members, those open to
+every member (`via.everyone`, shown as Everyone) (`listShared` in
 `apps/api/src/sites.ts`; `SharedSite` in `packages/shared/src/api.ts`). Read from index items
 alone, one query per source (their direct grants, their memberships, each group's site items),
 and from the listing those items carry, so no site is read; a group counts only while they are in
-it. Archived sites, sites with no current version, sites they own or publish and private sites every
-member sees anyway are left out. An item the audience no longer backs (two saves of a site racing) can
+it. Those open to every member come from the site directory, read whole. Archived sites, sites with
+no current version, sites they own or publish and public sites are left out. An item the audience no longer backs (two saves of a site racing) can
 list a site's name, nothing more: opening the site still goes through policy and the site pass. A
 sharee sees the name, URL, review page, owner, when it was updated and how it reached them,
 nothing of the owners' (versions, share link, audience). `GET /api/shared`, `fling ls --shared`,

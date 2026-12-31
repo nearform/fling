@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { accessChangeHint } from '../src/access.ts'
-import { audienceList, describeSharedSite, sharedVia } from '../src/audience.ts'
+import { audienceList, describeSharedSite, sharedHow, sharedVia } from '../src/audience.ts'
 import { mcpToolsFor, mcpWording } from '../src/mcp-tools.ts'
 
 const site = (direct: boolean, groups: string[]) => ({
@@ -15,6 +15,15 @@ describe('sites shared with someone', () => {
     expect(sharedVia(site(true, []))).toBe('your address')
     expect(sharedVia(site(false, ['design']))).toBe('group design')
     expect(sharedVia(site(true, ['design', 'ops']))).toBe('your address and groups design, ops')
+    expect(sharedHow(site(true, []))).toBe('through your address')
+  })
+
+  it('say when a site is open to every member', () => {
+    const open = { ...site(false, []), via: { direct: false, groups: [], everyone: true as const } }
+    expect(sharedVia(open)).toBe('everyone')
+    expect(describeSharedSite(open)).toBe(
+      '- plan: https://plan.sites.example.test/ (shared by ann@example.test, with everyone)'
+    )
   })
 
   it('describe a site in one line, with its review page when it has one', () => {

@@ -218,17 +218,25 @@ export function describeAudience(
 
 /** What says how a shared site reached someone (`SharedSite`, api.ts). */
 interface SharedVia {
-  via: { direct: boolean; groups: readonly string[] }
+  via: { direct: boolean; groups: readonly string[]; everyone?: true }
 }
 
-/** `your address`, `group design`, `your address and groups design, ops`: how a site was shared. */
+/**
+ * `your address`, `group design`, `your address and groups design, ops`, or `everyone` for a site
+ * open to every member: how a site was shared.
+ */
 export function sharedVia(site: SharedVia): string {
-  const { direct, groups } = site.via
+  const { direct, groups, everyone } = site.via
+  if (everyone) return 'everyone'
   return and([
     ...(direct ? ['your address'] : []),
     ...(groups.length ? [`${groups.length === 1 ? 'group' : 'groups'} ${groups.join(', ')}`] : []),
   ])
 }
+
+/** `through group design`, or `with everyone`: `sharedVia` after "shared". */
+export const sharedHow = (site: SharedVia): string =>
+  `${site.via.everyone ? 'with' : 'through'} ${sharedVia(site)}`
 
 /**
  * One site shared with the user, for the CLI and both MCP servers:
@@ -237,5 +245,5 @@ export function sharedVia(site: SharedVia): string {
 export const describeSharedSite = (
   site: SharedVia & { name: string; url: string; owner: string; reviewUrl?: string }
 ) =>
-  `- ${site.name}: ${site.url} (shared by ${site.owner}, through ${sharedVia(site)}` +
+  `- ${site.name}: ${site.url} (shared by ${site.owner}, ${sharedHow(site)}` +
   `${site.reviewUrl ? `; review: ${site.reviewUrl}` : ''})`

@@ -135,7 +135,7 @@ export async function runList(ctx: CommandContext, opts: ListOptions): Promise<v
   )
 }
 
-/** `ls --shared`: the restricted sites others have shared with the caller. */
+/** `ls --shared`: the private sites others have opened to the caller or to every member. */
 export async function runListShared(
   ctx: CommandContext,
   opts: Omit<ListOptions, 'archived'>

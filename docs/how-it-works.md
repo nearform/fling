@@ -36,7 +36,7 @@ in the web UI): anyone signed in can see one and use it, and only its owner can 
 holds no access lists: the API checks the audience when someone signs in to the site and hands them
 a 5-minute site pass for that one host, renewed without a prompt. So removing someone (from the
 audience or from a group in it) takes effect within 5 minutes. **Shared with me** lists the
-restricted sites other people have limited to you, or to a group you are in (`fling ls --shared`,
+private sites other people have opened to you, to a group you are in or to everyone signed in (`fling ls --shared`,
 `fling_list { shared: true }`, the Sites page's Shared with me tab).
 
 ## Owners and publishers

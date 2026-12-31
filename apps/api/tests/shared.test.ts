@@ -4,7 +4,7 @@
  * listing, so listing reads no site.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { requireSite } from '../src/sites.ts'
+import { listShared, requireSite } from '../src/sites.ts'
 import { encode } from '../src/store/evolution.ts'
 import { APP_ORIGIN, api, createUser, file, json, setup, upload } from './helpers.ts'
 import { callTool, connect } from './oauth-helpers.ts'
@@ -23,6 +23,10 @@ async function deploy(env: Env, key: string, name: string, files = page) {
 
 const audience = (env: Env, key: string, name: string, emails: string[], groups: string[] = []) =>
   api(env, key, 'PATCH', `/api/sites/${name}`, { audience: { emails, groups } })
+
+/** Open to every member of the instance. */
+const toEveryone = (env: Env, key: string, name: string) =>
+  api(env, key, 'PATCH', `/api/sites/${name}`, { access: 'members' })
 
 const shared = async (env: Env, key: string) => {
   const res = await api(env, key, 'GET', '/api/shared')
@@ -81,16 +85,76 @@ describe('GET /api/shared', () => {
     expect(await names(env, carol.key)).toEqual(['direct', 'team'])
   })
 
-  it('never lists the caller’s own sites, or private sites every member sees anyway', async () => {
+  it('never lists the caller’s own sites, however they are shared', async () => {
     const { env, alice, bob } = await world()
     await deploy(env, bob.key, 'open')
+    await toEveryone(env, bob.key, 'open')
     await audience(env, alice.key, 'team', ['alice@example.test', 'bob@example.test'], ['design'])
     await api(env, bob.key, 'POST', '/api/groups/design/members', { add: ['alice@example.test'] })
-    expect(await names(env, alice.key)).toEqual([])
+    expect(await names(env, alice.key)).toEqual(['open'])
     expect(await names(env, bob.key)).not.toContain('open')
-    // An unrestricted site keeps nobody's grant.
-    await audience(env, alice.key, 'direct', [])
-    expect(await names(env, bob.key)).toEqual(['team'])
+  })
+
+  it('lists a site open to every member, marked so, until it is restricted again', async () => {
+    const { env, alice, bob, carol } = await world()
+    const open = () => toEveryone(env, alice.key, 'direct')
+    expect((await open()).status).toBe(200)
+    for (const who of [bob, carol]) {
+      expect((await shared(env, who.key)).find(s => s.name === 'direct')).toMatchObject({
+        owner: 'alice@example.test',
+        reviewUrl: `${APP_ORIGIN}/review/direct`,
+        via: { direct: false, groups: [], everyone: true },
+      })
+    }
+    // One shared by name says how, and never that it is everyone's.
+    expect((await shared(env, carol.key)).find(s => s.name === 'team')?.via).toEqual({
+      direct: false,
+      groups: ['design'],
+    })
+    await api(env, alice.key, 'POST', '/api/sites/direct/archive')
+    expect(await names(env, bob.key)).toEqual([])
+    await api(env, alice.key, 'POST', '/api/sites/direct/unarchive')
+    expect(await names(env, bob.key)).toEqual(['direct'])
+    await api(env, alice.key, 'PATCH', '/api/sites/direct', { visibility: 'public' })
+    expect(await names(env, bob.key)).toEqual([])
+    await open()
+    await api(env, alice.key, 'PATCH', '/api/sites/direct', { access: 'only_me' })
+    expect(await names(env, bob.key)).toEqual([])
+  })
+
+  it('gives a guest none of the sites open to every member', async () => {
+    const { env, alice, bob, carol } = await world()
+    env.advance(1000)
+    await deploy(env, alice.key, 'open')
+    await toEveryone(env, alice.key, 'open')
+    expect(await names(env, carol.key)).toEqual(['open', 'team'])
+    const as = async (guest: boolean) =>
+      (await listShared(env.deps, { ...bob.user, ...(guest ? { guest: true } : {}) })).sites.map(
+        s => s.name
+      )
+    expect(await as(false)).toEqual(['open', 'direct'])
+    expect(await as(true)).toEqual(['direct'])
+  })
+
+  it('lists a site once, as everyone’s, when an old grant is still there', async () => {
+    const { env, alice, bob } = await world()
+    const direct = await env.store.findSite('direct')
+    const grant = await env.table.get('USER#bob@example.test', `SHARED#${direct?.id}`)
+    if (!grant) throw new Error('no grant')
+    await toEveryone(env, alice.key, 'direct')
+    await env.table.put(grant)
+    expect(await shared(env, bob.key)).toMatchObject([{ name: 'direct', via: { everyone: true } }])
+  })
+
+  it('reads the whole directory, past its first page', async () => {
+    const { env, alice, bob } = await world()
+    for (const name of ['a1', 'm1', 'z1']) {
+      await deploy(env, alice.key, name)
+      await toEveryone(env, alice.key, name)
+    }
+    const pageSites = env.store.pageSites.bind(env.store)
+    vi.spyOn(env.store, 'pageSites').mockImplementation(o => pageSites({ ...o, limit: 1 }))
+    expect((await names(env, bob.key)).sort()).toEqual(['a1', 'direct', 'm1', 'z1'])
   })
 
   it('drops a site once the caller leaves the group, or the group is deleted', async () => {

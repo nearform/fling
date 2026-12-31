@@ -5,6 +5,12 @@
  * SecurityHeadersPolicy).
  */
 
+import { EMBED_REVIEW_PATH } from '@fling/shared'
+
+/** The `frame-ancestors` directive for what the app's own pages and `origins` may frame. */
+export const frameAncestors = (origins: readonly string[]) =>
+  `frame-ancestors 'self' ${origins.join(' ')}`
+
 /**
  * The app paths the API answers (the rest is the web UI): the AWS module's `api_paths`, plus
  * `/dev/`, which the API mounts only with the dev login on.
@@ -28,15 +34,24 @@ export const UI_SECURITY_HEADERS: Record<string, string> = {
   'x-xss-protection': '1; mode=block',
 }
 
+/** Where the review page is served for another app's frame (EMBED_REVIEW_PATH in @fling/shared). */
+const isEmbedPage = (path: string) => path.startsWith(EMBED_REVIEW_PATH)
+
 /** The Claude Desktop extension, served for download from the UI. */
 export const MCPB_PATH = '/downloads/fling.mcpb'
 
 /**
  * The headers a UI file is served with: `index.html` (every client-side route) revalidates,
  * content-hashed `/assets/` are immutable, the rest is kept five minutes; the extension downloads
- * as a file. Strict-Transport-Security only over https.
+ * as a file. Strict-Transport-Security only over https. The review page at EMBED_REVIEW_PATH alone
+ * may be framed by the origins in `embedOrigins` (EMBED_ORIGINS); with none, it is as the rest.
  */
-export function uiHeaders(path: string, contentType: string, https: boolean): Headers {
+export function uiHeaders(
+  path: string,
+  contentType: string,
+  https: boolean,
+  embedOrigins: readonly string[] = []
+): Headers {
   const headers = new Headers()
   if (contentType.startsWith('text/html')) headers.set('cache-control', 'no-cache')
   else if (path.startsWith('/assets/')) {
@@ -48,6 +63,10 @@ export function uiHeaders(path: string, contentType: string, https: boolean): He
   }
   for (const [name, value] of Object.entries(UI_SECURITY_HEADERS)) {
     if (https || name !== 'strict-transport-security') headers.set(name, value)
+  }
+  if (embedOrigins.length > 0 && isEmbedPage(path)) {
+    headers.delete('x-frame-options')
+    headers.set('content-security-policy', frameAncestors(embedOrigins))
   }
   return headers
 }

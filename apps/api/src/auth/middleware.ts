@@ -1,6 +1,8 @@
 /**
- * `requireAuth`: Bearer API key, else the session cookie. Cookie-authenticated mutating
- * requests must carry `Origin: <APP_ORIGIN>` (CSRF); Bearer requests skip that check.
+ * `requireAuth`: Bearer API key, or on the few routes a connected app may use its OAuth access
+ * token (connected-app.ts); else the session cookie, else an embed session's (embed.ts), on the
+ * routes the review page uses. Cookie-authenticated mutating requests must carry
+ * `Origin: <APP_ORIGIN>` (CSRF); Bearer requests skip that check.
  *
  * `resolveSession` is the one place a session cookie becomes a user, impersonation included:
  * the routes outside /api that read the session (/auth/login, /auth/cli, /oauth/authorize) use
@@ -18,7 +20,9 @@ import { forbidden, unauthorized } from '../lib/errors.ts'
 import { canInstance, type InstanceAction, type Principal } from '../policy.ts'
 import type { User } from '../store/types.ts'
 import type { AppEnv } from '../types.ts'
-import { validateApiKey } from './api-keys.ts'
+import { API_KEY_PREFIX, validateApiKey } from './api-keys.ts'
+import { connectedApp, isConnectedAppRoute } from './connected-app.ts'
+import { isEmbedRoute, resolveEmbedSession } from './embed.ts'
 import { readSession, readSessionToken, type SessionClaims } from './session.ts'
 import { accessEndedSince, asRequestUser, withStanding } from './standing.ts'
 
@@ -70,10 +74,21 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
   const { store, config, clock } = c.get('deps')
   const header = c.req.header('authorization')
   if (header) {
-    const match = /^Bearer\s+(\S+)$/i.exec(header)
-    const result = match?.[1]
-      ? await validateApiKey({ store, config }, match[1], clock.now())
-      : null
+    const token = /^Bearer\s+(\S+)$/i.exec(header)?.[1]
+    if (
+      token &&
+      !token.startsWith(API_KEY_PREFIX) &&
+      isConnectedAppRoute(c.req.method, c.req.path)
+    ) {
+      const app = await connectedApp(c.get('deps'), token)
+      if (!app.ok) throw unauthorized('The access token is invalid or expired')
+      // As the user alone: an app never gets what they may do only as an admin.
+      c.set('user', app.user)
+      c.set('via', 'oauth')
+      c.set('grantId', app.grantId)
+      return next()
+    }
+    const result = token ? await validateApiKey({ store, config }, token, clock.now()) : null
     const user = result ? await withStanding({ config, store }, result.user) : null
     if (!user) throw unauthorized('Invalid API key')
     c.set('user', asRequestUser(config, user, 'token'))
@@ -82,10 +97,20 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
   }
 
   const session = await resolveSession(c)
-  if (!session) throw unauthorized()
+  const framed = session ? null : await resolveEmbedSession(c)
+  if (!session && !framed) throw unauthorized()
   if (!SAFE_METHODS.has(c.req.method) && c.req.header('origin') !== config.appOrigin) {
     throw forbidden('Cross-origin request refused', 'csrf')
   }
+  if (framed) {
+    if (!isEmbedRoute(c.req.method, c.req.path)) {
+      throw forbidden('Open Fling itself to do this', 'embedded')
+    }
+    c.set('user', framed)
+    c.set('via', 'embed')
+    return next()
+  }
+  if (!session) throw unauthorized()
   c.set('user', asRequestUser(config, session.user, 'session'))
   c.set('via', 'session')
   c.set('session', session.claims)
@@ -114,7 +139,7 @@ export function principalOf(c: Context<AppEnv>): Principal {
   const impersonator = c.get('impersonator')
   return {
     email: user.email,
-    admin: isAdminEmail(config, user.email),
+    admin: !user.embed && isAdminEmail(config, user.email),
     via: c.get('via'),
     guest: user.guest === true,
     ...(impersonator ? { impersonator } : {}),

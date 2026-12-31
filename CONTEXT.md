@@ -524,6 +524,25 @@ minutes, and someone added gets in within 10 seconds. A guest's `fling_site` on 
 goes the same way: `/auth/login` refreshes the cookie and asks policy, so a guest gets the deny
 handoff, and someone who has become a member since their cookie was set goes straight back.
 
+**Connected app** — an app a person connected by OAuth (an AI assistant, a chat), acting with their
+access token (`apps/api/src/auth/connected-app.ts`). Besides `/mcp` the token opens only the routes
+in `isConnectedAppRoute`: their lists of sites (`q` searches them), thumbnails, site cards and, with
+`EMBED_ORIGINS`, embed addresses. It never carries admin rights there. The `connectedApps` capability.
+
+**Site card** — what a site's address shows in a conversation, for a reader who can open the site:
+title, access, when it was published and by whom (`apps/api/src/site-cards.ts`). Slack previews
+draw it for whoever posted the link; `POST /api/cards` gives it to a connected app for each reader.
+Forbidden, missing, archived and never-published sites all give the same `null`.
+
+**Embed session** — the sign-in of a frame inside another app (`EMBED_ORIGINS`, the `embed`
+capability; `apps/api/src/auth/embed.ts`). A connected app gets an **embed ticket** from
+`POST /api/embed`, an address good once and for 60 seconds; the frame opens it and gets a cookie of
+its own, `SameSite=None; Partitioned`, for 12 hours. It views and reviews (`EMBED_ACTIONS` in
+`policy.ts`, `isEmbedRoute`), never as an admin, and ends with the app's grant or the person's
+access. The review page is served for frames at `/embed/review/<name>`, the only page of the app
+another origin may frame. On the sites' hosts the frame holds a partitioned site pass, for a
+members-level site too.
+
 **Sign-in** — OpenID Connect, through an instance's **sign-in providers**, each behind the
 `IdentityProvider` interface (`apps/api/src/auth/oidc.ts`), which proves who someone is. There are
 up to two: `google`, a Google OAuth client (`GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, on

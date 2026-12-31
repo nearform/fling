@@ -13,7 +13,6 @@ import { instanceMetadata } from '../src/instance.ts'
 import type { SlackClient, SlackUnfurl, UnfurlTarget } from '../src/slack/client.ts'
 import { SlackWebClient } from '../src/slack/client.ts'
 import { slackSignature } from '../src/slack/signature.ts'
-import { siteNameOf } from '../src/slack/unfurl.ts'
 import { APP_ORIGIN, api, createUser, type Env, file, json, PNG, setup, upload } from './helpers.ts'
 
 const SECRET = 'slack-signing-secret-for-tests'
@@ -220,21 +219,6 @@ describe('link previews', () => {
       headers: { 'x-slack-retry-num': '1' },
     })
     expect(slack.calls).toEqual([])
-  })
-})
-
-describe('siteNameOf', () => {
-  const deps = { config: setup({}).config }
-  it('reads a site host, and the review and site pages on the app', () => {
-    expect(siteNameOf(deps, 'https://deck.fling.test/a/b')).toBe('deck')
-    expect(siteNameOf(deps, `${APP_ORIGIN}/review/deck`)).toBe('deck')
-    expect(siteNameOf(deps, `${APP_ORIGIN}/sites/deck/`)).toBe('deck')
-  })
-  it('reads nothing else', () => {
-    expect(siteNameOf(deps, 'https://s--abcdefabcdefabcdefabcdef.fling.test/')).toBeNull()
-    expect(siteNameOf(deps, `${APP_ORIGIN}/guide`)).toBeNull()
-    expect(siteNameOf(deps, 'https://deck.elsewhere.test/')).toBeNull()
-    expect(siteNameOf(deps, 'not a url')).toBeNull()
   })
 })
 

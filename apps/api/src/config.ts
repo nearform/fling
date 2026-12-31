@@ -45,6 +45,27 @@ const emailList = z.preprocess(
   csvLower.pipe(z.array(z.string().regex(EMAIL_RE, 'must be an email address'))).optional()
 )
 
+/** One origin that may frame the review page (EMBED_ORIGINS): https, or http on this machine. */
+const isEmbedOrigin = (value: string) => {
+  if (!URL.canParse(value) || value.includes('*')) return false
+  const url = new URL(value)
+  const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1'
+  return url.origin === value && (url.protocol === 'https:' || (url.protocol === 'http:' && local))
+}
+
+const embedOrigins = z.preprocess(
+  blank,
+  csvLower
+    .pipe(
+      z.array(
+        z
+          .string()
+          .refine(isEmbedOrigin, 'must be origins such as https://chat.example.test, with no path')
+      )
+    )
+    .optional()
+)
+
 /** One email address (MAIL_FROM, MAIL_REPLY_TO), lowercased. */
 const emailAddress = z.preprocess(
   value => (typeof value === 'string' ? value.trim().toLowerCase() : value),
@@ -184,6 +205,8 @@ const envSchema = z.object({
   WEBHOOKS: flag,
   /** Webhooks may call http:// and private addresses: local runtimes and the e2e (never production). */
   WEBHOOKS_ALLOW_PRIVATE: flag,
+  /** Other apps' origins that may show this instance's sites and review pages in a frame (auth/embed.ts). */
+  EMBED_ORIGINS: embedOrigins,
   /** Sites' view counts (views.ts): on unless `off` (or false/no/0). */
   SITE_VIEW_COUNTS: flagDefaultOn,
   /** Deleting a site (deletion.ts): `soft` (the default) keeps its files for an admin to restore. */
@@ -312,6 +335,7 @@ export const SETTING_GROUP: Record<EnvKey, SettingGroup> = {
   INVITES_PER_DAY: 'features',
   WEBHOOKS: 'features',
   WEBHOOKS_ALLOW_PRIVATE: 'features',
+  EMBED_ORIGINS: 'features',
   SITE_VIEW_COUNTS: 'features',
   SITE_DELETE: 'features',
   VERSION_RETENTION: 'features',
@@ -732,6 +756,11 @@ export interface Config {
    */
   webhooksAllowPrivate: boolean
   /**
+   * Embedding (`EMBED_ORIGINS`, default none; auth/embed.ts): the origins of other apps that may
+   * show a site or its review page in a frame, signed in as one of their users. Empty: nobody may.
+   */
+  embedOrigins: string[]
+  /**
    * Whether the instance may count sites' views (`SITE_VIEW_COUNTS`, default on). On, an admin
    * turns view counting on or off for every site (Admin → Usage, views.ts): on, live versions'
    * pages are served from copies with the view beacon and the views it reports are counted. Off,
@@ -890,6 +919,7 @@ export function loadBaseConfig(env: Record<string, string | undefined> = process
     invitesPerDay: e.INVITES_PER_DAY,
     webhooks: e.WEBHOOKS,
     webhooksAllowPrivate: e.WEBHOOKS_ALLOW_PRIVATE && !production,
+    embedOrigins: e.EMBED_ORIGINS ?? [],
     apiKeyIdleDays: e.API_KEY_IDLE_DAYS,
     viewCounts: e.SITE_VIEW_COUNTS,
     siteDelete: e.SITE_DELETE,

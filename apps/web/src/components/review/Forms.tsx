@@ -18,6 +18,7 @@ import { Link } from 'react-router-dom'
 import { useInstance } from '../../hooks/instance'
 import { useCommentActions, useForms, useResponses } from '../../hooks/queries'
 import { ApiError } from '../../lib/api'
+import { outOfFrame } from '../../lib/embed'
 import { fullDate, timeAgo } from '../../lib/format'
 import {
   formsOfKind,
@@ -63,7 +64,7 @@ export function ResponsesLink({ name, className }: { name: string; className: st
   if (!config) return null
   const totals = responses.data ? siteProgress(config, responses.data.progress) : null
   return (
-    <Link to={responsesHref(name)} className={className}>
+    <Link to={responsesHref(name)} className={className} {...outOfFrame}>
       {totals ? progressLabel(config.title, totals.done, totals.total) : config.title}
     </Link>
   )
@@ -138,7 +139,7 @@ export function FormsPanel({
               </span>{' '}
               pages done
             </span>
-            <Link to={responsesHref(name)} className="link ms-auto text-xs">
+            <Link to={responsesHref(name)} className="link ms-auto text-xs" {...outOfFrame}>
               {config.title}: everyone’s
             </Link>
           </div>

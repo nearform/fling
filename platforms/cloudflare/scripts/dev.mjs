@@ -69,7 +69,7 @@ if (args.webhooks) {
   vars.WEBHOOKS_ALLOW_PRIVATE = 'on'
 }
 const sealing = Boolean(vars.SERVERS || vars.WEBHOOKS)
-// The archive policy's settings and a Slack app's secrets, from the environment when set (the e2e
+// The archive policy's settings, a Slack app's secrets and who may embed sites, from the environment when set (the e2e
 // sets them).
 for (const key of [
   'ARCHIVE_INACTIVE_DAYS',
@@ -78,6 +78,7 @@ for (const key of [
   'PURGE_DELETED_DAYS',
   'SLACK_SIGNING_SECRET',
   'SLACK_BOT_TOKEN',
+  'EMBED_ORIGINS',
   'SITE_DATA_INDEX_GRACE_SECONDS',
 ]) {
   if (process.env[key]) vars[key] = process.env[key]

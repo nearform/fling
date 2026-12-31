@@ -194,6 +194,11 @@ export const CORE_CAPABILITIES = {
    * fling_upload_begin returns a script that PUTs them, zipped, to a signed URL on the app host
    */
   sandboxUpload: true,
+  /**
+   * an app connected by OAuth may read its user's lists of sites, their thumbnails and site cards
+   * with its access token (connected-apps.ts), besides `/mcp`
+   */
+  connectedApps: true,
 } as const
 
 /**
@@ -250,6 +255,11 @@ export const CONFIGURED_CAPABILITIES = [
    * messages for its form responses, suggested edits, publishes and comments
    */
   'webhooks',
+  /**
+   * a connected app may show a site or its review page in a frame, signed in as its user
+   * (`EMBED_ORIGINS`, connected-apps.ts)
+   */
+  'embed',
 ] as const
 
 /** Every capability name an instance may advertise. */

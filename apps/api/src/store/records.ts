@@ -207,6 +207,9 @@
  *   OAUTHCLIENT#<clientId> CLIENT                        DCR client — 90 days, pushed out by each
  *                                                        authorization
  *   OAUTHREQ#<id>          REQ                           pending consent request — 10 min
+ *   EMBED#<sha256>         EMBED                         a connected app's one-use address for a
+ *                                                        frame (email, grantId, site, path, mode)
+ *                                                        — 60 s; taken as a code is
  *   OAUTHCODE#<sha256>     CODE                          authorization code — 60 s; taken with a
  *                                                        conditional delete (single use)
  *   USER#<email>           GRANT#<id>                    connection/grant (client, current
@@ -344,6 +347,7 @@ import {
   type DeletedSiteRecord,
   type DeletedTotals,
   directoryOf,
+  type EmbedTicketRecord,
   type FanOutRecord,
   type GrantRecord,
   type GroupRecord,
@@ -485,6 +489,7 @@ const key = {
   oauthClient: (clientId: string) => ({ pk: `OAUTHCLIENT#${clientId}`, sk: 'CLIENT' }),
   oauthRequest: (id: string) => ({ pk: `OAUTHREQ#${id}`, sk: 'REQ' }),
   authCode: (hash: string) => ({ pk: `OAUTHCODE#${hash}`, sk: 'CODE' }),
+  embedTicket: (hash: string) => ({ pk: `EMBED#${hash}`, sk: 'EMBED' }),
   grant: (email: string, id: string) => ({ pk: userPk(email), sk: `GRANT#${id}` }),
   refresh: (hash: string) => ({ pk: `REFRESH#${hash}`, sk: 'REFRESH' }),
   upload: (id: string) => ({ pk: `UPLOAD#${id}`, sk: 'UPLOAD' }),
@@ -1741,6 +1746,21 @@ export class Records implements Store {
     try {
       const item = await this.table.delete(pk, sk, ifExists)
       return item ? decode<AuthCodeRecord>('oauthcode', item) : null
+    } catch (err) {
+      if (err instanceof ConditionFailed) return null
+      throw err
+    }
+  }
+
+  async putEmbedTicket(ticket: EmbedTicketRecord) {
+    await this.table.put(encode('embedticket', key.embedTicket(ticket.hash), ticket), ifAbsent)
+  }
+
+  async takeEmbedTicket(hash: string) {
+    const { pk, sk } = key.embedTicket(hash)
+    try {
+      const item = await this.table.delete(pk, sk, ifExists)
+      return item ? decode<EmbedTicketRecord>('embedticket', item) : null
     } catch (err) {
       if (err instanceof ConditionFailed) return null
       throw err

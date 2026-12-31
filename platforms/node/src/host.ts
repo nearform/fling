@@ -224,7 +224,12 @@ function pageReader(files: Partial<PageFiles>, appOrigin: string) {
 }
 
 /** The web UI from its build directory: a file, or index.html for a client-side route. */
-async function serveUi(uiDir: string, request: Request, https: boolean): Promise<Response> {
+async function serveUi(
+  uiDir: string,
+  request: Request,
+  https: boolean,
+  embedOrigins: readonly string[]
+): Promise<Response> {
   if (request.method !== 'GET' && request.method !== 'HEAD') return notFound()
   const path = new URL(request.url).pathname
   let decoded: string
@@ -246,7 +251,7 @@ async function serveUi(uiDir: string, request: Request, https: boolean): Promise
     body = await readFile(name).catch(() => null)
     if (!body) return notFound()
   }
-  const headers = uiHeaders(path, contentTypeFor(name), https)
+  const headers = uiHeaders(path, contentTypeFor(name), https, embedOrigins)
   if (!headers.has('content-type')) headers.set('content-type', contentTypeFor(name))
   return new Response(request.method === 'HEAD' ? null : (body as Uint8Array<ArrayBuffer>), {
     headers,
@@ -351,7 +356,7 @@ export function createNodeHost(opts: NodeHostOptions): NodeHost {
       if (path.startsWith('/dev-upload/') || path.startsWith('/dev-download/')) {
         return app.fetch(request)
       }
-      return serveUi(opts.uiDir, request, https)
+      return serveUi(opts.uiDir, request, https, config.embedOrigins)
     }
     if (host.endsWith(sitesSuffix)) {
       const servers = deps.servers

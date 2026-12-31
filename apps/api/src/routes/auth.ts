@@ -14,13 +14,26 @@
  * Someone invited from outside the policy can also sign in by an emailed link (`/auth/link`,
  * auth/sign-in-link.ts).
  */
-import { SIGN_IN_LINK_PAGE, SignInLinkRequestSchema, userSlugFromEmail } from '@fling/shared'
+import {
+  SIGN_IN_LINK_PAGE,
+  SignInLinkRequestSchema,
+  siteLabel,
+  siteUrl,
+  userSlugFromEmail,
+} from '@fling/shared'
 import { type Context, Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { base64url } from 'jose'
 import * as oauth from 'oauth4webapi'
 import { mintApiKey } from '../auth/api-keys.ts'
 import { cliKeyName, validateCliRedirectUri } from '../auth/cli.ts'
+import {
+  embedReviewUrl,
+  embedSignedOut,
+  resolveEmbedSession,
+  startEmbedSession,
+  takeEmbedTicket,
+} from '../auth/embed.ts'
 import {
   admitIdentity,
   type Identity,
@@ -160,11 +173,22 @@ export const authRoutes = new Hono<AppEnv>()
 async function login(c: Context<AppEnv>, provider = c.req.query('provider')) {
   const ret = returnOf(c)
   const session = await resolveSession(c)
-  if (!session) return beginSignIn(c, ret, provider)
+  if (!session) {
+    // In another app's frame: its embed session gives a site pass, and no provider's sign-in page
+    // could show there.
+    const framed = await resolveEmbedSession(c)
+    if (framed) return c.redirect(await signedInReturn(c.get('deps'), framed, ret), 302)
+    if (inFrame(c)) return embedSignedOut(c)
+    return beginSignIn(c, ret, provider)
+  }
   const signer = session.impersonator ? await signerOf(c, session.impersonator) : session.user
   if (signer) setSiteCookie(c, signer)
   return c.redirect(await signedInReturn(c.get('deps'), session.user, ret), 302)
 }
+
+/** A navigation of a frame, on an instance that other apps may embed. */
+const inFrame = (c: Context<AppEnv>) =>
+  c.get('deps').config.embedOrigins.length > 0 && c.req.header('sec-fetch-dest') === 'iframe'
 
 /** The impersonating admin as a user with standing; null if they have none any more. */
 async function signerOf(c: Context<AppEnv>, email: string) {
@@ -224,6 +248,33 @@ authRoutes.get('/login', c => login(c))
 authRoutes.get('/callback', c => callback(c, CALLBACK_PATH))
 authRoutes.get('/google', c => login(c, 'google'))
 authRoutes.get('/google/callback', c => callback(c, GOOGLE_CALLBACK_PATH))
+
+/**
+ * `GET /auth/embed?t=<ticket>`: what a connected app puts in a frame (auth/embed.ts). Takes the
+ * ticket, signs the frame in with its own cookie and goes on to the site or its review page. A
+ * browser that says the page is not for a frame is sent to the app, the ticket left alone.
+ */
+authRoutes.get('/embed', async c => {
+  const deps = c.get('deps')
+  const { config, store } = deps
+  if (config.embedOrigins.length === 0) throw notFound(`Not found: ${c.req.path}`)
+  c.header('Referrer-Policy', 'no-referrer')
+  const dest = c.req.header('sec-fetch-dest')
+  if (dest && dest !== 'iframe') return c.redirect('/', 302)
+  const ticket = await takeEmbedTicket(deps, c.req.query('t'))
+  const stored = ticket ? await store.getUser(ticket.email) : null
+  const user = stored ? await withStanding({ config, store }, stored) : null
+  if (!ticket || !user || user.guest) return embedSignedOut(c)
+  await startEmbedSession(c, ticket)
+  if (ticket.mode === 'review') return c.redirect(embedReviewUrl(config, ticket), 302)
+  const home = siteUrl(siteLabel(ticket.site), config.sitesDomain, `${config.siteScheme}:`)
+  const page = new URL(ticket.path, home)
+  const { hash } = page
+  page.hash = ''
+  const to = await signedInReturn(deps, { ...user, embed: true }, page.href)
+  // A browser carries the fragment over the redirects that follow.
+  return c.redirect(`${to}${hash}`, 302)
+})
 
 authRoutes.post('/logout', c => {
   const origin = c.req.header('origin')

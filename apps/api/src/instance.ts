@@ -88,6 +88,8 @@ export function instanceMetadata(config: Config, ways: InstanceWays = {}): Insta
       // Review mode's rooms: live rooms, for a site's comments.
       live: config.comments && config.live,
       ...notificationCapabilities(config),
+      // Sites and review pages inside another app (EMBED_ORIGINS).
+      embed: config.embedOrigins.length > 0,
       // People invited from outside the email policy, and the sign-in links they use (INVITES).
       invites: config.invites,
       // Pages count their views (SITE_VIEW_COUNTS); a site's metrics show views only with it.

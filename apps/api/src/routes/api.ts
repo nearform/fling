@@ -11,6 +11,8 @@ import {
   CreateWebhookRequestSchema,
   DeleteSiteSecretResponseSchema,
   DeployResponseSchema,
+  EmbedRequestSchema,
+  EmbedResponseSchema,
   FinalizeResponseSchema,
   FormsResponseSchema,
   GroupDetailSchema,
@@ -46,6 +48,8 @@ import {
   ShareResponseSchema,
   SITE_SORTS,
   SiteArrivalSchema,
+  SiteCardsRequestSchema,
+  SiteCardsResponseSchema,
   SiteDataClearResponseSchema,
   SiteDataDocumentSchema,
   SiteDataDocumentsPageSchema,
@@ -93,6 +97,7 @@ import { SiteMetricsSchema } from '@fling/shared/metrics'
 import { type Context, Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { meOf } from '../admin.ts'
+import { embedAddress } from '../auth/embed.ts'
 import { principalOf, requireAccountAction, requireAuth } from '../auth/middleware.ts'
 import * as comments from '../comments.ts'
 import { deleteTarget } from '../deletion.ts'
@@ -112,6 +117,7 @@ import * as publication from '../publication.ts'
 import { pull, versionFiles } from '../pull.ts'
 import * as servers from '../servers/api.ts'
 import * as dataApi from '../servers/data-api.ts'
+import { siteCards } from '../site-cards.ts'
 import * as sites from '../sites.ts'
 import * as suggestions from '../suggestion-service.ts'
 import type { AppEnv } from '../types.ts'
@@ -168,7 +174,7 @@ function siteHostOrigin(config: { sitesDomain: string; siteScheme: string }, nam
   return new URL(siteUrl(siteLabel(name), config.sitesDomain, `${config.siteScheme}:`)).origin
 }
 
-/** A site list's `sort`, `limit` and `cursor` (a page only with `limit`; lib/site-page.ts). */
+/** A site list's `q`, `sort`, `limit` and `cursor` (a page only with `limit`; lib/site-page.ts). */
 function pageRequest(c: Context<AppEnv>): PageRequest {
   const sort = c.req.query('sort')
   if (sort !== undefined && !isSiteSort(sort)) {
@@ -176,7 +182,9 @@ function pageRequest(c: Context<AppEnv>): PageRequest {
   }
   const limit = c.req.query('limit')
   const cursor = c.req.query('cursor')
+  const q = c.req.query('q')?.trim().toLowerCase()
   return {
+    ...(q ? { q } : {}),
     ...(sort ? { sort } : {}),
     ...(limit ? { limit: Number(limit) || 1 } : {}),
     ...(cursor ? { cursor } : {}),
@@ -323,6 +331,26 @@ apiRoutes.get('/sites', async c => {
 apiRoutes.get('/shared', async c => {
   const list = await sites.listShared(c.get('deps'), c.get('user'), pageRequest(c))
   return c.json(SharedSiteListSchema.parse(list))
+})
+
+// --- for a connected app (connected-apps.ts in @fling/shared) ---
+
+apiRoutes.post('/cards', async c => {
+  const { urls } = await jsonBody(c, SiteCardsRequestSchema)
+  c.header('Cache-Control', 'private, no-store')
+  return c.json(
+    SiteCardsResponseSchema.parse({ cards: await siteCards(c.get('deps'), c.get('user'), urls) })
+  )
+})
+
+apiRoutes.post('/embed', async c => {
+  const grantId = c.get('grantId')
+  if (c.get('via') !== 'oauth' || grantId === undefined) {
+    throw forbidden('Only an app connected to Fling may ask for this', 'connected_app_only')
+  }
+  const req = await jsonBody(c, EmbedRequestSchema)
+  const address = await embedAddress(c.get('deps'), c.get('user'), grantId, req)
+  return c.json(EmbedResponseSchema.parse(address), 201)
 })
 
 apiRoutes.get('/sites/:name/arrival', async c => {

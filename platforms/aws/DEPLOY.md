@@ -223,6 +223,7 @@ Values reach the function two ways, and the function's own environment wins:
 | `INVITES_PER_DAY` | no (`20`) | How many new outside addresses one person may invite a day, a positive whole number. |
 | `WEBHOOKS` | no (`off`) | `on` lets a site's owners add webhooks: URLs Fling POSTs a signed message to when something happens on the site (a form response, a suggested edit, a publish, a comment). Needs `SITE_SECRETS_KEY`, which seals their signing secrets, and the one-minute tick, which delivers them: set by the module's `webhooks` input ([Webhooks](#webhooks)), which `environment` and `instance` may not set. |
 | `WEBHOOKS_ALLOW_PRIVATE` | no (`off`) | `on` lets webhooks call `http://` URLs and private, loopback and link-local addresses: for local runtimes and the e2e, whose receivers run on the same machine. Ignored in production; the module refuses it. |
+| `EMBED_ORIGINS` | no (none) | Other apps that may show this instance's sites and review pages in a frame, signed in as their user: comma-separated origins (`https://chat.example.test`; no path, no wildcard). The app must be connected to Fling by that user. Advertised as the `embed` capability. On AWS, set it in the module's `instance` (or `environment`) and apply as well as deploy: CloudFront's headers let those origins frame `/embed/review/*`, and nothing else of the app. See [Embedding](#embedding). |
 | `VERSION_RETENTION` | no (`0`) | How many complete versions of each site and each Path to keep besides the current one, a whole number from 0 to 10000. `0` keeps every version. Above it, maintenance marks older versions and deletes their files at least an hour later; a version published again or rolled back to in that hour is kept. |
 | `MAINTENANCE_SWEEP_ENABLED` | no (on) | Maintenance works on the sites queued for it, then sweeps every site in turn, a little each run. `off` maintains only queued sites, for the least background work: sites from before the queue, and every site after a change to `VERSION_RETENTION`, then wait until something queues them (a publish, a rollback). |
 | `SITE_VIEW_COUNTS` | no (on) | Sites' view counts. On, every HTML page of a version that goes live gets a copy with the view beacon, a small script that tells the site's own host once per page load (`POST /_fling-seen`), and the views it reports are counted, per site, in a site's metrics, beside its pushes. Advertised as the `viewCounts` capability. On, an admin turns view counting on or off for every site in Admin → Usage. `off` is the operator's hard off: it makes no new copies, stops serving the ones there are at each site's next route write, counts nothing and removes the admins' switch; pushes are still counted. AWS: the sites distribution's `/_fling-seen` behaviour (the module's `edge.tf`) carries the beacon to the API. |
@@ -841,6 +842,27 @@ EventBridge Scheduler schedule that invokes the function every minute with `{"fl
 function sends from Lambda, which can't reach a private network or a metadata service.
 
 Never set `WEBHOOKS_ALLOW_PRIVATE` on a deployed instance: it lets webhooks call `http://` URLs and private addresses, for local runtimes and the e2e only. The core ignores it in production, and the module refuses it.
+
+## Embedding
+
+`EMBED_ORIGINS` lets another app, a chat for example, show a site or its review page inside its own
+page. Name the app's origin:
+
+```hcl
+instance = {
+  EMBED_ORIGINS = "https://chat.example.test"
+}
+```
+
+Each person connects the app to Fling first (the same connection AI assistants use). The app then
+asks for an address, good once and for 60 seconds, that signs its frame in as them. That sign-in
+views sites and takes part in their reviews, for at most 12 hours. It can't manage or publish sites,
+or reach the account or the admin pages. It ends when they disconnect the app or lose their access.
+With `MCP_AUTHORIZATION_SERVER`, connections are held by that server, so disconnecting there takes
+effect at the end of the 12 hours.
+
+The frame's cookies are partitioned: a browser that refuses them (WebKit's private windows do) shows
+a page saying the view is signed out, with a link to Fling.
 
 ## Deleted sites
 

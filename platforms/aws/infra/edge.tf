@@ -136,6 +136,45 @@ resource "aws_cloudfront_function" "spa" {
   EOT
 }
 
+# Who may frame the review page (EMBED_ORIGINS, in var.instance or var.environment): the headers of
+# Managed-SecurityHeadersPolicy, with frame-ancestors in place of X-Frame-Options.
+locals {
+  embed_origins = [
+    for origin in split(",", lookup(merge(var.instance, var.environment), "EMBED_ORIGINS", "")) :
+    lower(trimspace(origin)) if trimspace(origin) != ""
+  ]
+}
+
+resource "aws_cloudfront_response_headers_policy" "embed" {
+  count = length(local.embed_origins) > 0 ? 1 : 0
+
+  name    = "${local.name}-embed"
+  comment = "${var.name} (${var.env}): the review page another app may frame."
+
+  security_headers_config {
+    content_security_policy {
+      content_security_policy = "frame-ancestors 'self' ${join(" ", local.embed_origins)}"
+      override                = true
+    }
+    content_type_options {
+      override = true
+    }
+    referrer_policy {
+      referrer_policy = "strict-origin-when-cross-origin"
+      override        = false
+    }
+    strict_transport_security {
+      access_control_max_age_sec = 31536000
+      override                   = false
+    }
+    xss_protection {
+      protection = true
+      mode_block = true
+      override   = false
+    }
+  }
+}
+
 # -----------------------------------------------------------------------------
 # Distributions.
 # -----------------------------------------------------------------------------
@@ -215,6 +254,27 @@ resource "aws_cloudfront_distribution" "app" {
       origin_request_policy_id   = local.origin_request_policy_all_viewer_except_host
       response_headers_policy_id = local.response_headers_policy_security_headers
       compress                   = true
+    }
+  }
+
+  # The review page for another app's frame (EMBED_ORIGINS): the web UI, framable by those origins.
+  dynamic "ordered_cache_behavior" {
+    for_each = aws_cloudfront_response_headers_policy.embed
+
+    content {
+      path_pattern               = "/embed/review/*"
+      target_origin_id           = "ui"
+      viewer_protocol_policy     = "redirect-to-https"
+      allowed_methods            = ["GET", "HEAD", "OPTIONS"]
+      cached_methods             = ["GET", "HEAD"]
+      cache_policy_id            = local.cache_policy_caching_optimized
+      response_headers_policy_id = ordered_cache_behavior.value.id
+      compress                   = true
+
+      function_association {
+        event_type   = "viewer-request"
+        function_arn = aws_cloudfront_function.spa.arn
+      }
     }
   }
 

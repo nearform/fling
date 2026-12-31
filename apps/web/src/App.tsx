@@ -3,6 +3,7 @@ import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-qu
 import { lazy, Suspense } from 'react'
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom'
 import { AdminLayout } from './components/AdminTabs'
+import { EmbedSignedOut } from './components/EmbedSignedOut'
 import { ImpersonationBanner } from './components/ImpersonationBanner'
 import Layout from './components/Layout'
 import { NotFound } from './components/NotFound'
@@ -19,6 +20,7 @@ import {
 import { errorMessage, isUnauthorized } from './lib/api'
 import { ADMIN_ARCHIVE_POLICY_PATH } from './lib/archive-policy'
 import { ADMIN_DELETED_PATH } from './lib/deleted'
+import { embedded } from './lib/embed'
 import { ADMIN_MAIL_PATH, NOTIFICATION_SETTINGS_PATH } from './lib/notifications'
 import { ADMIN_USAGE_PATH } from './lib/usage'
 import AdminArchivePolicy from './pages/AdminArchivePolicy'
@@ -91,7 +93,7 @@ function Authenticated({ bare = false }: { bare?: boolean }) {
       </div>
     )
   }
-  if (!me.data) return <Login />
+  if (!me.data) return embedded ? <EmbedSignedOut /> : <Login />
   return (
     <>
       {bare ? (
@@ -147,6 +149,8 @@ export default function App() {
             </Route>
             <Route element={<Authenticated bare />}>
               <Route path="review/:name" element={<Review />} />
+              {/* the same, in another app's frame (lib/embed.ts) */}
+              <Route path="embed/review/:name" element={<Review />} />
             </Route>
             {/* The user guide: readable signed out, in its own shell */}
             <Route

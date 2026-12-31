@@ -217,7 +217,7 @@ describe('what each action emits', () => {
     expect(events[0]).toMatchObject({
       path: 'wk44',
       actor: { kind: 'user', email: ALICE },
-      data: { commentId: thread.id, url: 'https://team.fling.test/wk44/' },
+      data: { commentId: thread.id, body: 'Typo', url: 'https://team.fling.test/wk44/' },
     })
   })
 

@@ -2260,12 +2260,155 @@ async function audienceStep(ctx: {
     step('audience: no browser sessions, so the site host checks are skipped')
   }
 
+  await connectedAppStep({ appOrigin, name, siteUrl, marker, viewer, outsider, step })
+
   const viaShare = await get(shareUrl)
   check(
     viaShare.status === 200 && viaShare.text.includes(marker),
     `share link on a restricted site: ${viaShare.status}`
   )
   step('the share link still serves the restricted site')
+}
+
+/** Connect an app by OAuth as `session`'s user, consenting in their browser: its access token. */
+async function connectApp(appOrigin: string, session: Session): Promise<string> {
+  const redirectUri = 'http://127.0.0.1:9/callback'
+  const verifier = randomBytes(32).toString('base64url')
+  const registered = await fetch(`${appOrigin}/oauth/register`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      client_name: 'e2e chat',
+      redirect_uris: [redirectUri],
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
+      token_endpoint_auth_method: 'none',
+    }),
+  })
+  check(registered.status === 201, `connected app: register: ${registered.status}`)
+  const { client_id: clientId } = (await registered.json()) as { client_id: string }
+  const query = new URLSearchParams({
+    response_type: 'code',
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+    code_challenge_method: 'S256',
+    state: 'e2e',
+    resource: `${appOrigin}/mcp`,
+  })
+  const cookie = session.cookie as string
+  const asked = await get(`${appOrigin}/oauth/authorize?${query}`, { cookie })
+  const request = new URL(asked.location ?? '', appOrigin).searchParams.get('request')
+  check(request, `connected app: authorize: ${asked.status} → ${asked.location}`)
+  const approved = await fetch(`${appOrigin}/api/oauth/requests/${request}/approve`, {
+    method: 'POST',
+    headers: { cookie, origin: appOrigin },
+  })
+  check(approved.status === 200, `connected app: approve: ${approved.status}`)
+  const { redirectUrl } = (await approved.json()) as { redirectUrl: string }
+  const exchanged = await fetch(`${appOrigin}/oauth/token`, {
+    method: 'POST',
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code: new URL(redirectUrl).searchParams.get('code') ?? '',
+      code_verifier: verifier,
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      resource: `${appOrigin}/mcp`,
+    }),
+  })
+  check(exchanged.status === 200, `connected app: token: ${exchanged.status}`)
+  return ((await exchanged.json()) as { access_token: string }).access_token
+}
+
+/**
+ * An app the viewer of a restricted site connected: a card for its address, nothing for someone
+ * the site is not shared with, no other route, and (EMBED_ORIGINS) the site and its review page in
+ * a frame. Needs their browser sessions, to consent with.
+ */
+async function connectedAppStep(ctx: {
+  appOrigin: string
+  name: string
+  siteUrl: string
+  marker: string
+  viewer: Session
+  outsider: Session | undefined
+  step: (line: string) => void
+}) {
+  const { appOrigin, name, siteUrl, marker, viewer, outsider, step } = ctx
+  const { capabilities } = InstanceMetadataSchema.parse(
+    await (await fetch(instanceMetadataUrl(appOrigin))).json()
+  )
+  if (capabilities.connectedApps !== true || !viewer.cookie) {
+    step('connected apps: not on this instance, or no browser session to consent with (skipped)')
+    return
+  }
+  const token = await connectApp(appOrigin, viewer)
+  const ask = (bearer: string, method: string, path: string, body?: unknown) =>
+    fetch(`${appOrigin}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  const cardFor = async (bearer: string) => {
+    const res = await ask(bearer, 'POST', '/api/cards', { urls: [siteUrl] })
+    check(res.status === 200, `cards: ${res.status}`)
+    return ((await res.json()) as { cards: ({ name: string } | null)[] }).cards[0]
+  }
+  check((await cardFor(token))?.name === name, 'cards: none for a site shared with the user')
+  if (outsider) check((await cardFor(outsider.apiKey)) === null, 'cards: one for an outsider')
+  const refused = await ask(token, 'GET', '/api/me')
+  check(refused.status === 401, `connected app: GET /api/me answered ${refused.status}`)
+  step('connected app: a card for whoever can open the site, and no other route')
+
+  if (capabilities.embed !== true) {
+    step('embedding: not on this instance (skipped)')
+    return
+  }
+  /** Open an address as a frame would; its cookies are the frame's own. */
+  const openFrame = async (mode: 'site' | 'review') => {
+    const res = await ask(token, 'POST', '/api/embed', { site: name, mode })
+    check(res.status === 201, `embed ${mode}: ${res.status} ${await res.clone().text()}`)
+    const { url } = (await res.json()) as { url: string }
+    const started = await get(url, { 'sec-fetch-dest': 'iframe' })
+    const set = started.headers.getSetCookie().join('; ')
+    check(
+      started.status === 302 && /SameSite=None/.test(set) && /Partitioned/.test(set),
+      `embed ${mode}: ${started.status}, cookie ${set.replace(/=[^;]+/, '=…')}`
+    )
+    const again = await get(url, { 'sec-fetch-dest': 'iframe' })
+    check(again.status === 401, `embed ${mode}: its address worked twice (${again.status})`)
+    return { cookie: set.split(';')[0] as string, to: started.location ?? '' }
+  }
+  const site = await openFrame('site')
+  const pass = await get(site.to)
+  const held = pass.headers.getSetCookie().find(c => c.startsWith('fling_pass='))
+  check(held && /Partitioned/.test(held), `embed: the site pass is not a frame's: ${pass.status}`)
+  const viewed = await get(siteUrl, { cookie: held.split(';')[0] as string })
+  check(viewed.status === 200 && viewed.text.includes(marker), `embed: site: ${viewed.status}`)
+
+  const review = await openFrame('review')
+  check(review.to.endsWith(`/embed/review/${name}`), `embed: review page: ${review.to}`)
+  const asFrame = { cookie: review.cookie }
+  const me = await get(`${appOrigin}/api/me`, asFrame)
+  check(me.status === 200 && me.text.includes(viewer.email), `embed: /api/me: ${me.status}`)
+  const keys = await get(`${appOrigin}/api/keys`, asFrame)
+  check(keys.status === 403, `embed: a frame read the user's keys (${keys.status})`)
+  // Where this host serves the web app: that page may be framed, by the app named; no other may.
+  for (const [path, framable] of [
+    [`/embed/review/${name}`, true],
+    [`/review/${name}`, false],
+  ] as const) {
+    const page = await get(`${appOrigin}${path}`)
+    if (!(page.headers.get('content-type') ?? '').startsWith('text/html')) continue
+    const csp = page.headers.get('content-security-policy') ?? ''
+    check(
+      page.headers.has('x-frame-options') !== framable &&
+        csp.includes("frame-ancestors 'self' https://") === framable,
+      `${path}: x-frame-options ${page.headers.get('x-frame-options')}, csp ${csp}`
+    )
+  }
+  step('embedding: the site and its review page open in a frame, once per address, and only those')
 }
 
 /** The sign-in link in the latest `/dev/mail` message to `to`: its token, or null. */

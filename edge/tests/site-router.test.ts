@@ -269,6 +269,31 @@ describe('restricted sites and the site pass', () => {
     }
   })
 
+  it('a pass opens a members-level site too, for a frame that holds no member cookie', async () => {
+    const res = await asResponse({
+      host: PRIVATE,
+      path: '/_fling-pass',
+      query: `t=${handoff('S1')}&r=%2F&p=1`,
+    })
+    // An app on the same domain as Fling: the browser sends the member cookie to its frames too.
+    const beside = await asResponse({
+      host: PRIVATE,
+      path: '/_fling-pass',
+      query: `t=${handoff('S1')}&r=%2Fdocs%2F&p=1`,
+      cookieHeader: validCookie(),
+    })
+    expect(beside.headers?.location?.value).toBe('/docs/')
+    const cookie = res.cookies?.fling_pass
+    expect(cookie?.attributes).toBe(
+      'Secure; HttpOnly; SameSite=None; Partitioned; Path=/; Max-Age=300'
+    )
+    const cookieHeader = `fling_pass=${cookie?.value}`
+    expect((await asRequest({ host: PRIVATE, cookieHeader })).uri).toBe('/sites/S1/V1/index.html')
+    for (const other of [pass('S7'), pass('S1', NOW_S), pass('S1', NOW_S + 60, 'other')]) {
+      expect((await asResponse({ host: PRIVATE, cookieHeader: other })).statusCode).toBe(302)
+    }
+  })
+
   it('serves share hosts without a pass', async () => {
     expect((await asRequest({ host: RESTRICTED_SHARE, path: '/' })).uri).toBe(
       '/sites/S7/V7/index.html'

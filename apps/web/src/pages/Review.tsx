@@ -115,6 +115,7 @@ import { type Live, useLive } from '../hooks/useLive'
 import { useLocalStoragePreference } from '../hooks/useLocalStoragePreference'
 import { ApiError, errorMessage } from '../lib/api'
 import { copyText } from '../lib/clipboard'
+import { embedded, outOfFrame } from '../lib/embed'
 import { formsOfKind, hasKind, myProgress, responsesHref, splitPageResponses } from '../lib/forms'
 import { DEFAULT_INSTANCE_NAME } from '../lib/instance'
 import {
@@ -265,7 +266,7 @@ function Message({ title, children }: { title: string; children: ReactNode }) {
       <div className="surface-panel max-w-md space-y-3 text-center">
         <h1 className="text-lg">{title}</h1>
         <p className="text-sm text-secondary">{children}</p>
-        <Link to="/" className="btn btn-sm">
+        <Link to="/" className="btn btn-sm" {...outOfFrame}>
           <ArrowLeftIcon className="h-4 w-4" aria-hidden /> Your sites
         </Link>
       </div>
@@ -1061,15 +1062,19 @@ function ReviewSession({
     <div className="review-layout app-canvas">
       <header className="review-header app-header border-b">
         <div className="review-header-row">
-          <Link
-            to="/"
-            className="btn btn-ghost btn-sm gap-2 px-2"
-            aria-label={`${instanceName}: back to your sites`}
-          >
-            <LogoMark className="w-6 h-6" />
-            <span className="review-brand font-semibold tracking-tight">{instanceName}</span>
-          </Link>
-          <span className="review-divider" aria-hidden />
+          {!embedded && (
+            <>
+              <Link
+                to="/"
+                className="btn btn-ghost btn-sm gap-2 px-2"
+                aria-label={`${instanceName}: back to your sites`}
+              >
+                <LogoMark className="w-6 h-6" />
+                <span className="review-brand font-semibold tracking-tight">{instanceName}</span>
+              </Link>
+              <span className="review-divider" aria-hidden />
+            </>
+          )}
           <h1 className="review-title">
             <span className="review-title-label">Review </span>
             <span className="font-mono text-sm">{list.site.name}</span>
@@ -1228,7 +1233,7 @@ function ReviewSession({
               <QuestionMarkCircleIcon className="h-4 w-4" aria-hidden />
             </button>
             <ThemeToggle />
-            <UserMenu />
+            {!embedded && <UserMenu />}
           </div>
         </div>
       </header>
@@ -1407,7 +1412,7 @@ function ReviewSession({
           </div>
           {config && !pageForms && !suggestionsTab && (
             <p className="review-panel-link">
-              <Link to={responsesHref(name)} className="link text-xs">
+              <Link to={responsesHref(name)} className="link text-xs" {...outOfFrame}>
                 {config.title}
               </Link>
             </p>

@@ -66,7 +66,7 @@ export function meOf(
     name: user.name,
     picture: user.picture,
     userSlug: user.userSlug,
-    admin: isAdminEmail(deps.config, user.email),
+    admin: !user.embed && isAdminEmail(deps.config, user.email),
     guest: user.guest === true,
     ...(impersonation && {
       impersonator: impersonation.by,

@@ -254,18 +254,19 @@ export async function pullSite(
     await writeFile(join(opts.dir, SERVER_CONFIG_FILE), bytes)
     serverConfig = createHash('sha256').update(bytes).digest('hex')
   }
-  // A pull over an earlier one of the same site: what it pulled that the site no longer has goes.
+  // A pull over an earlier one of the same site: what it pulled that this one did not write goes.
+  // Compared by place in the folder, since the two may be of different Paths, or of the whole site.
   if (before && before.server === deps.client.serverUrl && before.name === opts.name) {
     if (before.forms && !pulled.forms) await rm(join(opts.dir, FORMS_FILE), { force: true })
     if (before.serverConfig && !pulled.server) {
       await rm(join(opts.dir, SERVER_CONFIG_FILE), { force: true })
     }
-    const now = new Set(pulled.files.map(f => f.path))
+    const now = new Set(pulled.files.map(f => local(f)))
     const beforePrefix = before.path === undefined ? '' : `${before.path}/`
     for (const path of Object.keys(before.files)) {
-      if (now.has(path) || !path.startsWith(beforePrefix)) continue
+      if (!path.startsWith(beforePrefix)) continue
       const rel = path.slice(beforePrefix.length)
-      if (isSitePath(rel)) await rm(join(opts.dir, rel), { force: true })
+      if (!now.has(rel) && isSitePath(rel)) await rm(join(opts.dir, rel), { force: true })
     }
   }
   await writeSiteLink(opts.dir, {

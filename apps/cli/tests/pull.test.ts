@@ -129,6 +129,27 @@ describe('pull', () => {
     expect(existsSync(join(dir, 'index.html'))).toBe(true)
   })
 
+  it('pulling another Path, or the whole site, over an earlier pull keeps the files it wrote', async () => {
+    const dir = join(await tempDir(), 'my-app')
+    const m = mockFetch(pullRoutes({ ...remote, '06-11-26/index.html': '<h1>next week</h1>' }))
+    const pull = (path?: string) =>
+      pullSite(client(m.fetch), { name: 'my-app', dir, path, force: true })
+    const index = () => readFile(join(dir, 'index.html'), 'utf8')
+
+    await pull('30-10-26')
+    await pull('06-11-26')
+    expect(await index()).toBe('<h1>next week</h1>')
+
+    await pull()
+    expect(await index()).toBe('<h1>v1</h1>')
+    expect(existsSync(join(dir, '30-10-26/index.html'))).toBe(true)
+
+    await pull('30-10-26')
+    expect(await index()).toBe('<h1>week</h1>')
+    expect(existsSync(join(dir, 'about.html'))).toBe(false)
+    expect(existsSync(join(dir, '30-10-26/index.html'))).toBe(false)
+  })
+
   it('pulls a stored file whose path is longer than an upload may be, and nothing outside the site', async () => {
     // 1,000 characters: over MAX_PATH_BYTES, in segments a file system takes.
     const long = `${`${'a'.repeat(199)}/`.repeat(4)}${'b'.repeat(195)}.html`
